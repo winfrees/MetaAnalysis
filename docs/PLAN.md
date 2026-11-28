@@ -451,6 +451,13 @@ loaded (D9). The exit criterion's "pilot cohorts" part waits on M0.3.
 
 **Exit:** every pilot dataset can be read through an adapter and queried across datasets.
 
+**Status (2026-11-28):** M2.1 to M2.8 done; the V&V gate passes on SQLite and PostgreSQL
+(`docs/objects.md`). The adapters are checked against tables written by IBIF napari 0.29.0 and
+vtea-core at their pinned commits. Two gaps remain. Phenotypes are read from Cytometry
+typed-table exports, not yet from workspaces (that needs U1). Labels images are recorded, not
+yet read (they are needed for drill-down in M7). The pilot-data part of the exit waits on
+M0.3.
+
 ### M3: Pipelines and dataset-level execution (0.3, ~7 weeks)
 
 | Task | Description |

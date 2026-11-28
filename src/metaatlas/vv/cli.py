@@ -5,7 +5,7 @@
     metaatlas-vv report vv/results                         report.html + report.md
     metaatlas-vv all vv [--quick] [--strict] [--db URL]    generate + run + report
     metaatlas-vv hash vv/truth                             SHA-256 of the generated truth
-    metaatlas-vv requirements                              docs/vv/requirements.md (stdout)
+    metaatlas-vv requirements [--out docs/vv/requirements.md]   the requirements document
 
 --db runs the catalogue checks on PostgreSQL (one temporary database per check), e.g.
 postgresql+psycopg://postgres@localhost/postgres. --strict exits with status 1 unless every
@@ -39,7 +39,8 @@ def main(argv=None):
     a.add_argument("folder")
     h = sub.add_parser("hash")
     h.add_argument("truth")
-    sub.add_parser("requirements")
+    rq = sub.add_parser("requirements")
+    rq.add_argument("--out", help="write to this file (UTF-8) instead of standard output")
     for sp in (g, a):
         sp.add_argument("--quick", action="store_true", help="fewer donors: a few times faster")
         sp.add_argument("--seed", type=int)
@@ -52,7 +53,11 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     if args.cmd == "requirements":
-        sys.stdout.write(markdown())
+        if args.out:
+            Path(args.out).write_text(markdown(), encoding="utf-8", newline="\n")
+        else:
+            sys.stdout.reconfigure(encoding="utf-8")
+            sys.stdout.write(markdown())
         return 0
     if args.cmd == "hash":
         print(folder_hash(args.truth))
@@ -75,7 +80,7 @@ def main(argv=None):
     results = Path(args.results) if args.cmd == "run" else Path(args.folder) / "results"
     if args.cmd == "all":
         generate(truth, spec())
-    limits = json.loads(Path(args.limits).read_text()) if args.limits else None
+    limits = json.loads(Path(args.limits).read_text(encoding="utf-8")) if args.limits else None
     doc = run(truth, results, args.only, limits, args.db, args.milestone)
     path = report.write(results)
     ok = strict_ok(doc)

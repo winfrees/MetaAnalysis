@@ -124,13 +124,20 @@ class Dataset(Entity):
         return ("specimen", self.specimen)
 
 
+FILE_FORMATS = ("ibif-workspace", "ibif-table", "vtea-table", "anndata", "spatialdata", "table",
+                "image", "other")
+
+
 class File(Entity):
-    """A file belonging to a dataset. `path` is resolved relative to the manifest."""
+    """A file (or a folder, such as an IBIF workspace or a SpatialData store) belonging to a
+    dataset. `path` is resolved relative to the manifest. `format` says which reader opens it
+    (M2); when it is not given, the reader is chosen from the file's name and content."""
 
     kind: Literal["file"] = "file"
     dataset: ID
     path: str = Field(min_length=1)
     role: Literal["raw", "labels", "table", "workspace", "omics", "other"] = "raw"
+    format: Literal[FILE_FORMATS] | None = None  # type: ignore[valid-type]
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")  # expected, if known
     size: int | None = None  # computed at import
 

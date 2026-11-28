@@ -110,7 +110,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     OUT.mkdir(parents=True, exist_ok=True)
     index_path = OUT / "snapshots.json"
-    index = json.loads(index_path.read_text()) if index_path.exists() else {}
+    index = json.loads(index_path.read_text(encoding="utf-8")) if index_path.exists() else {}
     jobs = [("CL", a.cl, lambda f: parse_obo(f, "CL")),
             ("UBERON", a.uberon, lambda f: parse_obo(f, "UBERON")),
             ("HGNC", a.hgnc, parse_hgnc)]
@@ -123,7 +123,7 @@ def main(argv=None):
                        "source_sha256": sha256(source), "retrieved": a.retrieved,
                        "terms": len(rows)}
         print(f"{name}: {len(rows)} terms -> {target.name} ({version or 'no data-version'})")
-    index_path.write_text(json.dumps(index, indent=2, sort_keys=True) + "\n")
+    index_path.write_text(json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

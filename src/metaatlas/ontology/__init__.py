@@ -67,7 +67,7 @@ def _read_tsv(text):
 
 @cache
 def _bundled_index():
-    return json.loads(resources.files(__package__).joinpath("data/snapshots.json").read_text())
+    return json.loads(resources.files(__package__).joinpath("data/snapshots.json").read_text(encoding="utf-8"))
 
 
 @cache
@@ -98,7 +98,7 @@ class Ontologies:
     def load(self, kind, path):
         """Load a snapshot TSV (columns: id, label[, obsolete, replaced_by, parents])."""
         p = Path(path)
-        data = gzip.decompress(p.read_bytes()).decode() if p.suffix == ".gz" else p.read_text()
+        data = gzip.decompress(p.read_bytes()).decode() if p.suffix == ".gz" else p.read_text(encoding="utf-8")
         self._extra[kind] = _terms(_read_tsv(data))
         return self
 
@@ -162,7 +162,7 @@ class RRIDCache:
         self.entries: dict[str, str] = {}
         self.loaded = bool(self.path and self.path.exists())  # no file = RRIDs not checked
         if self.loaded:
-            for r in _read_tsv(self.path.read_text()):
+            for r in _read_tsv(self.path.read_text(encoding="utf-8")):
                 self.entries[r["rrid"]] = r.get("name", "")
 
     def check(self, rrid, ontologies=None):

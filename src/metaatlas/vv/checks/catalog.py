@@ -39,7 +39,7 @@ def read_sheet(manifest: Path, sheet: str) -> list[dict]:
 def snapshot(kind) -> dict[str, dict]:
     """Snapshot terms read directly from the bundled file, without the ontology module."""
     data = resources.files("metaatlas.ontology").joinpath("data")
-    index = json.loads(data.joinpath("snapshots.json").read_text())
+    index = json.loads(data.joinpath("snapshots.json").read_text(encoding="utf-8"))
     raw = gzip.decompress(data.joinpath(index[kind]["file"]).read_bytes()).decode()
     return {r["id"]: r for r in csv.DictReader(io.StringIO(raw), delimiter="\t")}
 

@@ -1,0 +1,8 @@
+{
+  "ibif_napari": "0.29.0",
+  "ibif_napari_commit": "c3bde203b66f8aabf362fe9f552a82fe3fe6325d",
+  "vtea_core": "0.1.0.dev1",
+  "vtea_core_commit": "b2badb09d2595ce529100af7a06ddcf00e8f2799",
+  "numpy": "2.5.5",
+  "pandas": "3.1.1"
+}

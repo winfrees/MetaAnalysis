@@ -31,7 +31,7 @@ def test_cli_reports_errors(atlas, tmp_path, capsys):
     store = tmp_path / "store"
     man = tmp_path / "manifest"
     shutil.copytree(atlas / "manifest", man)
-    (man / "specimens.csv").write_text((man / "specimens.csv").read_text().replace("D0001", "D9999", 1))
+    (man / "specimens.csv").write_text((man / "specimens.csv").read_text(encoding="utf-8").replace("D0001", "D9999", 1))
     assert main(["import", str(store), str(man)]) == 1
     assert "unknown_reference" in capsys.readouterr().out
     assert main(["query", str(store), "donor", "site =="]) == 1

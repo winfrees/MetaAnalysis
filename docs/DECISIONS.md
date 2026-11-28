@@ -1,7 +1,7 @@
 # Decisions
 
 Decisions D1 to D7 from [PLAN.md §11](PLAN.md#11-decisions), accepted on 2026-11-28. D8 and D9
-were made while building M1.
+were made while building M1, D10 while building M2.
 A decision is changed only by adding a new entry that replaces it, never by editing an
 accepted one.
 
@@ -16,6 +16,7 @@ accepted one.
 | D7 | Licence | GPL-2.0 (proposed) |
 | D8 | How entities are stored | Versioned, append-only records with validated JSON data |
 | D9 | Which ontologies are bundled | CL, UBERON and HGNC snapshots; other identifiers format-checked unless a snapshot is loaded |
+| D10 | The object table format | Fixed core columns in µm, then features named `<objects>: <marker> <stat>`, with a data dictionary; one Parquet file per dataset |
 
 ---
 
@@ -146,3 +147,22 @@ against a resolved-RRID cache in the store folder.
 **Why.** CL, UBERON and HGNC are what the catalogue needs most often (cell types, regions,
 marker targets) and are small. ChEBI and UniProt are hundreds of MB, and RRIDs need an online
 service with a key, so they are loaded or resolved where needed rather than shipped.
+
+## D10: The object table format
+
+**Decision.** Every adapter's output is normalised to one table per dataset. It starts with
+fixed core columns (IDs, time point, position, region, centroid in µm, volume or area, cell
+type with its CL term and source, confidence). The features follow, sorted by name:
+`<objects>: <marker> <stat>` for intensities and `<objects>: <measure> (<unit>)` for geometry.
+A data dictionary records each column's meaning, unit, channel, HGNC target, reagent and
+source column. Tables are stored as Parquet, one folder per dataset, and queried together with
+DuckDB.
+
+**Why.** Cross-dataset statistics (M4, M5) need the same column to mean the same thing in every
+dataset. Naming by marker rather than channel index or layer name is what makes that true
+(VV-IO-04). Keeping the raw column in the dictionary keeps every value traceable to the file it
+came from. Parquet per dataset lets one dataset be re-ingested without rewriting the others.
+
+**Consequences.** Readers never convert units themselves; they describe what they found, and
+the normaliser applies one set of rules. A length that cannot be converted (px on anisotropic
+voxels) stays in px, labelled, rather than being converted wrongly.

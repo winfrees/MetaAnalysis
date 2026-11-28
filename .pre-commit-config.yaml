@@ -8,7 +8,7 @@ repos:
     hooks:
       - id: vv-requirements-doc
         name: docs/vv/requirements.md is generated from requirements.py
-        entry: sh -c 'metaatlas-vv requirements > docs/vv/requirements.md'
+        entry: sh -c 'metaatlas-vv requirements --out docs/vv/requirements.md'
         language: system
         files: ^src/metaatlas/vv/requirements\.py$
         pass_filenames: false

@@ -17,17 +17,24 @@ def test_quick_suite_passes(atlas, tmp_path):
               if r["gated"] and r["status"] != "PASS"}
     assert strict_ok(doc), failed
     html = report.write(tmp_path / "results")
-    assert html.exists() and "PASSED" in html.read_text()
+    assert html.exists() and "PASSED" in html.read_text(encoding="utf-8")
 
 
 def test_requirements_doc_is_current():
-    assert (ROOT / "docs" / "vv" / "requirements.md").read_text() == markdown(), \
-        "run: metaatlas-vv requirements > docs/vv/requirements.md"
+    assert (ROOT / "docs" / "vv" / "requirements.md").read_text(encoding="utf-8") == markdown(), \
+        "run: metaatlas-vv requirements --out docs/vv/requirements.md"
 
 
 def test_every_goal_and_requirement_traced():
     ids = [r.id for r in REQUIREMENTS]
     assert len(ids) == len(set(ids))
     assert {g for r in REQUIREMENTS for g in r.goals} == {f"G{i}" for i in range(1, 8)}
-    from metaatlas.vv.checks.catalog import CHECKS
+    from metaatlas.vv.run import CHECKS
     assert all(r.check in CHECKS for r in REQUIREMENTS if not r.planned)
+
+
+def test_generated_truth_has_lf_line_endings(atlas):
+    """VV-H-01 compares SHA-256 across operating systems: no file may get CRLF on Windows."""
+    crlf = [p.name for p in atlas.rglob("*") if p.is_file() and p.suffix in (".csv", ".json", ".tsv")
+            and b"\r\n" in p.read_bytes()]
+    assert not crlf

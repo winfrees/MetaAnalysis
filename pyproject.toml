@@ -17,10 +17,13 @@ dependencies = [
     "pandas>=2.1",
     "openpyxl>=3.1",
     "pyyaml>=6",
+    "pyarrow>=14",
+    "duckdb>=0.10",
 ]
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.1"]
+omics = ["anndata>=0.10", "zarr>=2.16"]
 dev = ["pytest>=8", "pytest-cov", "hypothesis>=6", "ruff>=0.5"]
 
 [project.scripts]
@@ -31,7 +34,9 @@ metaatlas-vv = "metaatlas.vv.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-metaatlas = ["ontology/data/*", "catalog/migrations/*.ini", "catalog/migrations/*.mako"]
+metaatlas = ["ontology/data/*", "catalog/migrations/*.ini", "catalog/migrations/*.mako",
+             "vv/fixtures/adapters/*", "vv/fixtures/adapters/*/*", "vv/fixtures/adapters/*/*/*",
+             "vv/fixtures/adapters/*/*/*/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

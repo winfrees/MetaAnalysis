@@ -128,7 +128,7 @@ def to_html(doc, results: Path) -> str:
 
 def write(results):
     results = Path(results)
-    doc = json.loads((results / "results.json").read_text())
+    doc = json.loads((results / "results.json").read_text(encoding="utf-8"))
     (results / "report.md").write_text(markdown(doc), encoding="utf-8")
     (results / "report.html").write_text(to_html(doc, results), encoding="utf-8")
     return results / "report.html"

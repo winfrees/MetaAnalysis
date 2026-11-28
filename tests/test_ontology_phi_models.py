@@ -35,7 +35,7 @@ def test_format_only_kinds_are_unverified(onto):
 
 def test_loaded_snapshot(tmp_path, onto):
     p = tmp_path / "chebi.tsv"
-    p.write_text("id\tlabel\tobsolete\nCHEBI:51231\tDAPI\t0\n")
+    p.write_text("id\tlabel\tobsolete\nCHEBI:51231\tDAPI\t0\n", encoding="utf-8")
     o = Ontologies().load("CHEBI", p)
     assert o.check("CHEBI", "CHEBI:51231").verified
     assert not o.check("CHEBI", "CHEBI:1").ok
@@ -44,7 +44,7 @@ def test_loaded_snapshot(tmp_path, onto):
 def test_rrid_cache(tmp_path, onto):
     assert not RRIDCache(tmp_path / "missing.tsv").check("RRID:AB_1").verified
     p = tmp_path / "c.tsv"
-    p.write_text("rrid\tname\nRRID:AB_1\tanti-x\n")
+    p.write_text("rrid\tname\nRRID:AB_1\tanti-x\n", encoding="utf-8")
     cache = RRIDCache(p)
     assert cache.check("RRID:AB_1").ok and cache.check("RRID:AB_1").verified
     assert not cache.check("RRID:AB_2").ok

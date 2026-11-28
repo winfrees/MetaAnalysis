@@ -165,14 +165,14 @@ def generate(folder, spec: AtlasSpec | None = None) -> dict:
                [(r[0], r[1], r[2], r[4], r[5] if r[5] and r[5].startswith("RRID") else None,
                  r[5] if r[5] and r[5].startswith("CHEBI") else None) for r in PANEL])
     _write_csv(man / "channels.csv", ["dataset", "index", "name", "reagent", "target_hgnc"], channels)
-    with open(folder / "rrid_cache.tsv", "w", encoding="utf-8") as f:
+    with open(folder / "rrid_cache.tsv", "w", encoding="utf-8", newline="\n") as f:
         f.write("rrid\tname\n" + "".join(f"{r[5]}\t{r[2]}\n" for r in PANEL if r[5].startswith("RRID")))
     _write_csv(truth / "donors.csv", ["donor", "cohort", *types], true_props)
     info = {"spec": spec.to_json(), "cell_types": CELL_TYPES, "regions": REGIONS,
             "counts": {"donors": len(donors), "specimens": len(specimens), "regions": len(regions),
                        "datasets": len(datasets), "files": len(files), "channels": len(channels),
                        "reagents": len(PANEL), "cohorts": len(cohort_rows)}}
-    (truth / "atlas.json").write_text(json.dumps(info, indent=2, sort_keys=True) + "\n")
+    (truth / "atlas.json").write_text(json.dumps(info, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     return info
 
 

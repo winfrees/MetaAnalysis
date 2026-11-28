@@ -14,9 +14,14 @@
     metaatlas release diff STORE TAG_A TAG_B
     metaatlas release verify STORE TAG
     metaatlas ontology
+    metaatlas objects ingest STORE [DATASET ...] [--adapter NAME] [--option KEY=VALUE ...] [--force]
+    metaatlas objects list STORE
+    metaatlas objects show STORE DATASET [--dictionary] [--csv FILE]
+    metaatlas objects sql STORE "SELECT … FROM objects JOIN datasets …" [--csv FILE]
 
 STORE is a folder (the database is catalog.sqlite inside it) or a database URL such as
-postgresql+psycopg://user@host/atlas. Exit status 1 means errors were found.
+postgresql+psycopg://user@host/atlas; with a URL, --store-dir names the folder for object
+tables and the RRID cache. Exit status 1 means errors were found.
 """
 from __future__ import annotations
 
@@ -97,6 +102,24 @@ def main(argv=None):
     sp = store(rsub.add_parser("verify"))
     sp.add_argument("tag")
     sub.add_parser("ontology", help="the bundled ontology snapshots")
+    obj = sub.add_parser("objects", help="object tables: ingest, list, show, query (M2)")
+    osub = obj.add_subparsers(dest="ocmd", required=True)
+    sp = store(osub.add_parser("ingest", help="read datasets into the object store"))
+    sp.add_argument("datasets", nargs="*", help="dataset IDs (default: every readable dataset)")
+    sp.add_argument("--adapter")
+    sp.add_argument("--option", action="append", default=[], metavar="KEY=VALUE",
+                    help="adapter option; VALUE may be JSON (e.g. genes='[\"CD68\"]')")
+    sp.add_argument("--force", action="store_true", help="read again even if nothing changed")
+    store(osub.add_parser("list"))
+    sp = store(osub.add_parser("show"))
+    sp.add_argument("dataset")
+    sp.add_argument("--dictionary", action="store_true")
+    sp.add_argument("--csv")
+    sp = store(osub.add_parser("sql", help="DuckDB SQL over the views objects, dictionary, datasets"))
+    sp.add_argument("sql")
+    sp.add_argument("--csv")
+    for sp in osub.choices.values():
+        sp.add_argument("--store-dir", help="folder for object tables when STORE is a database URL")
 
     a = p.parse_args(argv)
     try:
@@ -110,8 +133,48 @@ def _run(a):
     if a.cmd == "ontology":
         print(json.dumps(Ontologies().snapshot_info(), indent=2))
         return 0
-    with Catalog.open(a.store) as cat:
+    with Catalog.open(a.store, store_dir=getattr(a, "store_dir", None)) as cat:
+        if a.cmd == "objects":
+            return _run_objects(a, cat)
         return _run_catalog(a, cat)
+
+
+def _option(text):
+    if "=" not in text:
+        raise ValueError(f"--option needs KEY=VALUE, got {text!r}")
+    key, value = text.split("=", 1)
+    try:
+        return key, json.loads(value)
+    except json.JSONDecodeError:
+        return key, value
+
+
+def _run_objects(a, cat):
+    from .io import AdapterError
+    from .objects import ObjectStore
+    store = ObjectStore.of(cat)
+    try:
+        if a.ocmd == "ingest":
+            results = store.ingest(cat, a.datasets or None, dict(map(_option, a.option)), a.adapter, a.force)
+            for r in results:
+                print(f"{r.status:9s} {r.dataset:40s} {r.rows:8d} rows  {r.message}")
+            counts = {s: sum(r.status == s for r in results) for s in ("written", "unchanged", "skipped", "failed")}
+            print(", ".join(f"{n} {s}" for s, n in counts.items()))
+            return 1 if counts["failed"] else 0
+        if a.ocmd == "list":
+            _out(store.list())
+        elif a.ocmd == "show":
+            _out(store.read(a.dataset, dictionary=a.dictionary), a.csv)
+        elif a.ocmd == "sql":
+            import duckdb
+            try:
+                _out(store.connect(cat).sql(a.sql).df(), a.csv)
+            except duckdb.Error as e:
+                raise AdapterError(f"SQL: {e}") from None
+    except AdapterError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _run_catalog(a, cat):

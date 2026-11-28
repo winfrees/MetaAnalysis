@@ -1,6 +1,6 @@
 # MetaAnalysis: a multimodal tissue atlas workbench
 
-**Status: milestone M1 (the catalogue) built; M2 next.** See [Status](#status).
+**Status: milestones M1 (the catalogue) and M2 (dataset adapters) built; M3 next.** See [Status](#status).
 
 MetaAnalysis is a desktop and server tool for meta-analysis across many tissue datasets,
 in the style of a multimodal tissue atlas. Its levels are:
@@ -34,8 +34,9 @@ donor, not the cell, as the unit of replication.
 | Milestone | State |
 |---|---|
 | M0 Foundations | Built: package, CI (Linux / macOS / Windows, Python 3.10–3.12, PostgreSQL), V&V harness, decision records. Open: data inventory and pilot cohorts (M0.3), data governance (M0.5), upstream agreement (M0.6) |
-| M1 Catalogue | Built: entities, manifest import and validation, versions, queries and cohorts, releases, file checksums, ontology and reagent checks, identifier checks, CLI. V&V gate M1 passes on SQLite and PostgreSQL (10 of 10 requirements) |
-| M2 to M8 | Not started |
+| M1 Catalogue | Built: entities, manifest import and validation, versions, queries and cohorts, releases, file checksums, ontology and reagent checks, identifier checks, CLI |
+| M2 Dataset adapters | Built: readers for IBIF napari tables and workspaces, vtea-core exports, AnnData, SpatialData and any table with a column map; one object table format in µm with features named by marker; Parquet object store with DuckDB queries across datasets. V&V gate M2 passes on SQLite and PostgreSQL (15 of 15 requirements) |
+| M3 to M8 | Not started |
 
 ## Quick start
 
@@ -47,6 +48,7 @@ metaatlas import store demo/manifest
 metaatlas coverage store
 metaatlas datasets store "donor.diagnosis == 'AKI' and qc == 'passed'"
 metaatlas release freeze store synthetic-kidney demo-1
+metaatlas objects ingest store                   # object tables (the demo atlas has none yet: see docs/objects.md)
 metaatlas-vv all vv --strict                     # the V&V suite; open vv/results/report.html
 ```
 
@@ -61,5 +63,6 @@ V&V suite in [docs/vv/README.md](docs/vv/README.md).
 | [docs/VV_PLAN.md](docs/VV_PLAN.md) | Verification and validation program: requirements with acceptance criteria, the synthetic atlas with planted effects, statistical calibration, test levels, traceability and release gates |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | The accepted design decisions and their consequences |
 | [docs/catalog.md](docs/catalog.md) | The catalogue: manifest format, checks, queries, versions and releases |
+| [docs/objects.md](docs/objects.md) | Object tables: the readers, the table format, units and markers, the object store |
 | [docs/vv/README.md](docs/vv/README.md), [docs/vv/requirements.md](docs/vv/requirements.md) | Running the V&V suite; the requirements, generated from the code |
 | [docs/UPSTREAM.md](docs/UPSTREAM.md) | What IBIF napari and vtea-core need to provide, and in which milestone |

@@ -357,11 +357,11 @@ class Catalog:
 
         def check(f):
             path = mf.uri_to_path(f["uri"])
-            if not path.is_file():
+            if not path.exists():
                 return FileCheck(f["_key"], f["uri"], "missing", f["sha256"])
-            if path.stat().st_size != f["size"]:
-                return FileCheck(f["_key"], f["uri"], "size_changed", f["sha256"])
-            digest = mf.sha256_file(path)
+            size, digest = mf.measure_path(path)
+            if size != f["size"]:
+                return FileCheck(f["_key"], f["uri"], "size_changed", f["sha256"], digest)
             status = "ok" if digest == f["sha256"] else "checksum_changed"
             return FileCheck(f["_key"], f["uri"], status, f["sha256"], digest)
 

@@ -14,13 +14,16 @@ from pathlib import Path
 from .. import __version__
 from ..ontology import Ontologies
 from .checks import Context
-from .checks.catalog import CHECKS
+from .checks.catalog import CHECKS as _CATALOG
+from .checks.io import CHECKS as _IO
 from .requirements import CURRENT_MILESTONE, LIMITS, REQUIREMENTS, gated
 from .synth.atlas import AtlasSpec, CohortSpec
 
+CHECKS = {**_CATALOG, **_IO}
+
 
 def load_spec(truth: Path) -> AtlasSpec:
-    d = json.loads((truth / "truth" / "atlas.json").read_text())["spec"]
+    d = json.loads((truth / "truth" / "atlas.json").read_text(encoding="utf-8"))["spec"]
     d["cohorts"] = [CohortSpec(**c) for c in d["cohorts"]]
     d["sites"] = tuple(d["sites"])
     return AtlasSpec(**d)
@@ -78,7 +81,7 @@ def run(truth, results, only=None, limits=None, db=None, milestone=CURRENT_MILES
     doc = {"generated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
            "milestone": milestone, "truth": str(truth), "limits": lim,
            "environment": environment(db), "requirements": out}
-    (results / "results.json").write_text(json.dumps(doc, indent=2, default=str) + "\n")
+    (results / "results.json").write_text(json.dumps(doc, indent=2, default=str) + "\n", encoding="utf-8", newline="\n")
     return doc
 
 

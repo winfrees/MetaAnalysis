@@ -68,9 +68,13 @@ EFO term), `imaging_method` (an FBbi term), `instrument`, `voxel_z_um`, `voxel_y
 `voxel_x_um`, `qc` (`pending`, `passed`, `failed`), and batch keys as columns starting with
 `batch.`, e.g. `batch.site`, `batch.run`.
 
-**files**: `dataset`, `path` (relative to the manifest folder, or absolute), `role` (`raw`,
-`labels`, `table`, `workspace`, `omics`, `other`), `sha256` (optional: if given, the file
-must match it). The catalogue measures every file's size and SHA-256 at import.
+**files**: `dataset`, `path` (relative to the manifest folder, or absolute; a file or a
+folder such as an IBIF workspace or a SpatialData store), `role` (`raw`, `labels`, `table`,
+`workspace`, `omics`, `other`), `format` (which reader opens it: `ibif-workspace`,
+`ibif-table`, `vtea-table`, `anndata`, `spatialdata`, `table`, `image`, `other`; see
+[objects.md](objects.md)), `sha256` (optional: if given, the file must match it). The
+catalogue measures every file's size and SHA-256 at import. A folder's checksum covers every
+file in it (path and content), so adding, removing or changing any file changes it.
 
 **reagents** (decision D3): `id`, `type` (`antibody`, `stain`, `lectin`, `probe`, `other`),
 `name`, `rrid` (required for antibodies, e.g. `RRID:AB_2314167`), `chebi` (dyes, e.g.

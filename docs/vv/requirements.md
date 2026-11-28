@@ -4,7 +4,7 @@ Generated from `src/metaatlas/vv/requirements.py` (`metaatlas-vv requirements > 
 
 *Verification* compares the tool with an independent calculation of the same thing; *validation* compares it with the synthetic truth or a real-world reference. Risk classes are defined in [VV_PLAN.md](../VV_PLAN.md#1-organisation).
 
-Current milestone: **M1**. Requirements of later milestones are *planned*: listed for traceability, checked when their milestone is built.
+Current milestone: **M2**. Requirements of later milestones are *planned*: listed for traceability, checked when their milestone is built.
 
 | ID | Area | Requirement | Kind | Risk | Gate | Goals | Status |
 |---|---|---|---|---|---|---|---|
@@ -18,12 +18,12 @@ Current milestone: **M1**. Requirements of later milestones are *planned*: liste
 | VV-CAT-07 | Catalogue | Ontology terms and reagent IDs are valid | verification | B | M1 | G5 | checked |
 | VV-CAT-08 | Catalogue | Channels link to the right reagent and target | verification | A | M1 | G5 | checked |
 | VV-SEC-01 | Security | No direct identifiers are stored | verification | A | M1 | G6 | checked |
+| VV-IO-01 | Adapters | IBIF napari workspaces and measurement tables are read correctly | verification | A | M2 | G2 | checked |
+| VV-IO-02 | Adapters | vtea-core exports are read correctly | verification | A | M2 | G2 | checked |
+| VV-IO-03 | Adapters | AnnData and SpatialData are read correctly | verification | A | M2 | G5 | checked |
+| VV-IO-04 | Adapters | Features are matched by marker, not by position | verification | A | M2 | G5 | checked |
+| VV-IO-05 | Adapters | Units are normalised | verification | A | M2 | G2 | checked |
 | VV-H-02 | Harness | The suite's statistical metrics are correct | verification | A | M5 | G7 | planned |
-| VV-IO-01 | Adapters | IBIF napari workspaces and measurement tables are read correctly | verification | A | M2 | G2 | planned |
-| VV-IO-02 | Adapters | vtea-core exports and protocols are read correctly | verification | A | M2 | G2 | planned |
-| VV-IO-03 | Adapters | AnnData and SpatialData are read correctly | verification | A | M2 | G5 | planned |
-| VV-IO-04 | Adapters | Features are matched by marker, not by position | verification | A | M2 | G5 | planned |
-| VV-IO-05 | Adapters | Units are normalised | verification | A | M2 | G2 | planned |
 | VV-PIPE-01 | Pipelines | Same result in MetaAnalysis as in IBIF napari | verification | A | M3 | G3 | planned |
 | VV-PIPE-02 | Pipelines | Same result in MetaAnalysis as in vtea-core | verification | A | M3 | G3 | planned |
 | VV-PIPE-03 | Pipelines | The full chain recovers the truth | validation | A | M5 | G3, G4 | planned |
@@ -234,3 +234,85 @@ Current milestone: **M1**. Requirements of later milestones are *planned*: liste
 - stored donor IDs are pseudonymous codes; no identifier-like column is stored
 
 *kind: verification; risk class A; gate M1; goals G6*
+
+## VV-IO-01: IBIF napari workspaces and measurement tables are read correctly
+
+**Requirement.** Tables and workspaces written by IBIF napari shall be read with every object's size, centroid and intensity statistics in µm and named by marker, and typed tables' phenotypes as cell types.
+
+**Feature.** ibif-table and ibif-workspace adapters; object store
+
+**Method.** Test: tables written by IBIF napari's own measurement code (fixtures from scripts/make_adapter_fixtures.py) for a synthetic scene of known truth: a layer table with two time points, a joined nuclei + cells table, a typed table and a workspace; compared with the truth computed with NumPy from the scene's labels and image.
+
+**Acceptance criteria.**
+
+- sizes, centroids and every intensity statistic equal the truth (rel. 1e-9)
+- the typed table's phenotypes become cell types; levels and gates are kept
+- a workspace gives the same table as its exported joined table, and records itself for napari
+- every channel is matched to its channel record and named by marker
+- every IBIF fixture ingests
+
+*kind: verification; risk class A; gate M2; goals G2*
+
+## VV-IO-02: vtea-core exports are read correctly
+
+**Requirement.** Tables exported by vtea-core shall be read with centroids and volumes in µm, intensities named by marker through their channel index, and every column traced in the data dictionary.
+
+**Feature.** vtea-table adapter
+
+**Method.** Test: vtea-core's extract_measurements_by_channel and export_table on the synthetic scene (CSV with dictionary, and Parquet); compared with the NumPy truth.
+
+**Acceptance criteria.**
+
+- centroids, volume and intensities equal the truth (rel. 1e-9)
+- every vtea-core column is traced in the dictionary, with its channel index
+- CSV and Parquet exports give the same table
+
+*kind: verification; risk class A; gate M2; goals G2*
+
+## VV-IO-03: AnnData and SpatialData are read correctly
+
+**Requirement.** Cell types, CL terms, QC values, coordinates and selected genes shall be read from AnnData files and SpatialData tables exactly as stored.
+
+**Feature.** anndata and spatialdata adapters
+
+**Method.** Test: an AnnData file and a SpatialData store with known obs, obsm['spatial'] and X.
+
+**Acceptance criteria.**
+
+- both omics datasets ingest
+- AnnData: cell type, CL term, QC, coordinates and genes identical to the source
+- SpatialData: cell type, CL term, QC, coordinates and instance IDs identical to the source
+
+*kind: verification; risk class A; gate M2; goals G5*
+
+## VV-IO-04: Features are matched by marker, not by position
+
+**Requirement.** Two datasets with the same markers in a different channel order, or with different channel names, shall give identical harmonised tables.
+
+**Feature.** Normaliser: channel records and markers
+
+**Method.** Test: the IBIF and vtea-core fixtures with their channels permuted and renamed, and channel records to match.
+
+**Acceptance criteria.**
+
+- IBIF tables with channels in another order give identical tables
+- vtea-core tables with channels in another order give identical tables
+
+*kind: verification; risk class A; gate M2; goals G5*
+
+## VV-IO-05: Units are normalised
+
+**Requirement.** Lengths and sizes in px, nm, mm or µm shall give the same µm values; a table in px from a dataset with no voxel size shall be refused.
+
+**Feature.** Normaliser: units
+
+**Method.** Test: the same objects in µm and px (IBIF), and in nm and mm (generic table).
+
+**Acceptance criteria.**
+
+- an IBIF table in px gives the same µm values as one in µm
+- a px length on anisotropic voxels stays in px; the µm one matches the object's volume
+- tables in nm and mm give the same µm values
+- a table in px from a dataset with no voxel size is refused
+
+*kind: verification; risk class A; gate M2; goals G2*

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-CURRENT_MILESTONE = "M1"
+CURRENT_MILESTONE = "M2"
 MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8")
 
 # Acceptance limits. Names are stable: they are what --limits overrides.
@@ -141,14 +141,64 @@ REQUIREMENTS: list[Requirement] = [
       "verification", "A", "M1", ("G6",), "sec01_identifiers"),
 ]
 
+REQUIREMENTS += [
+    R("VV-IO-01", "Adapters", "IBIF napari workspaces and measurement tables are read correctly",
+      "Tables and workspaces written by IBIF napari shall be read with every object's size, centroid "
+      "and intensity statistics in µm and named by marker, and typed tables' phenotypes as cell types.",
+      "ibif-table and ibif-workspace adapters; object store",
+      "Test: tables written by IBIF napari's own measurement code (fixtures from "
+      "scripts/make_adapter_fixtures.py) for a synthetic scene of known truth: a layer table with two "
+      "time points, a joined nuclei + cells table, a typed table and a workspace; compared with the "
+      "truth computed with NumPy from the scene's labels and image.",
+      ("sizes, centroids and every intensity statistic equal the truth (rel. 1e-9)",
+       "the typed table's phenotypes become cell types; levels and gates are kept",
+       "a workspace gives the same table as its exported joined table, and records itself for napari",
+       "every channel is matched to its channel record and named by marker",
+       "every IBIF fixture ingests"),
+      "verification", "A", "M2", ("G2",), "io01_ibif"),
+    R("VV-IO-02", "Adapters", "vtea-core exports are read correctly",
+      "Tables exported by vtea-core shall be read with centroids and volumes in µm, intensities named "
+      "by marker through their channel index, and every column traced in the data dictionary.",
+      "vtea-table adapter",
+      "Test: vtea-core's extract_measurements_by_channel and export_table on the synthetic scene (CSV "
+      "with dictionary, and Parquet); compared with the NumPy truth.",
+      ("centroids, volume and intensities equal the truth (rel. 1e-9)",
+       "every vtea-core column is traced in the dictionary, with its channel index",
+       "CSV and Parquet exports give the same table"),
+      "verification", "A", "M2", ("G2",), "io02_vtea"),
+    R("VV-IO-03", "Adapters", "AnnData and SpatialData are read correctly",
+      "Cell types, CL terms, QC values, coordinates and selected genes shall be read from AnnData "
+      "files and SpatialData tables exactly as stored.",
+      "anndata and spatialdata adapters",
+      "Test: an AnnData file and a SpatialData store with known obs, obsm['spatial'] and X.",
+      ("both omics datasets ingest",
+       "AnnData: cell type, CL term, QC, coordinates and genes identical to the source",
+       "SpatialData: cell type, CL term, QC, coordinates and instance IDs identical to the source"),
+      "verification", "A", "M2", ("G5",), "io03_omics", needs=("anndata",)),
+    R("VV-IO-04", "Adapters", "Features are matched by marker, not by position",
+      "Two datasets with the same markers in a different channel order, or with different channel "
+      "names, shall give identical harmonised tables.",
+      "Normaliser: channel records and markers",
+      "Test: the IBIF and vtea-core fixtures with their channels permuted and renamed, and channel "
+      "records to match.",
+      ("IBIF tables with channels in another order give identical tables",
+       "vtea-core tables with channels in another order give identical tables"),
+      "verification", "A", "M2", ("G5",), "io04_markers"),
+    R("VV-IO-05", "Adapters", "Units are normalised",
+      "Lengths and sizes in px, nm, mm or µm shall give the same µm values; a table in px from a "
+      "dataset with no voxel size shall be refused.",
+      "Normaliser: units",
+      "Test: the same objects in µm and px (IBIF), and in nm and mm (generic table).",
+      ("an IBIF table in px gives the same µm values as one in µm",
+       "a px length on anisotropic voxels stays in px; the µm one matches the object's volume",
+       "tables in nm and mm give the same µm values",
+       "a table in px from a dataset with no voxel size is refused"),
+      "verification", "A", "M2", ("G2",), "io05_units"),
+]
+
 # Planned requirements of later milestones (VV_PLAN §3): listed for traceability.
 _PLANNED = [
     ("VV-H-02", "Harness", "The suite's statistical metrics are correct", "verification", "A", "M5", ("G7",)),
-    ("VV-IO-01", "Adapters", "IBIF napari workspaces and measurement tables are read correctly", "verification", "A", "M2", ("G2",)),
-    ("VV-IO-02", "Adapters", "vtea-core exports and protocols are read correctly", "verification", "A", "M2", ("G2",)),
-    ("VV-IO-03", "Adapters", "AnnData and SpatialData are read correctly", "verification", "A", "M2", ("G5",)),
-    ("VV-IO-04", "Adapters", "Features are matched by marker, not by position", "verification", "A", "M2", ("G5",)),
-    ("VV-IO-05", "Adapters", "Units are normalised", "verification", "A", "M2", ("G2",)),
     ("VV-PIPE-01", "Pipelines", "Same result in MetaAnalysis as in IBIF napari", "verification", "A", "M3", ("G3",)),
     ("VV-PIPE-02", "Pipelines", "Same result in MetaAnalysis as in vtea-core", "verification", "A", "M3", ("G3",)),
     ("VV-PIPE-03", "Pipelines", "The full chain recovers the truth", "validation", "A", "M5", ("G3", "G4")),

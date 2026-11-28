@@ -335,9 +335,29 @@ def _measure(base: Path, rel: str):
     p = Path(rel)
     p = p if p.is_absolute() else (base / p)
     p = Path(os.path.abspath(p))
-    if not p.is_file():
+    if not p.exists():
         return p.as_uri(), None, None, f"file not found: {p}"
-    return p.as_uri(), p.stat().st_size, sha256_file(p), None
+    size, digest = measure_path(p)
+    return p.as_uri(), size, digest, None
+
+
+def measure_path(path: Path):
+    """(size in bytes, SHA-256) of a file, or of a folder's whole tree (see `sha256_tree`)."""
+    if path.is_dir():
+        files = [f for f in sorted(path.rglob("*")) if f.is_file()]
+        return sum(f.stat().st_size for f in files), sha256_tree(path)
+    return path.stat().st_size, sha256_file(path)
+
+
+def sha256_tree(folder: Path):
+    """SHA-256 over every file in a folder: relative path (with /), a NUL, and the file's own
+    SHA-256, in sorted order. Renaming, adding, removing or changing any file changes it."""
+    h = hashlib.sha256()
+    for f in sorted(x for x in folder.rglob("*") if x.is_file()):
+        h.update(f.relative_to(folder).as_posix().encode())
+        h.update(b"\0")
+        h.update(sha256_file(f).encode())
+    return h.hexdigest()
 
 
 def uri_to_path(uri: str) -> Path:

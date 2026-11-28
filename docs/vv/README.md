@@ -17,7 +17,7 @@ metaatlas-vv run vv/truth vv/results         # run the checks
 metaatlas-vv run vv/truth vv/results-pg --db postgresql+psycopg://postgres@localhost/postgres
 metaatlas-vv report vv/results               # report.html + report.md
 metaatlas-vv hash vv/truth                   # SHA-256 of the truth (identical on every OS)
-metaatlas-vv requirements > docs/vv/requirements.md
+metaatlas-vv requirements --out docs/vv/requirements.md
 ```
 
 | Option | What it does |
@@ -30,7 +30,7 @@ metaatlas-vv requirements > docs/vv/requirements.md
 | `--strict` | Exit with status 1 unless every requirement gated at the current milestone passed; NOT RUN counts as a failure |
 | `--milestone M1` | The gate to check (default: the current milestone) |
 
-The full suite takes about 20 s on one CPU core.
+The full suite takes about 25 s on one CPU core.
 
 ## What is in a results folder
 
@@ -60,6 +60,18 @@ truth/truth/donors.csv    each donor's true cell type proportions (Dirichlet dra
 
 The planted-error manifests used by VV-CAT-02, VV-CAT-07 and VV-SEC-01 are made from it
 (`vv/synth/errors.py`): 23 variants with one known problem each.
+
+## The adapter fixtures (M2)
+
+`src/metaatlas/vv/fixtures/adapters/` holds tables written by the real IBIF napari and vtea-core
+code for a small synthetic 3D scene (9 cells with nuclei, 3 channels, 2 time points, anisotropic
+voxels): IBIF layer, px, joined and typed tables and a workspace, and a vtea-core CSV / Parquet
+export with its dictionary. `versions.json` records the versions and commits that wrote them.
+They are rebuilt with `scripts/make_adapter_fixtures.py` when those pins change. The checks also
+make permuted-channel copies, nm / mm tables, an AnnData file and a SpatialData store at run
+time. The truth is computed from the scene's labels and image with NumPy
+(`vv/synth/objects.py`). VV-IO-03 needs anndata (`pip install -e ".[omics]"`) and is NOT RUN
+without it.
 
 ## Independence
 

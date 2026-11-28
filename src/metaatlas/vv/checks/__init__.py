@@ -65,8 +65,15 @@ class Context:
         return target
 
     def new_catalog(self, name) -> Catalog:
-        """A fresh, empty catalogue with the truth's resolved-RRID cache."""
-        store = self.scratch(f"store-{name}")
+        """A fresh, empty catalogue with the truth's resolved-RRID cache. Each call gets its own
+        folder, so a catalogue in use is never deleted by a later one (Windows refuses to delete an
+        open database, and elsewhere it would vanish under its user)."""
+        used = {Path(c.store_dir).name for c in self._catalogs if c.store_dir}
+        folder, n = f"store-{name}", 1
+        while folder in used:
+            n += 1
+            folder = f"store-{name}-{n}"
+        store = self.scratch(folder)
         shutil.copy(self.truth / "rrid_cache.tsv", store / "rrid_cache.tsv")
         if self.db is None:
             cat = Catalog.open(store)
