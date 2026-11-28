@@ -111,24 +111,26 @@ class ObjectStore:
                 status = "skipped" if datasets is None and "no file an adapter can read" in str(e) else "failed"
                 results.append(IngestResult(ds, status, message=str(e)))
                 continue
-            self._write(table, key, options, catalog)
+            sources = [{"path": f["path"], "sha256": f["sha256"]} for f in catalog.records("file")
+                       if f["dataset"] == ds]
+            self.write(table, key, options, sources)
             results.append(IngestResult(ds, "written", len(table.frame), "; ".join(table.notes)))
         return results
 
-    def _write(self, table, key, options, catalog):
+    def write(self, table, key, options, sources, extra=None):
+        """Write one dataset's object table (atomically: a temporary folder moved into place)."""
         self.root.mkdir(parents=True, exist_ok=True)
         tmp = self.root / f".tmp-{table.dataset}-{uuid.uuid4().hex[:8]}"
         tmp.mkdir()
         frame = _parquet_safe(table.frame)
         frame.to_parquet(tmp / "objects.parquet", index=False)
         _parquet_safe(table.dictionary).to_parquet(tmp / "dictionary.parquet", index=False)
-        files = [{"path": f["path"], "sha256": f["sha256"]} for f in catalog.records("file")
-                 if f["dataset"] == table.dataset]
         meta = {"dataset": table.dataset, "adapter": table.adapter, "options": options,
-                "ingest_key": key, "sources": files, "rows": len(frame),
+                "ingest_key": key, "sources": sources, "rows": len(frame),
                 "features": len(frame.columns) - len(CORE), "notes": table.notes,
                 "napari": table.napari, "labels": table.labels, "metaatlas": __version__,
-                "written": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+                "written": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                **(extra or {})}
         (tmp / "meta.json").write_text(json.dumps(meta, indent=2, default=str) + "\n", encoding="utf-8", newline="\n")
         target = self.folder(table.dataset)
         old = None

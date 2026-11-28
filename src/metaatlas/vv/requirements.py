@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-CURRENT_MILESTONE = "M2"
+CURRENT_MILESTONE = "M3"
 MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8")
 
 # Acceptance limits. Names are stable: they are what --limits overrides.
@@ -18,6 +18,7 @@ LIMITS = {
     "cat05_queries": 200,        # random queries compared with the independent evaluation
     "cat03_changed_rows": 3,     # rows changed for the versioning check
     "cat04_files": 10,           # files corrupted one at a time
+    "exec02_trials": 5,          # runs killed at a random moment and resumed
 }
 
 
@@ -196,19 +197,87 @@ REQUIREMENTS += [
       "verification", "A", "M2", ("G2",), "io05_units"),
 ]
 
+REQUIREMENTS += [
+    R("VV-PIPE-01", "Pipelines", "A pipeline gives the same result in MetaAnalysis as in IBIF napari",
+      "An IBIF napari pipeline run by MetaAnalysis shall give exactly the labels and measurement tables "
+      "that IBIF napari's own functions give on the same image and settings.",
+      "ibif-napari pipeline adapter; engine",
+      "Test: threshold + watershed nuclei, expanded into cells, measured, on six synthetic datasets; the "
+      "same IBIF napari functions called directly on the same images.",
+      ("the pipeline runs on every fitting dataset",
+       "nuclei and cell labels identical to IBIF napari's functions run directly",
+       "measurement tables identical to IBIF napari's measure_block + combine",
+       "every object of the table reaches the atlas object table"),
+      "verification", "A", "M3", ("G3",), "pipe01_ibif", needs=("ibif-napari",)),
+    R("VV-PIPE-02", "Pipelines", "A pipeline gives the same result in MetaAnalysis as in vtea-core",
+      "A vtea-core protocol run by MetaAnalysis shall give exactly the table vtea-core's own run of the "
+      "protocol gives, with the dataset's voxel size.",
+      "vtea-core pipeline adapter",
+      "Test: a threshold + label + measure protocol built with vtea-core, run by both on three datasets.",
+      ("the protocol runs on every selected dataset",
+       "measurement tables identical to vtea-core's own run of the protocol",
+       "the object tables have centroids in µm (the dataset's voxel size) and features by marker"),
+      "verification", "A", "M3", ("G3",), "pipe02_vtea", needs=("vtea-core",)),
+    R("VV-PIPE-04", "Pipelines", "The input contract excludes datasets that do not fit",
+      "Datasets without a required marker, with a voxel size out of range, with failed QC, of another "
+      "modality or without an image shall be excluded with the reason; fitting datasets shall be kept.",
+      "Input contract (pipelines/contract.py)",
+      "Test: five datasets that each break the contract one way, six that fit.",
+      ("each unfit dataset is excluded with the right reason(s) and no other",
+       "every fitting dataset is kept, with its nuclei channel mapped"),
+      "verification", "A", "M3", ("G3",), "pipe04_contract", needs=("ibif-napari",)),
+    R("VV-PIPE-05", "Pipelines", "Pipeline hashing is canonical",
+      "Equivalent pipeline specs shall have the same hash, and any change to a parameter a different one.",
+      "PipelineSpec.hash",
+      "Test: keys reordered, integral floats, YAML vs JSON, relabelling; every parameter changed in turn.",
+      ("equivalent specs give the same hash", "changing any single parameter changes the hash"),
+      "verification", "A", "M3", ("G3", "G6"), "pipe05_hashing"),
+    R("VV-EXEC-01", "Execution", "The cache re-runs exactly what changed",
+      "After a change, exactly the steps it affects shall run again, and nothing else.",
+      "Content-addressed cache; planner",
+      "Test: no change; a change to step 2; to step 1; to labels only; one dataset's channel record; one "
+      "dataset's image. The planned steps are compared with the expected list.",
+      ("each change re-runs exactly the steps it affects",),
+      "verification", "A", "M3", ("G3",), "exec01_cache", needs=("ibif-napari",)),
+    R("VV-EXEC-02", "Execution", "Killed runs resume correctly",
+      "A run killed at any moment shall resume to results identical to an uninterrupted run, and no "
+      "partial result shall ever be used.",
+      "Atomic cache entries; resume",
+      "Test: exec02_trials runs on a local process pool, each killed (SIGKILL, whole process group) once "
+      "a random number of its steps were cached, plus a random pause of up to 50 ms; then resumed.",
+      ("resumed runs give results identical to an uninterrupted run",
+       "no partial cache entry is ever read (every entry matches its checksums)",
+       "at least 80% of the trials were killed part-way through the run"),
+      "verification", "B", "M3", ("G3",), "exec02_resume", needs=("ibif-napari",)),
+    R("VV-EXEC-03", "Execution", "Executors give the same results",
+      "Serial, local-pool and SLURM execution shall give identical results.",
+      "Executors (engine/executors.py)",
+      "Test: the same run in three fresh stores, serial, on a 2-worker pool, and as a SLURM array job "
+      "through a stand-in sbatch / squeue.",
+      ("every executor runs every dataset", "serial, local and SLURM (fake) give identical outputs"),
+      "verification", "A", "M3", ("G3",), "exec03_executors", needs=("ibif-napari",)),
+    R("VV-EXEC-04", "Execution", "Runs are reproducible",
+      "The same pipeline on the same data shall give byte-identical outputs.",
+      "Engine; deterministic output files",
+      "Test: two runs in two fresh stores; every output's SHA-256 compared.",
+      ("every step's outputs are byte-identical (SHA-256)",
+       "object tables are identical, down to the Parquet bytes",
+       "run results are identical apart from times and host"),
+      "verification", "A", "M3", ("G6",), "exec04_reproducible", needs=("ibif-napari",)),
+    R("VV-EXEC-05", "Execution", "Provenance is complete",
+      "Every result shall record its inputs with checksums, parameters, tool versions, host, seed and "
+      "time, and be re-creatable from that record alone.",
+      "Provenance records; reproduce",
+      "Test: every record of a run inspected; every step re-run from its record into a scratch cache.",
+      ("every result records its inputs (with checksums), parameters, versions, host, seed and time",
+       "every result is re-created exactly from its provenance record alone"),
+      "verification", "A", "M3", ("G6",), "exec05_provenance", needs=("ibif-napari",)),
+]
+
 # Planned requirements of later milestones (VV_PLAN §3): listed for traceability.
 _PLANNED = [
     ("VV-H-02", "Harness", "The suite's statistical metrics are correct", "verification", "A", "M5", ("G7",)),
-    ("VV-PIPE-01", "Pipelines", "Same result in MetaAnalysis as in IBIF napari", "verification", "A", "M3", ("G3",)),
-    ("VV-PIPE-02", "Pipelines", "Same result in MetaAnalysis as in vtea-core", "verification", "A", "M3", ("G3",)),
     ("VV-PIPE-03", "Pipelines", "The full chain recovers the truth", "validation", "A", "M5", ("G3", "G4")),
-    ("VV-PIPE-04", "Pipelines", "The input contract excludes datasets that do not fit", "verification", "A", "M3", ("G3",)),
-    ("VV-PIPE-05", "Pipelines", "Pipeline hashing is canonical", "verification", "A", "M3", ("G3", "G6")),
-    ("VV-EXEC-01", "Execution", "The cache re-runs exactly what changed", "verification", "A", "M3", ("G3",)),
-    ("VV-EXEC-02", "Execution", "Killed runs resume correctly", "verification", "B", "M3", ("G3",)),
-    ("VV-EXEC-03", "Execution", "Executors give the same results", "verification", "A", "M3", ("G3",)),
-    ("VV-EXEC-04", "Execution", "Runs are reproducible", "verification", "A", "M3", ("G6",)),
-    ("VV-EXEC-05", "Execution", "Provenance is complete", "verification", "A", "M3", ("G6",)),
     ("VV-EXP-01", "Experiments", "The plan selects exactly the right datasets", "verification", "A", "M4", ("G3",)),
     ("VV-EXP-02", "Experiments", "Sweeps expand correctly", "verification", "B", "M4", ("G3",)),
     ("VV-EXP-03", "Experiments", "Batch confounding is detected", "verification", "A", "M4", ("G4",)),

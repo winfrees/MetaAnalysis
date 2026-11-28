@@ -476,6 +476,18 @@ M0.3.
 **Exit:** a pipeline exported from IBIF napari runs on 20 pilot datasets on the cluster and
 gives the same tables as running it in napari, within the stated tolerances.
 
+**Status (2026-11-28):** the M3 V&V gate passes on SQLite and PostgreSQL (`docs/pipelines.md`).
+- **Built:** M3.1, M3.3 to M3.6, M3.8 and M3.10.
+- **M3.2:** the IBIF napari adapter runs IBIF napari's own processing functions headless (segment,
+  secondary, measure, phenotype). Its results match those functions called directly (VV-PIPE-01).
+  The "Export as pipeline…" button in IBIF napari (U1) is still needed, so pipelines are written
+  as YAML for now.
+- **M3.7:** serial, local-pool and SLURM executors are built. The SLURM executor is tested with a
+  stand-in `sbatch`. The IBIF GPU-server executor and submitting over SSH are not built.
+- **M3.9:** "Try on…" is `pipeline try`; opening the results in napari waits for M7.
+- **Still open:** a real-cluster run and the pilot-data part of the exit wait on cluster access
+  and M0.3.
+
 ### M4: Cohort experiment engine (0.4, ~5 weeks)
 
 | Task | Description |

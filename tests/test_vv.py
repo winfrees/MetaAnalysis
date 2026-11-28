@@ -5,17 +5,30 @@ import pytest
 
 from metaatlas.vv import report
 from metaatlas.vv.requirements import REQUIREMENTS, gated, markdown
-from metaatlas.vv.run import run, strict_ok
+from metaatlas.vv.run import run
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+MODULES = {"vtea-core": "vtea_core", "ibif-napari": "ibif_napari", "anndata": "anndata"}
+
+
+def _missing(req):
+    """The optional tools a requirement needs that are not installed here."""
+    import importlib.util
+    return [n for n in req.needs if importlib.util.find_spec(MODULES.get(n, n)) is None]
+
+
 @pytest.mark.req(*[r.id for r in gated() if not r.planned])
 def test_quick_suite_passes(atlas, tmp_path):
+    """Every gated requirement passes, except those whose optional tool is not installed here:
+    the V&V workflow installs them all and runs with --strict."""
+    from metaatlas.vv.requirements import BY_ID
     doc = run(atlas, tmp_path / "results")
     failed = {r["id"]: r["criteria"] or r["notes"] for r in doc["requirements"]
-              if r["gated"] and r["status"] != "PASS"}
-    assert strict_ok(doc), failed
+              if r["gated"] and r["status"] != "PASS"
+              and not (r["status"] == "NOT RUN" and _missing(BY_ID[r["id"]]))}
+    assert not failed, failed
     html = report.write(tmp_path / "results")
     assert html.exists() and "PASSED" in html.read_text(encoding="utf-8")
 

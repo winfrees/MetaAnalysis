@@ -24,6 +24,9 @@ dependencies = [
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.1"]
 omics = ["anndata>=0.10", "zarr>=2.16"]
+# pipelines: images (TIFF) and IBIF napari's processing functions' own needs; IBIF napari itself is
+# installed with --no-deps (see docs/pipelines.md), vtea-core from its repository
+pipelines = ["tifffile>=2023.1", "scikit-image>=0.22"]
 dev = ["pytest>=8", "pytest-cov", "hypothesis>=6", "ruff>=0.5"]
 
 [project.scripts]

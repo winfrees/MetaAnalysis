@@ -1,7 +1,7 @@
 # Decisions
 
 Decisions D1 to D7 from [PLAN.md §11](PLAN.md#11-decisions), accepted on 2026-11-28. D8 and D9
-were made while building M1, D10 while building M2.
+were made while building M1, D10 while building M2, D11 while building M3.
 A decision is changed only by adding a new entry that replaces it, never by editing an
 accepted one.
 
@@ -17,6 +17,7 @@ accepted one.
 | D8 | How entities are stored | Versioned, append-only records with validated JSON data |
 | D9 | Which ontologies are bundled | CL, UBERON and HGNC snapshots; other identifiers format-checked unless a snapshot is loaded |
 | D10 | The object table format | Fixed core columns in µm, then features named `<objects>: <marker> <stat>`, with a data dictionary; one Parquet file per dataset |
+| D11 | How pipelines run | IBIF napari's own functions, headless; a cache entry per step; one worker for every executor; SLURM through a shared file system |
 
 ---
 
@@ -166,3 +167,35 @@ came from. Parquet per dataset lets one dataset be re-ingested without rewriting
 **Consequences.** Readers never convert units themselves; they describe what they found, and
 the normaliser applies one set of rules. A length that cannot be converted (px on anisotropic
 voxels) stays in px, labelled, rather than being converted wrongly.
+
+## D11: How pipelines run
+
+**Decision.**
+- **IBIF napari steps:** these call IBIF napari's processing functions directly (`_classic`,
+  `_cellpose`, `_secondary`, `_measure`). They are installed with `--no-deps`, so napari itself
+  is not needed.
+- **Caching:** each step of each dataset is cached under a key made of its spec, the keys of the
+  steps it reads, the dataset's inputs and the tool versions.
+- **One worker:** a single worker function runs a dataset's task from a task file. The serial,
+  local-pool and SLURM executors all call it, so where a step ran cannot change its result.
+- **SLURM:** submitted as an array job, with the task files, cache and results on a file system
+  the nodes share, so the nodes never touch the database.
+
+**Why.**
+- **IBIF napari's functions:** they are what its panels call, so the same settings give the same
+  labels and tables as in IBIF napari (VV-PIPE-01). This works now, before IBIF napari's own
+  pipeline export (U1) exists.
+- **A cache entry per step:** changing a late step (cells, measurement) re-runs only that step,
+  not the segmentation (VV-EXEC-01).
+- **Tool versions in the key:** a new scikit-image or Cellpose version is treated as a change.
+  That is conservative, and it keeps a cached result from silently standing in for one the new
+  version would compute differently.
+- **Deterministic outputs:** labels are written to a zip with a fixed timestamp, so identical
+  results are byte-identical and can be compared by checksum (VV-EXEC-04).
+
+**Consequences.**
+- **Installs:** a pipeline environment needs IBIF napari's code at a known commit and, for
+  protocols, vtea-core. CI pins both.
+- **Reproduction:** a result can be re-created from its provenance record alone (VV-EXEC-05).
+- **SLURM:** needs a shared file system. Submitting over SSH from a laptop, and the IBIF GPU
+  server, are later work.

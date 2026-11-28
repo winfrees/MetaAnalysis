@@ -23,7 +23,9 @@ from . import manifest as mf
 from . import migrate
 from .models import DICT_PREFIX
 from .query import evaluate
-from .store import Import, Record, Release, ReleaseMember, canonical, content_hash
+from .store import Import, PipelineRecord, Record, Release, ReleaseMember, canonical, content_hash
+
+_MISSING = object()
 
 DB_NAME = "catalog.sqlite"
 RRID_CACHE = "rrid_cache.tsv"
@@ -348,6 +350,66 @@ class Catalog:
             elif a[k][1] != b[k][1]:
                 rows.append((*k, "changed", a[k][0], b[k][0]))
         return pd.DataFrame(rows, columns=["kind", "key", "change", "version_a", "version_b"])
+
+    # ---- pipelines (M3) -----------------------------------------------------------------
+
+    def register_pipeline(self, spec, note="") -> tuple[PipelineRecord, bool]:
+        """Register a pipeline version. Registering the same content again is a no-op; a
+        different content under an existing name and version is refused (bump the version)."""
+        from ..pipelines.spec import PipelineSpec
+        spec = spec if isinstance(spec, PipelineSpec) else PipelineSpec(**spec)
+        with self._session() as s, s.begin():
+            old = s.get(PipelineRecord, (spec.name, spec.version))
+            if old is not None:
+                if old.spec_hash != spec.hash() or old.spec != spec.model_dump(mode="json"):
+                    raise CatalogError(f"{spec.ref} is already registered with other content; "
+                                       f"register it as version {self._next_version(s, spec.name)}")
+                return old, False
+            rec = PipelineRecord(name=spec.name, version=spec.version, spec_hash=spec.hash(),
+                                 spec=spec.model_dump(mode="json"), note=note)
+            s.add(rec)
+        return rec, True
+
+    def _next_version(self, session, name):
+        versions = session.scalars(select(PipelineRecord.version).where(PipelineRecord.name == name)).all()
+        return max(versions, default=0) + 1
+
+    def pipeline(self, ref):
+        """A registered pipeline: `name@version`, or `name` for its latest version."""
+        from ..pipelines.spec import PipelineSpec
+        name, _, ver = str(ref).partition("@")
+        with self._session() as s:
+            q = select(PipelineRecord).where(PipelineRecord.name == name)
+            rec = (s.get(PipelineRecord, (name, int(ver))) if ver else
+                   s.scalars(q.order_by(PipelineRecord.version.desc())).first())
+        if rec is None:
+            raise CatalogError(f"no registered pipeline {ref!r}")
+        return PipelineSpec(**rec.spec)
+
+    def pipelines(self) -> pd.DataFrame:
+        with self._session() as s:
+            rows = s.scalars(select(PipelineRecord).order_by(PipelineRecord.name, PipelineRecord.version)).all()
+            return pd.DataFrame([{"name": r.name, "version": r.version, "adapter": r.spec["adapter"],
+                                  "steps": len(r.spec["steps"]), "hash": r.spec_hash[:16],
+                                  "registered_at": r.registered_at, "note": r.note} for r in rows],
+                                columns=["name", "version", "adapter", "steps", "hash", "registered_at", "note"])
+
+    def pipeline_diff(self, ref_a, ref_b) -> pd.DataFrame:
+        """Every value that differs between two pipeline versions (path, value in A, value in B)."""
+        a, b = self.pipeline(ref_a).computational(), self.pipeline(ref_b).computational()
+        rows = []
+
+        def walk(x, y, path):
+            if isinstance(x, dict) and isinstance(y, dict):
+                for k in sorted(set(x) | set(y)):
+                    walk(x.get(k, _MISSING), y.get(k, _MISSING), f"{path}.{k}" if path else k)
+            elif isinstance(x, list) and isinstance(y, list) and len(x) == len(y):
+                for i, (u, v) in enumerate(zip(x, y, strict=True)):
+                    walk(u, v, f"{path}[{i}]")
+            elif x != y:
+                rows.append((path, None if x is _MISSING else x, None if y is _MISSING else y))
+        walk(a, b, "")
+        return pd.DataFrame(rows, columns=["path", ref_a, ref_b])
 
     # ---- files ------------------------------------------------------------------------
 

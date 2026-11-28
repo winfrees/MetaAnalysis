@@ -23,7 +23,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e ".[postgres,omics]"
+      # vtea-core (VV-IO-02, VV-PIPE-02) and IBIF napari's processing code (VV-PIPE-*, VV-EXEC-*),
+      # pinned to the commits the fixtures and checks were written against
+      - run: pip install -e ".[postgres,omics,pipelines]" "vtea-core @ git+https://github.com/winfrees/vtea-python@b2badb09d2595ce529100af7a06ddcf00e8f2799#subdirectory=packages/vtea-core"
+      - run: pip install --no-deps "ibif-napari @ git+https://github.com/CU-IBIF/Napari_Cellpose@c3bde203b66f8aabf362fe9f552a82fe3fe6325d"
       - name: Start PostgreSQL
         if: matrix.database == 'postgresql'
         run: |
