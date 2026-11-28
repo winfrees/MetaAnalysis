@@ -12,10 +12,11 @@ Contents
 8. [GUI](#8-gui)
 9. [Milestones and tasks](#9-milestones-and-tasks)
 10. [Risks](#10-risks)
-11. [Open decisions](#11-open-decisions)
+11. [Decisions](#11-decisions)
 
 The V&V program is in [VV_PLAN.md](VV_PLAN.md). What this plan needs from IBIF napari and
-vtea-core is in [UPSTREAM.md](UPSTREAM.md).
+vtea-core is in [UPSTREAM.md](UPSTREAM.md). The accepted design decisions are in
+[DECISIONS.md](DECISIONS.md).
 
 ---
 
@@ -39,8 +40,9 @@ vtea-core is in [UPSTREAM.md](UPSTREAM.md).
   and vtea-core.
 - Primary single-cell RNA-seq processing (alignment, ambient RNA removal, doublet calls).
   The tool ingests processed AnnData / SpatialData objects and their cell type labels.
-- A public web portal with anonymous access. The data model and API are designed so a web
-  front end can be added later (M9).
+- A web front end. The 1.0 GUI is a Qt desktop app, but every GUI section is built so it
+  can be ported to the web once finished (decision D1), and the port is M9. A public portal
+  with anonymous access is also M9.
 - Clinical decision support.
 
 ---
@@ -120,6 +122,10 @@ vtea-core is in [UPSTREAM.md](UPSTREAM.md).
    experiment *run* never change once frozen. Corrections create new versions.
 5. **Plug-ins at the seams.** Pipeline adapters, modalities, statistical models,
    integration methods and executors are entry-point plug-ins with a small interface.
+6. **A web path for every GUI section (D1).** Widgets hold no logic. Each section is a Qt
+   widget over a view-model with no Qt imports, which calls the service layer through an
+   interface with an in-process and a REST implementation. Plots are built from JSON
+   specifications that a web page could draw too. See [DECISIONS.md](DECISIONS.md#d1-gui-technology).
 6. **Two deployment modes, one code base.**
    - *Local / lab*: SQLite + files on disk, single user, no server.
    - *Facility / consortium*: PostgreSQL + object store or shared file system,
@@ -135,10 +141,10 @@ vtea-core is in [UPSTREAM.md](UPSTREAM.md).
 | Images | Original files (ND2 / CZI / LIF / TIFF) via IBIF napari readers; OME-Zarr for derived images | Reuses existing readers; Zarr allows chunked and remote access |
 | Omics | AnnData (`.h5ad`), SpatialData (Zarr) | The community standards |
 | Validation | pydantic models + JSON Schema for manifests, pipelines and experiments | Clear errors, and the schemas are versioned |
-| Statistics | statsmodels, scipy, scikit-learn; optional R bridge (lme4, propeller) for cross-checks | Mixed models in Python; R as the V&V reference |
+| Statistics | statsmodels, scipy, scikit-learn; NumPyro or PyMC for the Bayesian composition model (optional extra `metaatlas[bayes]`); optional R bridge (lme4, propeller, MGLM) for cross-checks | Mixed models in Python; R as the V&V reference |
 | Provenance | W3C PROV-style run records; RO-Crate export | Standard and readable without the tool |
 | Executors | `concurrent.futures`; IBIF napari's `_remote` and `_cluster` (SSH, SLURM) | Already built and tested |
-| GUI | Qt (qtpy), matplotlib / pyqtgraph; docks into napari | Same toolkit as IBIF napari, so drill-down is in-process |
+| GUI | Qt (qtpy), matplotlib / pyqtgraph; docks into napari; view-models without Qt; plots from JSON specifications | Same toolkit as IBIF napari, so drill-down is in-process; the view-model and plot specifications keep a web port open (D1) |
 | Server API | FastAPI + OpenAPI | Typed, testable, and ready for a later web front end |
 | Packaging | `pyproject.toml`, `metaatlas` package, `metaatlas` CLI, `metaatlas-vv` V&V CLI | Same pattern as `ibif-napari` and `ibif-napari-vv` |
 
@@ -147,7 +153,7 @@ vtea-core is in [UPSTREAM.md](UPSTREAM.md).
 ```
 src/metaatlas/
   catalog/        schema (ORM), queries, manifest import, validation, releases
-  ontology/       Cell Ontology (CL) / UBERON terms, cell-type mapping tables
+  ontology/       CL, UBERON, HGNC, UniProt / PR, ChEBI, FBbi, OBI / EFO snapshots; RRID lookup; mapping tables
   io/             adapters to read datasets: ibif workspace, vtea export, AnnData, SpatialData, CSV/Parquet
   pipelines/      PipelineSpec, adapters (ibif_napari, vtea_core, external command), registry
   engine/         experiment planner, cache, executors, scheduler, provenance
@@ -155,7 +161,7 @@ src/metaatlas/
   integrate/      harmonisation, cross-modal concordance, donor feature tables
   export/         figures, tables, RO-Crate bundle, data dictionary
   api/            FastAPI app (server mode)
-  gui/            Qt widgets and the napari bridge
+  gui/            Qt widgets, Qt-free view-models, plot specifications, the napari bridge
   vv/             V&V suite: synthetic atlas, requirements, checks, report
   cli.py
 tests/
@@ -176,9 +182,10 @@ docs/
 | **Donor** (participant) | id (pseudonymised), cohort memberships, covariates (age band, sex, diagnosis, clinical variables), site | No direct identifiers, ever (see §10, data governance) |
 | **Specimen** | id, donor, type (biopsy, nephrectomy, block, section), collection info, preservation | Several per donor |
 | **TissueRegion** | id, specimen, UBERON term (e.g. renal cortex, glomerulus), how it was defined (annotation, segmentation, whole specimen) | Lets analyses be restricted to a compartment |
-| **Dataset** | id, specimen / region, modality, assay, instrument, acquisition parameters, files (URI, SHA-256, size), voxel size, channels / markers, QC status, batch keys (site, run, scanner, date) | One acquisition. The unit a pipeline runs on. |
+| **Dataset** | id, specimen / region, modality, assay (OBI / EFO), imaging method (FBbi), instrument, acquisition parameters, files (URI, SHA-256, size), voxel size, channels / markers, QC status, batch keys (site, run, scanner, date) | One acquisition. The unit a pipeline runs on. |
 | **Modality** | name, plug-in, required metadata, object-table schema | e.g. `3d-cytometry`, `multiplex-if`, `codex`, `visium`, `xenium`, `snrnaseq`, `scrnaseq`, `lmd-proteomics`, `histology` |
-| **Marker / Channel map** | dataset channel → marker name → canonical marker (e.g. HGNC symbol) | Harmonises channel naming between datasets |
+| **Reagent** | kind (antibody, stain or dye, lectin, probe), name, identifiers (RRID for antibodies; ChEBI for dyes; UniProt / PR for proteins), clone, host species, isotype, vendor, catalogue number, lot, conjugate fluorophore (FPbase / ChEBI) | What was actually applied to the tissue (D3). One reagent is used in many datasets. |
+| **Marker / Channel map** | dataset channel → reagent (with dilution and fluorophore) → target (HGNC gene, UniProt protein) → canonical marker | Harmonises channel naming between datasets. Channels with the same target but different clones stay distinguishable. |
 | **PipelineSpec** | id, name, version, adapter, canonical JSON, hash, input contract, outputs, author, notes | See §5 |
 | **Experiment** | id, release, pipeline version, dataset selection, cohorts, design (outcomes, contrasts, covariates, random effects), status | See §5 |
 | **Run / Task** | id, experiment, dataset, step, cache key, executor, start / end, status, logs, environment | One per dataset × pipeline step |
@@ -317,7 +324,7 @@ The V&V program checks that type I error is calibrated (§VV-STAT).
 
 | Outcome | Default method | Alternatives (plug-ins) |
 |---|---|---|
-| **Composition** (cell type proportions) | Proportions per donor, logit or arcsine-square-root transform, linear model with covariates and batch (as in `propeller`); reports the fold change and its CI | Dirichlet-multinomial regression; CLR + linear model; Bayesian compositional model (scCODA-like) |
+| **Composition** (cell type proportions) | Three built-in models (D4), run one or all: (1) propeller-style: proportions per donor, logit or arcsine-square-root transform, linear model with covariates and batch; the default when none is named. (2) Dirichlet-multinomial regression on the counts. (3) Bayesian compositional model (scCODA-style, with a reference cell type), reporting credible intervals and inclusion probabilities. With more than one, the report compares them per cell type and flags disagreements. | CLR + linear model |
 | **Feature per type** (e.g. marker intensity in macrophages) | Linear mixed model: `feature ~ group + covariates + batch + (1 \| donor)`, on cell-level data or on donor-level means weighted by cell count | Donor pseudo-bulk + Welch / Mann–Whitney; quantile comparisons |
 | **Spatial** (neighbourhood enrichment, distances, niche frequency) | Per-dataset statistic against a label-permutation null (from vtea-core `spatial` / `neighborhoods`), then a donor-level model of the z-scores | Niche composition as a compositional outcome |
 | **Cross-modal agreement** | Per donor: proportion in modality A vs B; Lin's concordance, Bland–Altman bias and limits | Deming regression |
@@ -341,8 +348,11 @@ the experiment runs.
    napari / vtea-core phenotype trees, cluster or reference-mapping labels from snRNA-seq,
    and spatial transcriptomics labels. A mapping can be 1:1, coarsen a label (map to a
    parent) or leave it unmapped (with a reason). Unmapped labels are reported.
-2. **Harmonised markers.** Channel → marker → gene symbol, so protein (imaging) and RNA
-   features of the same gene can be shown side by side.
+2. **Harmonised markers and reagents.** Channel → reagent (antibody RRID, clone, stain) →
+   target (UniProt protein, HGNC gene), so protein (imaging) and RNA features of the same
+   gene can be shown side by side, and results from different antibody clones for the same
+   target can be told apart. Panels can be checked against HuBMAP Organ Mapping Antibody
+   Panels (OMAPs) and ASCT+B tables.
 3. **Regions.** UBERON terms for tissue regions, so "cortex" means the same thing in every
    modality.
 4. **Donor × modality table.** One row per donor, with columns per modality × cell type ×
@@ -362,6 +372,12 @@ the experiment runs.
 A Qt application (`metaatlas`) that runs on its own or docks into napari. It uses the same
 look, icons and help conventions as IBIF napari: one panel with icon buttons, and hover
 text naming each button and what it does.
+
+Each section is built for a later web port (D1). When a section is finished, it has its
+REST endpoints with contract tests, it works with the desktop app pointed at a server
+(`metaatlas gui --server URL`), and it has a web-readiness note in `docs/web/` listing its
+endpoints, plot specifications and anything desktop-only. "Open in IBIF napari" is
+desktop-only; its web equivalent is a browser image viewer for OME-Zarr (M9).
 
 | Section | What it shows and does |
 |---|---|
@@ -388,7 +404,7 @@ durations assume one or two developers and are for planning only.
 | Task | Description |
 |---|---|
 | M0.1 | Repository scaffold: `pyproject.toml`, `src/metaatlas`, pytest, ruff, pre-commit, GitHub Actions (lint, test, matrix Python 3.10 to 3.12, Linux / macOS / Windows) |
-| M0.2 | Architecture decision records (ADR) for the decisions in §11 |
+| M0.2 | Decision records: D1 to D7 accepted in [DECISIONS.md](DECISIONS.md); new decisions added there |
 | M0.3 | Inventory of the existing atlas data: modalities, file formats, metadata spreadsheets, object tables and cell type label sets from previous studies. Choose 2 pilot cohorts. |
 | M0.4 | Requirements baseline: freeze the first version of the requirements in VV_PLAN.md and set up `docs/vv/requirements.md`, generated from code |
 | M0.5 | Data governance: confirm the de-identification rules, access model and where data may be stored (IRB / DUA constraints) |
@@ -406,7 +422,8 @@ durations assume one or two developers and are for planning only.
 | M1.4 | File registration: URI, size, SHA-256 (streamed, parallel), re-check command |
 | M1.5 | Query API: filters over every level, dynamic cohorts, counts |
 | M1.6 | Releases: freeze, catalogue hash, diff between releases |
-| M1.7 | Ontology module: CL / UBERON term lookup (offline snapshot), marker → gene map |
+| M1.7 | Ontology module: pinned offline snapshots of CL, UBERON, HGNC, UniProt / PR, ChEBI, FBbi and OBI / EFO; antibody RRID lookup and cache; marker → gene map |
+| M1.7a | Reagent registry: import antibodies and stains from a panel sheet, validate RRIDs and ChEBI IDs, link channels to reagents |
 | M1.8 | CLI: `metaatlas init / import / validate / query / release` |
 | M1.9 | V&V: synthetic manifest generator (valid and with planted errors); requirements VV-CAT-* |
 
@@ -463,13 +480,14 @@ gives the same tables as running it in napari, within the stated tolerances.
 
 | Task | Description |
 |---|---|
-| M5.1 | Composition models (propeller-style default, Dirichlet-multinomial, CLR) |
+| M5.1 | Composition models: propeller-style (default), Dirichlet-multinomial regression, and a Bayesian scCODA-style model (`metaatlas[bayes]`); CLR as a plug-in |
+| M5.1a | Model agreement view: the composition models side by side per cell type and contrast, with disagreements flagged |
 | M5.2 | Mixed models for features, with covariates, batch and donor random effects; diagnostics |
 | M5.3 | Spatial outcome: per-dataset permutation z-scores → donor model |
 | M5.4 | Multiple testing (BH, Holm, hierarchical along the phenotype tree) |
 | M5.5 | Batch confounding check; power analysis by simulation |
 | M5.6 | Report: HTML / Markdown, figures, tables, every number traceable to donors and datasets |
-| M5.7 | Reference cross-checks against R (lme4, propeller) on fixed fixtures |
+| M5.7 | Reference cross-checks on fixed fixtures: R lme4 and propeller, R MGLM for Dirichlet-multinomial, pertpy's scCODA for the Bayesian model |
 | M5.8 | V&V: null calibration, power, CI coverage and pseudo-replication guard on the synthetic atlas (VV-STAT-*) |
 
 **Exit:** VV-STAT-* pass; the pilot comparison report has been reviewed by a statistician.
@@ -491,6 +509,7 @@ gives the same tables as running it in napari, within the stated tolerances.
 
 | Task | Description |
 |---|---|
+| M7.0 | Web-path groundwork (D1): the view-model pattern, the service interface with in-process and REST implementations, the plot specification format and its Qt renderer |
 | M7.1 | Application shell, icon panel, settings, help links (same conventions as IBIF napari) |
 | M7.2 | Atlas browser and coverage grid |
 | M7.3 | Cohort builder with covariate balance |
@@ -502,7 +521,8 @@ gives the same tables as running it in napari, within the stated tolerances.
 | M7.9 | Integration view and mapping editor |
 | M7.10 | Export dialogs |
 | M7.11 | User manual with screenshots (like IBIF napari's manual), generated screenshots in CI |
-| M7.12 | V&V: pytest-qt tests for every section, end-to-end GUI journeys J1 to J7 on the synthetic atlas, a usability study (VV-GUI-*, VV-UX-*) |
+| M7.13 | For every finished section (M7.2 to M7.10): its REST endpoints with contract tests, a run against a local server, and its web-readiness note in `docs/web/` |
+| M7.12 | V&V: pytest-qt tests for every section, end-to-end GUI journeys J1 to J7 on the synthetic atlas, web-path checks, a usability study (VV-GUI-*, VV-UX-*) |
 
 **Exit:** J1 to J7 are done in the GUI by test users without help from the developers.
 
@@ -522,8 +542,10 @@ gives the same tables as running it in napari, within the stated tolerances.
 
 ### M9: After 1.0 (optional)
 
-A web front end over the REST API, a public read-only atlas browser, more integration
-plug-ins, and federated queries across institutions.
+A web front end over the REST API, ported section by section from the finished Qt
+sections using their endpoints, plot specifications and web-readiness notes (D1); a
+browser image viewer for OME-Zarr in place of the napari drill-down; a public read-only
+atlas browser; more integration plug-ins; and federated queries across institutions.
 
 ### Order and overlap
 
@@ -548,20 +570,22 @@ Approximate total to 1.0: 12 to 14 months with one developer, 7 to 9 with two.
 | Dependency conflicts (napari, zarr 3, vtea-core pins) | Install failures | Core installs without napari; GUI and napari bridge are optional extras; CI on 3 OSes; U3 (zarr 3) |
 | Protected health information in donor metadata | Compliance breach | Pseudonymous IDs only, coarse covariates (age bands), schema rejects identifier-like fields, VV-SEC checks |
 | Cell type labels disagree between modalities | Misleading integration | Explicit mapping with "unmapped" reasons, coarsening to parent types, concordance reporting |
-| Scope creep into a full web portal | Delay | Web is M9; API designed for it but not built before 1.0 |
+| Scope creep into a full web portal | Delay | Web is M9; each Qt section keeps a web path (D1) but no web page is built before 1.0 |
+| The web path decays as the Qt app grows | Costly web port later | VV-GUI-04 runs every section against the REST API in CI; widgets that bypass the service interface fail the check |
 
 ---
 
-## 11. Open decisions
+## 11. Decisions
 
-These are settled in M0 as ADRs. The proposed default is listed first.
+D1 to D7 were accepted on 2026-11-28. The full records, with their consequences, are in
+[DECISIONS.md](DECISIONS.md).
 
-| ID | Decision | Proposed | Alternatives |
-|---|---|---|---|
-| D1 | GUI technology | Qt desktop, dockable in napari (in-process drill-down, team already uses Qt) | Web (React) on FastAPI from the start |
-| D2 | Metadata store | SQLite local + PostgreSQL server via SQLAlchemy | PostgreSQL only; a document store |
-| D3 | Ontologies | CL, UBERON, HGNC; consortium-specific terms as extensions | Local vocabulary only |
-| D4 | Default composition model | propeller-style logit linear model | Dirichlet-multinomial; Bayesian |
-| D5 | Package name | `metaatlas` | `tissue-atlas`, `ibif-atlas` |
-| D6 | Where the IBIF napari pipeline export lives | In IBIF napari (U1), spec format owned by MetaAnalysis | In vtea-core's protocol format |
-| D7 | Licence | GPL-2.0, to match vtea-python (which the tool imports) | A permissive licence, which would need the vtea-core licence to change too |
+| ID | Decision | Outcome |
+|---|---|---|
+| D1 | GUI technology | Qt desktop app, dockable in napari, with a planned path to a web interface for every finished section |
+| D2 | Metadata store | SQLite local + PostgreSQL server via SQLAlchemy |
+| D3 | Ontologies | CL, UBERON, HGNC with consortium extensions, plus reagent resources: antibody RRIDs, ChEBI for stains and dyes, UniProt / PR, FPbase, FBbi, OBI / EFO |
+| D4 | Composition models | All three built in: propeller-style (default when none is named), Dirichlet-multinomial, Bayesian scCODA-style; run one or all |
+| D5 | Package name | `metaatlas` |
+| D6 | Where the IBIF napari pipeline export lives | In IBIF napari (U1), writing the `PipelineSpec` format MetaAnalysis owns |
+| D7 | Licence | GPL-2.0, to match vtea-python |

@@ -131,7 +131,8 @@ is repeated over R independently simulated atlases.
 | VV-CAT-04 | File checksums detect corruption | verification | A | A single changed byte in any registered file is reported by `validate`; unchanged files never are |
 | VV-CAT-05 | Queries and cohorts return exactly the right donors and datasets | verification | A | 200 random filter queries give the same IDs as an independent pandas evaluation (100%) |
 | VV-CAT-06 | Releases are immutable | verification | A | Any write to a frozen release is refused; its catalogue hash is unchanged after later imports |
-| VV-CAT-07 | Ontology terms are valid | verification | B | Every stored CL / UBERON term exists in the pinned ontology snapshot; unknown terms are rejected |
+| VV-CAT-07 | Ontology terms and reagent IDs are valid | verification | B | Every stored CL, UBERON, HGNC, UniProt / PR, ChEBI, FBbi and OBI / EFO term exists in its pinned snapshot; antibody RRIDs resolve in the cached registry; unknown or malformed IDs are rejected (planted cases, 100%) |
+| VV-CAT-08 | Channels link to the right reagent and target | verification | A | For planted panels, every channel's reagent, fluorophore and target equal the panel sheet (100%); two clones for the same target stay distinct |
 
 ### Dataset adapters (VV-IO)
 
@@ -176,14 +177,15 @@ Evaluated over many simulated atlases (R reps), at the design sizes users will u
 
 | ID | Requirement | Kind | Class | Acceptance criteria |
 |---|---|---|---|---|
-| VV-STAT-01 | Type I error is controlled under the null | validation | A | With no planted effect, R = 1000: rejection rate at α = 0.05 within [0.035, 0.065] for each default model (composition, feature, spatial) |
+| VV-STAT-01 | Type I error is controlled under the null | validation | A | With no planted effect, R = 1000: rejection rate at α = 0.05 within [0.035, 0.065] for each frequentist model: all composition models (propeller-style, Dirichlet-multinomial), feature and spatial. For the Bayesian composition model (R = 200, as it is slower): rate of credible effects under the null ≤ 0.07 |
 | VV-STAT-02 | No pseudo-replication | validation | A | With many cells per donor and donor variance > 0, the false positive rate stays within VV-STAT-01's bounds, while a deliberately naive cell-level test (run as a control) exceeds 0.2 |
-| VV-STAT-03 | Confidence intervals have nominal coverage | validation | A | 95% CIs contain the true effect in [93%, 97%] of R = 1000 reps |
+| VV-STAT-03 | Confidence intervals have nominal coverage | validation | A | 95% CIs contain the true effect in [93%, 97%] of R = 1000 reps; Bayesian 95% credible intervals in [91%, 98%] of R = 200 reps |
 | VV-STAT-04 | Planted effects are detected with the expected power | validation | A | Power within ±0.07 of the analytically or simulation-derived target for the design; effect estimate bias < 10% of the effect |
 | VV-STAT-05 | Batch adjustment works | validation | A | With a site effect and partial confounding, the adjusted estimate's bias < 10%, while the unadjusted estimate shows the planted bias |
 | VV-STAT-06 | FDR is controlled | validation | A | With 50 outcomes, 10 truly non-null: empirical FDR ≤ 0.05 + 0.02 at q = 0.05 |
-| VV-STAT-07 | Models agree with reference implementations | verification | A | On fixed fixtures: fixed effects within 1e-4 relative and p-values within 1e-3 of R lme4 / propeller; any disagreement explained |
-| VV-STAT-08 | Model problems are reported | verification | B | Singular fits, non-convergence and < 3 donors per group produce a visible warning (100% of planted cases) |
+| VV-STAT-07 | Models agree with reference implementations | verification | A | On fixed fixtures: fixed effects within 1e-4 relative and p-values within 1e-3 of R lme4, propeller and MGLM (Dirichlet-multinomial); Bayesian posterior means within 2 Monte Carlo SE of pertpy's scCODA with the same priors; any disagreement explained |
+| VV-STAT-08 | Model problems are reported | verification | B | Singular fits, non-convergence, sampler problems (R-hat > 1.01, divergences, low effective sample size) and < 3 donors per group produce a visible warning (100% of planted cases) |
+| VV-STAT-09 | The composition models are compared correctly | verification | B | With all three models run, the agreement view shows each model's estimate exactly as fitted, and flags exactly the planted cell types where the models disagree on direction or significance (100%) |
 
 ### Integration (VV-INT)
 
@@ -201,6 +203,7 @@ Evaluated over many simulated atlases (R reps), at the design sizes users will u
 | VV-GUI-01 | Each GUI section calls the same API as the CLI | verification | B | pytest-qt: the results of each GUI action equal those of the corresponding API call |
 | VV-GUI-02 | Drill-down opens the right data | verification | A | Clicking a donor point opens exactly that donor's datasets; "Open in IBIF napari" shows the dataset with the experiment's labels, at the right voxel size |
 | VV-GUI-03 | Journeys J1 to J7 work end to end | validation | B | Scripted GUI runs of J1 to J7 on the synthetic atlas complete with the expected outputs |
+| VV-GUI-04 | Every finished GUI section keeps its web path (D1) | verification | B | Each section's view-models import no Qt module; each section's actions give identical results with the in-process service and with the REST API (local server); every endpoint is in the OpenAPI schema with a contract test; every plot is built from a valid plot specification; every finished section has its web-readiness note |
 | VV-UX-01 | Users can do the main tasks | validation | B | Usability study, ≥ 5 users (curator, analyst, biologist): ≥ 80% of tasks completed without help; SUS score ≥ 70; every severe issue fixed or documented |
 
 ### Performance, security and publication (VV-PERF, VV-SEC, VV-PUB)
@@ -310,11 +313,11 @@ issue to fix it, and sign-off. Class A requirements cannot be waived for 1.0.
 | Milestone | Requirements that must pass | V&V work in the milestone |
 |---|---|---|
 | M0 | — | Harness skeleton, requirements format, CI workflow, report template |
-| M1 | VV-H-01, VV-CAT-01 to 07, VV-SEC-01 | Synthetic manifests (S1), planted-error manifests |
+| M1 | VV-H-01, VV-CAT-01 to 08, VV-SEC-01 | Synthetic manifests (S1), planted-error manifests |
 | M2 | VV-IO-01 to 05 | Fixtures written by real IBIF napari / vtea-core code |
 | M3 | VV-PIPE-01, 02, 04, 05; VV-EXEC-01 to 05 | S2 image tier; oracle back-end; fake SLURM; fault injection |
 | M4 | VV-EXP-01 to 03; VV-AGG-01 to 03 | Synthetic atlas S1 complete with planted effects |
-| M5 | VV-H-02; VV-STAT-01 to 08; VV-PIPE-03 | Calibration runs on a cluster; R reference fixtures |
+| M5 | VV-H-02; VV-STAT-01 to 09; VV-PIPE-03 | Calibration runs on a cluster (all three composition models); R and pertpy reference fixtures |
 | M6 | VV-INT-01 to 04 | S3 tier (omics) |
-| M7 | VV-GUI-01 to 03; VV-UX-01 | GUI journeys; usability study |
+| M7 | VV-GUI-01 to 04; VV-UX-01 | GUI journeys; web-path checks; usability study |
 | M8 | VV-PERF-01 to 03; VV-SEC-02; VV-PUB-01; all with `--strict` | Scale data; real-data validation (§5); final report |

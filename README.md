@@ -33,6 +33,7 @@ donor, not the cell, as the unit of replication.
 
 | Document | What it covers |
 |---|---|
-| [docs/PLAN.md](docs/PLAN.md) | Goals, architecture, data model, pipeline and experiment engine, GUI, milestones and tasks, risks and open decisions |
+| [docs/PLAN.md](docs/PLAN.md) | Goals, architecture, data model, pipeline and experiment engine, GUI, milestones and tasks, risks, decisions |
 | [docs/VV_PLAN.md](docs/VV_PLAN.md) | Verification and validation program: requirements with acceptance criteria, the synthetic atlas with planted effects, statistical calibration, test levels, traceability and release gates |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | The accepted design decisions D1 to D7 and their consequences |
 | [docs/UPSTREAM.md](docs/UPSTREAM.md) | What IBIF napari and vtea-core need to provide, and in which milestone |
