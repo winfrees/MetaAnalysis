@@ -1,0 +1,42 @@
+name: V&V
+
+# The full V&V suite, on SQLite and PostgreSQL, gated at the current milestone (--strict).
+# Runs on pull requests and pushes to main, nightly, and on demand.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  vv:
+    name: V&V (${{ matrix.database }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgresql]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[postgres]"
+      - name: Start PostgreSQL
+        if: matrix.database == 'postgresql'
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'postgres'"
+          echo "DB_ARG=--db postgresql+psycopg://postgres:postgres@localhost/postgres" >> "$GITHUB_ENV"
+      - run: metaatlas-vv all vv --strict $DB_ARG
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vv-report-${{ matrix.database }}
+          path: |
+            vv/results/report.html
+            vv/results/report.md
+            vv/results/results.json
+            vv/results/tables/

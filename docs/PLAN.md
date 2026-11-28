@@ -412,6 +412,9 @@ durations assume one or two developers and are for planning only.
 
 **Exit:** CI green on an empty package; ADRs accepted; pilot data identified.
 
+**Status (2026-11-28):** M0.1, M0.2 and M0.4 done. M0.3, M0.5 and M0.6 need the PI and the
+upstream maintainers and are still open.
+
 ### M1: Catalogue and data model (0.1, ~6 weeks)
 
 | Task | Description |
@@ -428,6 +431,10 @@ durations assume one or two developers and are for planning only.
 | M1.9 | V&V: synthetic manifest generator (valid and with planted errors); requirements VV-CAT-* |
 
 **Exit:** the pilot cohorts are imported, validated and released; VV-CAT-* pass.
+
+**Status (2026-11-28):** M1.1 to M1.9 done; the V&V gate passes on SQLite and PostgreSQL. M1.7
+bundles CL, UBERON and HGNC; the other identifiers are format-checked unless a snapshot is
+loaded (D9). The exit criterion's "pilot cohorts" part waits on M0.3.
 
 ### M2: Dataset adapters (0.2, ~5 weeks)
 

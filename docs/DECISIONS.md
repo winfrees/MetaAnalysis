@@ -1,6 +1,7 @@
 # Decisions
 
-Decisions D1 to D7 from [PLAN.md §11](PLAN.md#11-decisions), accepted on 2026-11-28.
+Decisions D1 to D7 from [PLAN.md §11](PLAN.md#11-decisions), accepted on 2026-11-28. D8 and D9
+were made while building M1.
 A decision is changed only by adding a new entry that replaces it, never by editing an
 accepted one.
 
@@ -13,6 +14,8 @@ accepted one.
 | D5 | Package name | `metaatlas` (proposed) |
 | D6 | Pipeline export from IBIF napari | Built in IBIF napari, writing a format MetaAnalysis owns (proposed) |
 | D7 | Licence | GPL-2.0 (proposed) |
+| D8 | How entities are stored | Versioned, append-only records with validated JSON data |
+| D9 | Which ontologies are bundled | CL, UBERON and HGNC snapshots; other identifiers format-checked unless a snapshot is loaded |
 
 ---
 
@@ -113,3 +116,33 @@ vtea-core protocols are still accepted as they are, through the vtea-core adapte
 
 **Decision (proposed).** GPL-2.0, to match vtea-python, which the tool imports. A `LICENSE`
 file is added with the M0 scaffold.
+
+## D8: How entities are stored
+
+**Decision.** Every entity is a row in one `records` table: atlas, kind, key, version, its
+data as JSON (validated by the pydantic models in `catalog/models.py`), the SHA-256 of the
+canonical JSON, and an `is_current` flag. Records are append-only: a change adds a version,
+and old versions are never edited or deleted (enforced by database triggers on SQLite and
+PostgreSQL, and in the code). Releases list record versions.
+
+**Why.** Versioning, idempotent import and immutable releases fall out of one rule, and
+free-form covariates and batch keys need no schema change. At atlas scale (thousands of
+datasets) the catalogue tables are small, so they are queried as data frames. Object tables
+(10⁸ rows) are separate Parquet files (M2), not catalogue records.
+
+**Consequences.** A field used in heavy queries may later get its own indexed column; that
+is a migration, not a redesign. A file that moves gets a new version, since its location is
+part of its record.
+
+## D9: Which ontologies are bundled
+
+**Decision.** CL, UBERON and HGNC are bundled as pinned, gzipped TSV snapshots (about 850 KB
+in total), built by `scripts/build_ontology_snapshots.py` from the projects' release files.
+Each release of the catalogue records the snapshot versions it was validated against. ChEBI,
+FBbi, OBI, EFO, PR, UniProt and FPbase identifiers are format-checked and reported as
+*unverified* unless a snapshot is loaded (`Ontologies.load`). Antibody RRIDs are checked
+against a resolved-RRID cache in the store folder.
+
+**Why.** CL, UBERON and HGNC are what the catalogue needs most often (cell types, regions,
+marker targets) and are small. ChEBI and UniProt are hundreds of MB, and RRIDs need an online
+service with a key, so they are loaded or resolved where needed rather than shipped.

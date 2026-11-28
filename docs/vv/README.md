@@ -1,0 +1,69 @@
+# Running the V&V suite
+
+The program is described in [VV_PLAN.md](../VV_PLAN.md); the requirements, generated from the
+code, are in [requirements.md](requirements.md).
+
+```bash
+pip install -e ".[postgres]"
+metaatlas-vv all vv --strict                 # generate + run + report, SQLite
+# open vv/results/report.html
+```
+
+Step by step:
+
+```bash
+metaatlas-vv generate vv/truth               # the synthetic atlas (truth); --quick for a small one
+metaatlas-vv run vv/truth vv/results         # run the checks
+metaatlas-vv run vv/truth vv/results-pg --db postgresql+psycopg://postgres@localhost/postgres
+metaatlas-vv report vv/results               # report.html + report.md
+metaatlas-vv hash vv/truth                   # SHA-256 of the truth (identical on every OS)
+metaatlas-vv requirements > docs/vv/requirements.md
+```
+
+| Option | What it does |
+|---|---|
+| `--quick` (`generate`, `all`) | 20 donors instead of 50 |
+| `--seed N` | Another synthetic atlas |
+| `--only VV-CAT-01 VV-CAT-05` | Run only some requirements |
+| `--limits limits.json` | Override acceptance limits, e.g. `{"cat05_queries": 1000}`; names in `LIMITS` in `requirements.py` |
+| `--db URL` | Run the catalogue checks on PostgreSQL. Each check gets its own temporary database, dropped afterwards. |
+| `--strict` | Exit with status 1 unless every requirement gated at the current milestone passed; NOT RUN counts as a failure |
+| `--milestone M1` | The gate to check (default: the current milestone) |
+
+The full suite takes about 20 s on one CPU core.
+
+## What is in a results folder
+
+```
+results/
+  report.html     the report (self-contained; open or share this one file)
+  report.md       the same in Markdown
+  results.json    every number: criteria, measured values, limits, timings, environment
+  tables/*.csv    the evidence behind each requirement (planted errors, queries, diffs…)
+  work/           the catalogues and manifests the checks made
+```
+
+## The synthetic atlas (tier S1)
+
+`metaatlas-vv generate` writes, from one seed:
+
+```
+truth/manifest/*.csv      a complete manifest: 3 cohorts + 1 query cohort, 50 donors at
+                          3 sites (partly confounded with cohort), 1–2 specimens each,
+                          1–2 regions (UBERON), 1–2 datasets in 4 modalities, a data file per
+                          dataset, a 7-reagent panel (DAPI + antibodies, two anti-CD3 clones)
+                          and channels with HGNC targets
+truth/rrid_cache.tsv      the panel's RRIDs as a curator would have resolved them (synthetic)
+truth/truth/atlas.json    every parameter and the planted cohort differences
+truth/truth/donors.csv    each donor's true cell type proportions (Dirichlet draws)
+```
+
+The planted-error manifests used by VV-CAT-02, VV-CAT-07 and VV-SEC-01 are made from it
+(`vv/synth/errors.py`): 23 variants with one known problem each.
+
+## Independence
+
+The expected values come from code that does not share logic with what is tested: manifests
+are read with the `csv` module, ontology snapshots straight from their files, queries are
+evaluated row by row in plain Python, and immutability is attacked with raw SQL as well as
+through the ORM.

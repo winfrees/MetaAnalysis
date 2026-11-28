@@ -1,0 +1,236 @@
+# MetaAnalysis: V&V requirements
+
+Generated from `src/metaatlas/vv/requirements.py` (`metaatlas-vv requirements > docs/vv/requirements.md`). Do not edit by hand.
+
+*Verification* compares the tool with an independent calculation of the same thing; *validation* compares it with the synthetic truth or a real-world reference. Risk classes are defined in [VV_PLAN.md](../VV_PLAN.md#1-organisation).
+
+Current milestone: **M1**. Requirements of later milestones are *planned*: listed for traceability, checked when their milestone is built.
+
+| ID | Area | Requirement | Kind | Risk | Gate | Goals | Status |
+|---|---|---|---|---|---|---|---|
+| VV-H-01 | Harness | The synthetic atlas generator produces what its parameters say | verification | A | M1 | G7 | checked |
+| VV-CAT-01 | Catalogue | A valid manifest imports completely and correctly | verification | A | M1 | G1 | checked |
+| VV-CAT-02 | Catalogue | Invalid manifests are rejected with the right reason | verification | A | M1 | G1 | checked |
+| VV-CAT-03 | Catalogue | Import is idempotent and versioned | verification | B | M1 | G1, G6 | checked |
+| VV-CAT-04 | Catalogue | File checksums detect corruption | verification | A | M1 | G1, G6 | checked |
+| VV-CAT-05 | Catalogue | Queries and cohorts return exactly the right donors and datasets | verification | A | M1 | G1, G2 | checked |
+| VV-CAT-06 | Catalogue | Releases are immutable | verification | A | M1 | G1, G6 | checked |
+| VV-CAT-07 | Catalogue | Ontology terms and reagent IDs are valid | verification | B | M1 | G5 | checked |
+| VV-CAT-08 | Catalogue | Channels link to the right reagent and target | verification | A | M1 | G5 | checked |
+| VV-SEC-01 | Security | No direct identifiers are stored | verification | A | M1 | G6 | checked |
+| VV-H-02 | Harness | The suite's statistical metrics are correct | verification | A | M5 | G7 | planned |
+| VV-IO-01 | Adapters | IBIF napari workspaces and measurement tables are read correctly | verification | A | M2 | G2 | planned |
+| VV-IO-02 | Adapters | vtea-core exports and protocols are read correctly | verification | A | M2 | G2 | planned |
+| VV-IO-03 | Adapters | AnnData and SpatialData are read correctly | verification | A | M2 | G5 | planned |
+| VV-IO-04 | Adapters | Features are matched by marker, not by position | verification | A | M2 | G5 | planned |
+| VV-IO-05 | Adapters | Units are normalised | verification | A | M2 | G2 | planned |
+| VV-PIPE-01 | Pipelines | Same result in MetaAnalysis as in IBIF napari | verification | A | M3 | G3 | planned |
+| VV-PIPE-02 | Pipelines | Same result in MetaAnalysis as in vtea-core | verification | A | M3 | G3 | planned |
+| VV-PIPE-03 | Pipelines | The full chain recovers the truth | validation | A | M5 | G3, G4 | planned |
+| VV-PIPE-04 | Pipelines | The input contract excludes datasets that do not fit | verification | A | M3 | G3 | planned |
+| VV-PIPE-05 | Pipelines | Pipeline hashing is canonical | verification | A | M3 | G3, G6 | planned |
+| VV-EXEC-01 | Execution | The cache re-runs exactly what changed | verification | A | M3 | G3 | planned |
+| VV-EXEC-02 | Execution | Killed runs resume correctly | verification | B | M3 | G3 | planned |
+| VV-EXEC-03 | Execution | Executors give the same results | verification | A | M3 | G3 | planned |
+| VV-EXEC-04 | Execution | Runs are reproducible | verification | A | M3 | G6 | planned |
+| VV-EXEC-05 | Execution | Provenance is complete | verification | A | M3 | G6 | planned |
+| VV-EXP-01 | Experiments | The plan selects exactly the right datasets | verification | A | M4 | G3 | planned |
+| VV-EXP-02 | Experiments | Sweeps expand correctly | verification | B | M4 | G3 | planned |
+| VV-EXP-03 | Experiments | Batch confounding is detected | verification | A | M4 | G4 | planned |
+| VV-AGG-01 | Aggregation | Donor-level aggregation is exact | verification | A | M4 | G4 | planned |
+| VV-AGG-02 | Aggregation | Each object is attributed to the right donor, specimen and region | verification | A | M4 | G2, G4 | planned |
+| VV-AGG-03 | Aggregation | Aggregation recovers the truth (oracle back-end) | validation | A | M4 | G4 | planned |
+| VV-STAT-01 | Statistics | Type I error is controlled under the null | validation | A | M5 | G4 | planned |
+| VV-STAT-02 | Statistics | No pseudo-replication | validation | A | M5 | G4 | planned |
+| VV-STAT-03 | Statistics | Confidence and credible intervals have nominal coverage | validation | A | M5 | G4 | planned |
+| VV-STAT-04 | Statistics | Planted effects are detected with the expected power | validation | A | M5 | G4 | planned |
+| VV-STAT-05 | Statistics | Batch adjustment works | validation | A | M5 | G4 | planned |
+| VV-STAT-06 | Statistics | FDR is controlled | validation | A | M5 | G4 | planned |
+| VV-STAT-07 | Statistics | Models agree with reference implementations | verification | A | M5 | G4 | planned |
+| VV-STAT-08 | Statistics | Model problems are reported | verification | B | M5 | G4 | planned |
+| VV-STAT-09 | Statistics | The composition models are compared correctly | verification | A | M5 | G4 | planned |
+| VV-INT-01 | Integration | Cell type mapping is applied exactly | verification | A | M6 | G5 | planned |
+| VV-INT-02 | Integration | The donor × modality table is correct | verification | A | M6 | G5 | planned |
+| VV-INT-03 | Integration | Concordance recovers planted agreement and bias | validation | A | M6 | G5 | planned |
+| VV-INT-04 | Integration | Hierarchy coarsening is consistent | verification | A | M6 | G5 | planned |
+| VV-GUI-01 | GUI | Each GUI section calls the same API as the CLI | verification | B | M7 | G2 | planned |
+| VV-GUI-02 | GUI | Drill-down opens the right data | verification | A | M7 | G2 | planned |
+| VV-GUI-03 | GUI | Journeys J1 to J7 work end to end | validation | B | M7 | G2 | planned |
+| VV-GUI-04 | GUI | Every finished GUI section keeps its web path (D1) | verification | B | M7 | G2 | planned |
+| VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
+| VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
+| VV-PERF-02 | Performance | Aggregation scales | verification | B | M8 | G4 | planned |
+| VV-PERF-03 | Performance | Planning is fast | verification | B | M8 | G3 | planned |
+| VV-SEC-02 | Security | Access control works (server mode) | verification | A | M8 | G6 | planned |
+| VV-PUB-01 | Publication | A publication bundle is complete and re-runnable | verification | A | M8 | G6 | planned |
+
+## Goals → requirements
+
+| Goal | Requirements |
+|---|---|
+| G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-PERF-01 |
+| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-UX-01 |
+| G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-03, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PERF-03 |
+| G4 Sound comparisons | VV-PIPE-03, VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PERF-02 |
+| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04 |
+| G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-SEC-02, VV-PUB-01 |
+| G7 Trusted with evidence | VV-H-01, VV-H-02 |
+
+## VV-H-01: The synthetic atlas generator produces what its parameters say
+
+**Requirement.** The synthetic atlas shall have exactly the specified cohorts and donors, donor cell type proportions drawn from the specified distributions, valid ontology terms, and identical output for the same seed.
+
+**Feature.** V&V suite (synthetic atlas, tier S1)
+
+**Method.** Test: generate the atlas twice with the same seed and once with another; compare with the specification.
+
+**Acceptance criteria.**
+
+- cohort sizes equal the specification
+- mean donor proportion of every cell type within h01_mean_se standard errors of the cohort mean
+- every CL and UBERON term used exists in the snapshot
+- same seed gives byte-identical files (SHA-256); another seed does not
+
+*kind: verification; risk class A; gate M1; goals G7*
+
+## VV-CAT-01: A valid manifest imports completely and correctly
+
+**Requirement.** Importing a valid manifest shall store every entity and every field exactly as given.
+
+**Feature.** metaatlas import; Catalog.import_manifest
+
+**Method.** Test: import the synthetic manifest and compare every stored field with the CSV files, read independently with the csv module.
+
+**Acceptance criteria.**
+
+- no errors
+- entity counts equal the manifest's rows
+- every non-empty manifest cell equals the stored value (100%)
+
+*kind: verification; risk class A; gate M1; goals G1*
+
+## VV-CAT-02: Invalid manifests are rejected with the right reason
+
+**Requirement.** Validation shall report each planted error with the correct sheet, row, column and error type, report no other error, and write nothing.
+
+**Feature.** metaatlas check / import; manifest validation
+
+**Method.** Test: one manifest per planted error (missing reference, duplicate ID, invalid value, unknown modality and column, checksum mismatch, missing file, inconsistent region, bad cohort query).
+
+**Acceptance criteria.**
+
+- each planted error detected at the right sheet, row, column and code (100%)
+- no other error reported (no valid row rejected)
+- nothing written to the catalogue
+
+*kind: verification; risk class A; gate M1; goals G1*
+
+## VV-CAT-03: Import is idempotent and versioned
+
+**Requirement.** Importing the same manifest again shall change nothing; changing k rows shall create exactly k new versions and keep the old ones.
+
+**Feature.** Catalog.import_manifest; Catalog.history
+
+**Method.** Test: import twice; then change cat03_changed_rows donor rows and import again.
+
+**Acceptance criteria.**
+
+- second import changes 0 records
+- exactly k records get version 2; all others stay at version 1
+- the old versions are kept unchanged
+
+*kind: verification; risk class B; gate M1; goals G1, G6*
+
+## VV-CAT-04: File checksums detect corruption
+
+**Requirement.** Re-checking registered files shall report every changed or missing file and no unchanged one.
+
+**Feature.** metaatlas verify-files; Catalog.verify_files
+
+**Method.** Test: change one byte of one file at a time (cat04_files files), then delete one.
+
+**Acceptance criteria.**
+
+- unchanged files: 0 reported
+- each single-byte change reported as checksum_changed, for that file only (100%)
+- a deleted file reported as missing
+
+*kind: verification; risk class A; gate M1; goals G1, G6*
+
+## VV-CAT-05: Queries and cohorts return exactly the right donors and datasets
+
+**Requirement.** Catalogue queries and query-defined cohorts shall return exactly the matching records.
+
+**Feature.** metaatlas query / datasets / cohort; Catalog.query, datasets, cohort_donors
+
+**Method.** Test: cat05_queries random filter expressions over donors and joined datasets, each compared with an independent row-by-row Python evaluation; cohort membership compared with the manifest.
+
+**Acceptance criteria.**
+
+- every query returns the same IDs as the independent evaluation (100%)
+- every cohort's donors equal the independently computed members
+
+*kind: verification; risk class A; gate M1; goals G1, G2*
+
+## VV-CAT-06: Releases are immutable
+
+**Requirement.** A frozen release shall never change: writes are refused and its content and hash stay the same after later imports.
+
+**Feature.** metaatlas release freeze / verify / diff
+
+**Method.** Test: freeze; try to change the release and its records through the ORM and with raw SQL; import a changed manifest; compare.
+
+**Acceptance criteria.**
+
+- ORM and SQL writes to releases and record versions are refused (100%)
+- release hash and content unchanged after a later import; verify passes
+- release diff lists exactly the changed entities
+
+*kind: verification; risk class A; gate M1; goals G1, G6*
+
+## VV-CAT-07: Ontology terms and reagent IDs are valid
+
+**Requirement.** Every stored ontology term and reagent identifier shall exist in its pinned snapshot or cache; unknown, obsolete or malformed identifiers shall be rejected.
+
+**Feature.** Ontology module; manifest validation (D3)
+
+**Method.** Test: every stored term looked up independently in the snapshot files; planted unknown, obsolete and malformed terms and RRIDs.
+
+**Acceptance criteria.**
+
+- every stored CL / UBERON / HGNC term exists and is not obsolete
+- every stored RRID is in the resolved-RRID cache
+- each planted unknown, obsolete or malformed identifier rejected at the right cell (100%)
+
+*kind: verification; risk class B; gate M1; goals G5*
+
+## VV-CAT-08: Channels link to the right reagent and target
+
+**Requirement.** Each channel shall link to the reagent applied and its gene target, with the canonical marker name; two clones for the same target shall stay distinct.
+
+**Feature.** Reagent and Channel entities (D3)
+
+**Method.** Test: compare stored channels with the panel; look up each HGNC ID's symbol independently.
+
+**Acceptance criteria.**
+
+- every channel's reagent and HGNC target equal the panel (100%)
+- marker equals the approved HGNC symbol of the target
+- the two anti-CD3 clones are distinct reagents with the same target
+
+*kind: verification; risk class A; gate M1; goals G5*
+
+## VV-SEC-01: No direct identifiers are stored
+
+**Requirement.** Manifests containing anything that looks like a direct identifier shall be rejected, and the stored donor data shall hold only pseudonymous IDs and coarse covariates.
+
+**Feature.** Identifier checks (catalog/phi.py)
+
+**Method.** Test: planted identifier columns (names, dates of birth) and values (e-mail, phone, SSN, exact date, age over 89); inspect the stored donor table.
+
+**Acceptance criteria.**
+
+- each planted identifier rejected at the right cell (100%)
+- stored donor IDs are pseudonymous codes; no identifier-like column is stored
+
+*kind: verification; risk class A; gate M1; goals G6*

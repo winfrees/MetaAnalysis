@@ -1,0 +1,87 @@
+"""`metaatlas-vv`: the verification and validation suite.
+
+    metaatlas-vv generate vv/truth [--quick] [--seed N]   the synthetic atlas (truth)
+    metaatlas-vv run vv/truth vv/results [--only ID ...] [--limits FILE] [--db URL] [--strict]
+    metaatlas-vv report vv/results                         report.html + report.md
+    metaatlas-vv all vv [--quick] [--strict] [--db URL]    generate + run + report
+    metaatlas-vv hash vv/truth                             SHA-256 of the generated truth
+    metaatlas-vv requirements                              docs/vv/requirements.md (stdout)
+
+--db runs the catalogue checks on PostgreSQL (one temporary database per check), e.g.
+postgresql+psycopg://postgres@localhost/postgres. --strict exits with status 1 unless every
+requirement gated at the current milestone passed; NOT RUN counts as a failure.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import report
+from .requirements import CURRENT_MILESTONE, markdown
+from .run import run, strict_ok
+from .synth.atlas import AtlasSpec, folder_hash, generate, quick_spec
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="metaatlas-vv", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    g = sub.add_parser("generate")
+    g.add_argument("truth")
+    r = sub.add_parser("run")
+    r.add_argument("truth")
+    r.add_argument("results")
+    rep = sub.add_parser("report")
+    rep.add_argument("results")
+    a = sub.add_parser("all")
+    a.add_argument("folder")
+    h = sub.add_parser("hash")
+    h.add_argument("truth")
+    sub.add_parser("requirements")
+    for sp in (g, a):
+        sp.add_argument("--quick", action="store_true", help="fewer donors: a few times faster")
+        sp.add_argument("--seed", type=int)
+    for sp in (r, a):
+        sp.add_argument("--only", nargs="+")
+        sp.add_argument("--limits", help="JSON file overriding acceptance limits")
+        sp.add_argument("--db", help="PostgreSQL server URL (default: SQLite)")
+        sp.add_argument("--strict", action="store_true")
+        sp.add_argument("--milestone", default=CURRENT_MILESTONE)
+    args = p.parse_args(argv)
+
+    if args.cmd == "requirements":
+        sys.stdout.write(markdown())
+        return 0
+    if args.cmd == "hash":
+        print(folder_hash(args.truth))
+        return 0
+    if args.cmd == "report":
+        print(report.write(args.results))
+        return 0
+
+    def spec():
+        s = quick_spec() if args.quick else AtlasSpec()
+        if args.seed is not None:
+            s.seed = args.seed
+        return s
+
+    if args.cmd == "generate":
+        info = generate(args.truth, spec())
+        print(f"synthetic atlas written to {args.truth}: {info['counts']}")
+        return 0
+    truth = Path(args.truth) if args.cmd == "run" else Path(args.folder) / "truth"
+    results = Path(args.results) if args.cmd == "run" else Path(args.folder) / "results"
+    if args.cmd == "all":
+        generate(truth, spec())
+    limits = json.loads(Path(args.limits).read_text()) if args.limits else None
+    doc = run(truth, results, args.only, limits, args.db, args.milestone)
+    path = report.write(results)
+    ok = strict_ok(doc)
+    print(f"report: {path}  (gate {args.milestone}: {'PASSED' if ok else 'NOT PASSED'})")
+    return 0 if (ok or not args.strict) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
