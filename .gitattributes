@@ -1,0 +1,7 @@
+# Keep text files LF on every OS (the V&V fixtures and generated docs are compared byte for byte)
+* text=auto eol=lf
+*.npz binary
+*.parquet binary
+*.gz binary
+*.h5ad binary
+*.xlsx binary

@@ -1,0 +1,26 @@
+{
+  "CL": {
+    "data_version": "cl/releases/2026-11-13/cl-basic.owl",
+    "file": "cl.tsv.gz",
+    "retrieved": "2026-11-28",
+    "source": "https://github.com/obophenotype/cell-ontology/releases/latest/download/cl-basic.obo",
+    "source_sha256": "983f2beffbca7c4a9e8b0f385752010aeec8f020dd6447656d7bd216de211aef",
+    "terms": 3890
+  },
+  "HGNC": {
+    "data_version": "",
+    "file": "hgnc.tsv.gz",
+    "retrieved": "2026-11-28",
+    "source": "https://storage.googleapis.com/public-download-files/hgnc/tsv/tsv/hgnc_complete_set.txt",
+    "source_sha256": "46b83736ec351f15e22331575dce2f08416c5233765b26a08c65e6b42e56b651",
+    "terms": 45470
+  },
+  "UBERON": {
+    "data_version": "uberon/releases/2026-11-05/uberon-basic.owl",
+    "file": "uberon.tsv.gz",
+    "retrieved": "2026-11-28",
+    "source": "https://github.com/obophenotype/uberon/releases/latest/download/uberon-basic.obo",
+    "source_sha256": "1f119822dc2dfd7acf973fa1534e692d971064caecae6b7701d3221f1810a397",
+    "terms": 16143
+  }
+}

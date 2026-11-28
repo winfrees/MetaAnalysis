@@ -1,0 +1,14 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.9
+    hooks:
+      - id: ruff
+        args: [--fix]
+  - repo: local
+    hooks:
+      - id: vv-requirements-doc
+        name: docs/vv/requirements.md is generated from requirements.py
+        entry: sh -c 'metaatlas-vv requirements --out docs/vv/requirements.md'
+        language: system
+        files: ^src/metaatlas/vv/requirements\.py$
+        pass_filenames: false

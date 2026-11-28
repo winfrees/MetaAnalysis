@@ -1,0 +1,287 @@
+"""The V&V requirements: the single source for docs/vv/requirements.md and the report.
+
+Each requirement has numeric acceptance criteria (limits in `LIMITS`, overridable with
+`--limits`), a risk class (VV_PLAN §1) and the milestone whose gate it belongs to.
+Requirements of later milestones are listed as *planned* so the traceability matrix is
+complete from the start; they get a check when their milestone is built.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+CURRENT_MILESTONE = "M2"
+MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8")
+
+# Acceptance limits. Names are stable: they are what --limits overrides.
+LIMITS = {
+    "h01_mean_se": 3.0,          # donor mean proportions within this many standard errors
+    "cat05_queries": 200,        # random queries compared with the independent evaluation
+    "cat03_changed_rows": 3,     # rows changed for the versioning check
+    "cat04_files": 10,           # files corrupted one at a time
+}
+
+
+@dataclass(frozen=True)
+class Requirement:
+    id: str
+    area: str
+    title: str
+    statement: str
+    feature: str
+    method: str
+    criteria: tuple[str, ...]
+    kind: str            # verification | validation
+    risk: str            # A | B | C
+    milestone: str
+    goals: tuple[str, ...]
+    check: str | None = None   # name of the function in vv.checks; None = planned
+    needs: tuple[str, ...] = field(default=())
+
+    @property
+    def planned(self):
+        return self.check is None
+
+
+R = Requirement
+REQUIREMENTS: list[Requirement] = [
+    R("VV-H-01", "Harness", "The synthetic atlas generator produces what its parameters say",
+      "The synthetic atlas shall have exactly the specified cohorts and donors, donor cell type "
+      "proportions drawn from the specified distributions, valid ontology terms, and identical "
+      "output for the same seed.",
+      "V&V suite (synthetic atlas, tier S1)",
+      "Test: generate the atlas twice with the same seed and once with another; compare with the "
+      "specification.",
+      ("cohort sizes equal the specification",
+       "mean donor proportion of every cell type within h01_mean_se standard errors of the cohort mean",
+       "every CL and UBERON term used exists in the snapshot",
+       "same seed gives byte-identical files (SHA-256); another seed does not"),
+      "verification", "A", "M1", ("G7",), "h01_generator"),
+    R("VV-CAT-01", "Catalogue", "A valid manifest imports completely and correctly",
+      "Importing a valid manifest shall store every entity and every field exactly as given.",
+      "metaatlas import; Catalog.import_manifest",
+      "Test: import the synthetic manifest and compare every stored field with the CSV files, "
+      "read independently with the csv module.",
+      ("no errors", "entity counts equal the manifest's rows",
+       "every non-empty manifest cell equals the stored value (100%)"),
+      "verification", "A", "M1", ("G1",), "cat01_import"),
+    R("VV-CAT-02", "Catalogue", "Invalid manifests are rejected with the right reason",
+      "Validation shall report each planted error with the correct sheet, row, column and error "
+      "type, report no other error, and write nothing.",
+      "metaatlas check / import; manifest validation",
+      "Test: one manifest per planted error (missing reference, duplicate ID, invalid value, "
+      "unknown modality and column, checksum mismatch, missing file, inconsistent region, bad "
+      "cohort query).",
+      ("each planted error detected at the right sheet, row, column and code (100%)",
+       "no other error reported (no valid row rejected)",
+       "nothing written to the catalogue"),
+      "verification", "A", "M1", ("G1",), "cat02_rejects"),
+    R("VV-CAT-03", "Catalogue", "Import is idempotent and versioned",
+      "Importing the same manifest again shall change nothing; changing k rows shall create "
+      "exactly k new versions and keep the old ones.",
+      "Catalog.import_manifest; Catalog.history",
+      "Test: import twice; then change cat03_changed_rows donor rows and import again.",
+      ("second import changes 0 records",
+       "exactly k records get version 2; all others stay at version 1",
+       "the old versions are kept unchanged"),
+      "verification", "B", "M1", ("G1", "G6"), "cat03_versions"),
+    R("VV-CAT-04", "Catalogue", "File checksums detect corruption",
+      "Re-checking registered files shall report every changed or missing file and no unchanged one.",
+      "metaatlas verify-files; Catalog.verify_files",
+      "Test: change one byte of one file at a time (cat04_files files), then delete one.",
+      ("unchanged files: 0 reported",
+       "each single-byte change reported as checksum_changed, for that file only (100%)",
+       "a deleted file reported as missing"),
+      "verification", "A", "M1", ("G1", "G6"), "cat04_checksums"),
+    R("VV-CAT-05", "Catalogue", "Queries and cohorts return exactly the right donors and datasets",
+      "Catalogue queries and query-defined cohorts shall return exactly the matching records.",
+      "metaatlas query / datasets / cohort; Catalog.query, datasets, cohort_donors",
+      "Test: cat05_queries random filter expressions over donors and joined datasets, each "
+      "compared with an independent row-by-row Python evaluation; cohort membership compared "
+      "with the manifest.",
+      ("every query returns the same IDs as the independent evaluation (100%)",
+       "every cohort's donors equal the independently computed members"),
+      "verification", "A", "M1", ("G1", "G2"), "cat05_queries"),
+    R("VV-CAT-06", "Catalogue", "Releases are immutable",
+      "A frozen release shall never change: writes are refused and its content and hash stay the "
+      "same after later imports.",
+      "metaatlas release freeze / verify / diff",
+      "Test: freeze; try to change the release and its records through the ORM and with raw SQL; "
+      "import a changed manifest; compare.",
+      ("ORM and SQL writes to releases and record versions are refused (100%)",
+       "release hash and content unchanged after a later import; verify passes",
+       "release diff lists exactly the changed entities"),
+      "verification", "A", "M1", ("G1", "G6"), "cat06_releases"),
+    R("VV-CAT-07", "Catalogue", "Ontology terms and reagent IDs are valid",
+      "Every stored ontology term and reagent identifier shall exist in its pinned snapshot or "
+      "cache; unknown, obsolete or malformed identifiers shall be rejected.",
+      "Ontology module; manifest validation (D3)",
+      "Test: every stored term looked up independently in the snapshot files; planted unknown, "
+      "obsolete and malformed terms and RRIDs.",
+      ("every stored CL / UBERON / HGNC term exists and is not obsolete",
+       "every stored RRID is in the resolved-RRID cache",
+       "each planted unknown, obsolete or malformed identifier rejected at the right cell (100%)"),
+      "verification", "B", "M1", ("G5",), "cat07_terms"),
+    R("VV-CAT-08", "Catalogue", "Channels link to the right reagent and target",
+      "Each channel shall link to the reagent applied and its gene target, with the canonical "
+      "marker name; two clones for the same target shall stay distinct.",
+      "Reagent and Channel entities (D3)",
+      "Test: compare stored channels with the panel; look up each HGNC ID's symbol independently.",
+      ("every channel's reagent and HGNC target equal the panel (100%)",
+       "marker equals the approved HGNC symbol of the target",
+       "the two anti-CD3 clones are distinct reagents with the same target"),
+      "verification", "A", "M1", ("G5",), "cat08_channels"),
+    R("VV-SEC-01", "Security", "No direct identifiers are stored",
+      "Manifests containing anything that looks like a direct identifier shall be rejected, and "
+      "the stored donor data shall hold only pseudonymous IDs and coarse covariates.",
+      "Identifier checks (catalog/phi.py)",
+      "Test: planted identifier columns (names, dates of birth) and values (e-mail, phone, SSN, "
+      "exact date, age over 89); inspect the stored donor table.",
+      ("each planted identifier rejected at the right cell (100%)",
+       "stored donor IDs are pseudonymous codes; no identifier-like column is stored"),
+      "verification", "A", "M1", ("G6",), "sec01_identifiers"),
+]
+
+REQUIREMENTS += [
+    R("VV-IO-01", "Adapters", "IBIF napari workspaces and measurement tables are read correctly",
+      "Tables and workspaces written by IBIF napari shall be read with every object's size, centroid "
+      "and intensity statistics in µm and named by marker, and typed tables' phenotypes as cell types.",
+      "ibif-table and ibif-workspace adapters; object store",
+      "Test: tables written by IBIF napari's own measurement code (fixtures from "
+      "scripts/make_adapter_fixtures.py) for a synthetic scene of known truth: a layer table with two "
+      "time points, a joined nuclei + cells table, a typed table and a workspace; compared with the "
+      "truth computed with NumPy from the scene's labels and image.",
+      ("sizes, centroids and every intensity statistic equal the truth (rel. 1e-9)",
+       "the typed table's phenotypes become cell types; levels and gates are kept",
+       "a workspace gives the same table as its exported joined table, and records itself for napari",
+       "every channel is matched to its channel record and named by marker",
+       "every IBIF fixture ingests"),
+      "verification", "A", "M2", ("G2",), "io01_ibif"),
+    R("VV-IO-02", "Adapters", "vtea-core exports are read correctly",
+      "Tables exported by vtea-core shall be read with centroids and volumes in µm, intensities named "
+      "by marker through their channel index, and every column traced in the data dictionary.",
+      "vtea-table adapter",
+      "Test: vtea-core's extract_measurements_by_channel and export_table on the synthetic scene (CSV "
+      "with dictionary, and Parquet); compared with the NumPy truth.",
+      ("centroids, volume and intensities equal the truth (rel. 1e-9)",
+       "every vtea-core column is traced in the dictionary, with its channel index",
+       "CSV and Parquet exports give the same table"),
+      "verification", "A", "M2", ("G2",), "io02_vtea"),
+    R("VV-IO-03", "Adapters", "AnnData and SpatialData are read correctly",
+      "Cell types, CL terms, QC values, coordinates and selected genes shall be read from AnnData "
+      "files and SpatialData tables exactly as stored.",
+      "anndata and spatialdata adapters",
+      "Test: an AnnData file and a SpatialData store with known obs, obsm['spatial'] and X.",
+      ("both omics datasets ingest",
+       "AnnData: cell type, CL term, QC, coordinates and genes identical to the source",
+       "SpatialData: cell type, CL term, QC, coordinates and instance IDs identical to the source"),
+      "verification", "A", "M2", ("G5",), "io03_omics", needs=("anndata",)),
+    R("VV-IO-04", "Adapters", "Features are matched by marker, not by position",
+      "Two datasets with the same markers in a different channel order, or with different channel "
+      "names, shall give identical harmonised tables.",
+      "Normaliser: channel records and markers",
+      "Test: the IBIF and vtea-core fixtures with their channels permuted and renamed, and channel "
+      "records to match.",
+      ("IBIF tables with channels in another order give identical tables",
+       "vtea-core tables with channels in another order give identical tables"),
+      "verification", "A", "M2", ("G5",), "io04_markers"),
+    R("VV-IO-05", "Adapters", "Units are normalised",
+      "Lengths and sizes in px, nm, mm or µm shall give the same µm values; a table in px from a "
+      "dataset with no voxel size shall be refused.",
+      "Normaliser: units",
+      "Test: the same objects in µm and px (IBIF), and in nm and mm (generic table).",
+      ("an IBIF table in px gives the same µm values as one in µm",
+       "a px length on anisotropic voxels stays in px; the µm one matches the object's volume",
+       "tables in nm and mm give the same µm values",
+       "a table in px from a dataset with no voxel size is refused"),
+      "verification", "A", "M2", ("G2",), "io05_units"),
+]
+
+# Planned requirements of later milestones (VV_PLAN §3): listed for traceability.
+_PLANNED = [
+    ("VV-H-02", "Harness", "The suite's statistical metrics are correct", "verification", "A", "M5", ("G7",)),
+    ("VV-PIPE-01", "Pipelines", "Same result in MetaAnalysis as in IBIF napari", "verification", "A", "M3", ("G3",)),
+    ("VV-PIPE-02", "Pipelines", "Same result in MetaAnalysis as in vtea-core", "verification", "A", "M3", ("G3",)),
+    ("VV-PIPE-03", "Pipelines", "The full chain recovers the truth", "validation", "A", "M5", ("G3", "G4")),
+    ("VV-PIPE-04", "Pipelines", "The input contract excludes datasets that do not fit", "verification", "A", "M3", ("G3",)),
+    ("VV-PIPE-05", "Pipelines", "Pipeline hashing is canonical", "verification", "A", "M3", ("G3", "G6")),
+    ("VV-EXEC-01", "Execution", "The cache re-runs exactly what changed", "verification", "A", "M3", ("G3",)),
+    ("VV-EXEC-02", "Execution", "Killed runs resume correctly", "verification", "B", "M3", ("G3",)),
+    ("VV-EXEC-03", "Execution", "Executors give the same results", "verification", "A", "M3", ("G3",)),
+    ("VV-EXEC-04", "Execution", "Runs are reproducible", "verification", "A", "M3", ("G6",)),
+    ("VV-EXEC-05", "Execution", "Provenance is complete", "verification", "A", "M3", ("G6",)),
+    ("VV-EXP-01", "Experiments", "The plan selects exactly the right datasets", "verification", "A", "M4", ("G3",)),
+    ("VV-EXP-02", "Experiments", "Sweeps expand correctly", "verification", "B", "M4", ("G3",)),
+    ("VV-EXP-03", "Experiments", "Batch confounding is detected", "verification", "A", "M4", ("G4",)),
+    ("VV-AGG-01", "Aggregation", "Donor-level aggregation is exact", "verification", "A", "M4", ("G4",)),
+    ("VV-AGG-02", "Aggregation", "Each object is attributed to the right donor, specimen and region", "verification", "A", "M4", ("G2", "G4")),
+    ("VV-AGG-03", "Aggregation", "Aggregation recovers the truth (oracle back-end)", "validation", "A", "M4", ("G4",)),
+    *[(f"VV-STAT-0{i}", "Statistics", t, k, "A" if i != 8 else "B", "M5", ("G4",)) for i, t, k in (
+        (1, "Type I error is controlled under the null", "validation"),
+        (2, "No pseudo-replication", "validation"),
+        (3, "Confidence and credible intervals have nominal coverage", "validation"),
+        (4, "Planted effects are detected with the expected power", "validation"),
+        (5, "Batch adjustment works", "validation"),
+        (6, "FDR is controlled", "validation"),
+        (7, "Models agree with reference implementations", "verification"),
+        (8, "Model problems are reported", "verification"),
+        (9, "The composition models are compared correctly", "verification"))],
+    ("VV-INT-01", "Integration", "Cell type mapping is applied exactly", "verification", "A", "M6", ("G5",)),
+    ("VV-INT-02", "Integration", "The donor × modality table is correct", "verification", "A", "M6", ("G5",)),
+    ("VV-INT-03", "Integration", "Concordance recovers planted agreement and bias", "validation", "A", "M6", ("G5",)),
+    ("VV-INT-04", "Integration", "Hierarchy coarsening is consistent", "verification", "A", "M6", ("G5",)),
+    ("VV-GUI-01", "GUI", "Each GUI section calls the same API as the CLI", "verification", "B", "M7", ("G2",)),
+    ("VV-GUI-02", "GUI", "Drill-down opens the right data", "verification", "A", "M7", ("G2",)),
+    ("VV-GUI-03", "GUI", "Journeys J1 to J7 work end to end", "validation", "B", "M7", ("G2",)),
+    ("VV-GUI-04", "GUI", "Every finished GUI section keeps its web path (D1)", "verification", "B", "M7", ("G2",)),
+    ("VV-UX-01", "GUI", "Users can do the main tasks", "validation", "B", "M7", ("G2",)),
+    ("VV-PERF-01", "Performance", "The catalogue is fast at atlas scale", "verification", "B", "M8", ("G1",)),
+    ("VV-PERF-02", "Performance", "Aggregation scales", "verification", "B", "M8", ("G4",)),
+    ("VV-PERF-03", "Performance", "Planning is fast", "verification", "B", "M8", ("G3",)),
+    ("VV-SEC-02", "Security", "Access control works (server mode)", "verification", "A", "M8", ("G6",)),
+    ("VV-PUB-01", "Publication", "A publication bundle is complete and re-runnable", "verification", "A", "M8", ("G6",)),
+]
+for _id, _area, _title, _kind, _risk, _ms, _goals in _PLANNED:
+    REQUIREMENTS.append(R(_id, _area, _title, "See docs/VV_PLAN.md §3.", "", "", (), _kind, _risk, _ms, _goals))
+
+BY_ID = {r.id: r for r in REQUIREMENTS}
+GOALS = {"G1": "One catalogue for the whole atlas", "G2": "Two linked levels",
+         "G3": "Pipelines apply across cohorts", "G4": "Sound comparisons",
+         "G5": "Multimodal integration", "G6": "Reproducible and citable",
+         "G7": "Trusted with evidence"}
+
+
+def gated(milestone=CURRENT_MILESTONE):
+    """Requirements whose gate is at or before `milestone`."""
+    upto = MILESTONES.index(milestone)
+    return [r for r in REQUIREMENTS if MILESTONES.index(r.milestone) <= upto]
+
+
+def markdown():
+    """docs/vv/requirements.md"""
+    lines = ["# MetaAnalysis: V&V requirements", "",
+             "Generated from `src/metaatlas/vv/requirements.py` (`metaatlas-vv requirements > "
+             "docs/vv/requirements.md`). Do not edit by hand.", "",
+             "*Verification* compares the tool with an independent calculation of the same thing; "
+             "*validation* compares it with the synthetic truth or a real-world reference. Risk "
+             "classes are defined in [VV_PLAN.md](../VV_PLAN.md#1-organisation).", "",
+             f"Current milestone: **{CURRENT_MILESTONE}**. Requirements of later milestones are "
+             "*planned*: listed for traceability, checked when their milestone is built.", "",
+             "| ID | Area | Requirement | Kind | Risk | Gate | Goals | Status |",
+             "|---|---|---|---|---|---|---|---|"]
+    for r in REQUIREMENTS:
+        status = "planned" if r.planned else "checked"
+        lines.append(f"| {r.id} | {r.area} | {r.title} | {r.kind} | {r.risk} | {r.milestone} | "
+                     f"{', '.join(r.goals)} | {status} |")
+    lines += ["", "## Goals → requirements", "", "| Goal | Requirements |", "|---|---|"]
+    for g, name in GOALS.items():
+        ids = [r.id for r in REQUIREMENTS if g in r.goals]
+        lines.append(f"| {g} {name} | {', '.join(ids)} |")
+    for r in REQUIREMENTS:
+        if r.planned:
+            continue
+        lines += ["", f"## {r.id}: {r.title}", "", f"**Requirement.** {r.statement}", "",
+                  f"**Feature.** {r.feature}", "", f"**Method.** {r.method}", "",
+                  "**Acceptance criteria.**", ""]
+        lines += [f"- {c}" for c in r.criteria]
+        lines += ["", f"*kind: {r.kind}; risk class {r.risk}; gate {r.milestone}; goals {', '.join(r.goals)}*"]
+    return "\n".join(lines) + "\n"
