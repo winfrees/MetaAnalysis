@@ -23,6 +23,7 @@ It is proposed as extension **E2**, after M7, and shares the expression store wi
 | Question | Answer | What it changes |
 |---|---|---|
 | Which deconvolution methods first? | **ENIGMA, cell2location and RCTD** (confirmed 2026-11-29) | These three come first (§4, E2.5) |
+| The default deconvolution reference | **The atlas's snRNA-seq, at the deepest level of the hierarchy** (2026-11-29) | The default pipelines build their reference from the atlas's snRNA-seq datasets of the experiment's release, annotated at the hierarchy's leaves (E2.10). Proportions at coarser levels are sums over the hierarchy, so they stay consistent with every other modality (VV-INT-04) |
 | Should metaatlas run deconvolution, and with which reference? | **As part of a workflow / pipeline** (2026-11-29) | Deconvolution is a **pipeline step** (E2.5). The method, its settings and the single-cell reference are inputs of the pipeline spec, so they are versioned and hashed, and an experiment can sweep over methods or references. Results made elsewhere can still be imported |
 | Integration with spot-based data | **Neighbourhood-based integration with Visium** (2026-11-29) | A plan of its own, E3 (`neighbourhood-integration.md`); E2 provides the Visium import and deconvolution it builds on |
 
@@ -102,9 +103,12 @@ endpoint, contract case and web-readiness note, as for every M7 view.
 - **Deconvolution as a pipeline step (§0).** ENIGMA, cell2location and RCTD run as steps of a
   metaatlas pipeline (M3). The pipeline spec names:
   - **the method and its settings;**
-  - **the single-cell reference:** a catalogue selection, for example the atlas's snRNA-seq
-    datasets of a release, with the annotation column and hierarchy depth to deconvolve into,
-    plus any reference-building settings (genes, minimum cells per type);
+  - **the single-cell reference:** a catalogue selection, with the annotation column and the
+    hierarchy depth to deconvolve into, plus any reference-building settings (genes, minimum
+    cells per type). **The default is the atlas's snRNA-seq at the deepest level of the
+    hierarchy** (§0): the snRNA-seq datasets of the experiment's release that passed QC, with
+    their labels mapped through the atlas hierarchy to its leaves. Another selection or depth
+    is a setting of the pipeline;
   - **the environment:** cell2location is Python and wants a GPU; RCTD (spacexr) and ENIGMA
     are R packages. They run through the `external-command` adapter, in a pinned container or
     conda environment, on the local machine, the facility server or SLURM.
@@ -149,7 +153,7 @@ endpoint, contract case and web-readiness note, as for every M7 view.
 | E2.3 | Single-cell QC views per dataset, with the curator's thresholds |
 | E2.4 | Visium geometry and image in the catalogue and adapter (positions in µm, scale factors, in-tissue); image tiles endpoint; the spot map |
 | E2.5 | **Deconvolution as pipeline steps:** ENIGMA, cell2location and RCTD as `external-command` steps with pinned environments. The reference is defined in the pipeline spec (catalogue selection, annotation, depth, settings) and hashed into the cache key. Runs locally, on the server or on SLURM. Import of external results with declared method and reference. Mapping to the hierarchy; composition maps; spot-based and bulk proportions in M6 integration |
-| E2.10 | **Reference building:** a pipeline step that builds a deconvolution reference from catalogue single-cell datasets: cell types at a hierarchy depth, gene selection, per-type signatures. It is registered as a versioned artefact that deconvolution steps name |
+| E2.10 | **Reference building:** a pipeline step that builds a deconvolution reference from catalogue single-cell datasets: cell types at a hierarchy depth, gene selection, per-type signatures. It is registered as a versioned artefact that deconvolution steps name.<ul><li>**The default:** the atlas's snRNA-seq at the deepest level of the hierarchy (§0).</li><li>**Too few nuclei:** a leaf type with fewer reference nuclei than a set minimum (from enough donors) is coarsened to its parent in this reference. The reference reports which types were coarsened and why, and deconvolved proportions keep the hierarchy, so coarser levels remain exact sums.</li><li>**Unresolved nuclei:** those mapped only to an inner node ("unresolved", M6) are left out of the leaf signatures, and counted in the report.</li><li>**Shared genes:** the gene set is restricted to genes measured in both the reference and the spots.</li></ul> |
 | E2.6 | Spatial statistics for spots (Moran's I, enrichment of deconvolved types) as a spatial outcome |
 | E2.7 | Synthetic tier S3b: spot mixtures over the synthetic donors (§6), closing M6's gap |
 | E2.8 | "Open in IBIF napari" for Visium: H&E with spots as a Points layer at their true size |
@@ -180,8 +184,11 @@ endpoint, contract case and web-readiness note, as for every M7 view.
 
 ## 7. Open questions
 
-- **The default reference:** which atlas single-cell release and hierarchy depth should the
-  default deconvolution pipelines use? The reference itself is defined per pipeline (§0).
+- **Nuclei against whole cells:** the default reference is snRNA-seq, which measures nuclear
+  RNA, while Visium spots capture RNA from whole cells. Types whose transcripts sit mostly in
+  the cytoplasm may be mis-estimated. The bias is stated with every spot-based result, and
+  measured where imaging or Xenium of the same donors allows (M6 / E3 concordance). Should a
+  scRNA-seq reference be offered where the atlas has one?
 - **Which embeddings to trust:** an atlas-wide integrated embedding (scVI / Harmony) is
   itself an analysis. Is it imported as a dataset-level result, or computed in metaatlas?
 - **Scale on the desktop:** matplotlib with binning, or a GPU scatter (vispy / napari) for
