@@ -39,8 +39,12 @@ versions (XOA and Xenium Ranger are numbered 1.x–3.x). So:
   silent replacement. M1's versioning and release diff show what changed.
 - **Frozen releases:** metaatlas releases can be frozen against a stated atlas release.
 
-Still to learn in E1.0: whether the atlas distributes full XOA bundles, or cells and counts
-only, or SpatialData.
+**The form of the data (answered 2026-11-29):** the atlas distributes the **XOA output** as 10x
+documents it in [XOA output at a glance](https://www.10xgenomics.com/support/software/xenium-onboard-analysis/latest/analysis/xoa-output-at-a-glance). So the adapter reads the
+standard XOA bundle, not a reduced or portal-specific form. E1.0 takes the file list, formats
+and version notes from that page, which has not yet been read for this plan, and from bundles
+of the atlas's releases. The bundle descriptions in this plan are therefore provisional
+until E1.0.
 
 ## 1. What a user does (journey J8)
 

@@ -22,7 +22,8 @@ It is proposed as extension **E2**, after M7, and shares the expression store wi
 
 | Question | Answer | What it changes |
 |---|---|---|
-| Which deconvolution methods first? | **ENIGMA, cell2location and RCTD** (confirmed 2026-11-29) | E2.5 imports their results first (§4) |
+| Which deconvolution methods first? | **ENIGMA, cell2location and RCTD** (confirmed 2026-11-29) | These three come first (§4, E2.5) |
+| Should metaatlas run deconvolution, and with which reference? | **As part of a workflow / pipeline** (2026-11-29) | Deconvolution is a **pipeline step** (E2.5). The method, its settings and the single-cell reference are inputs of the pipeline spec, so they are versioned and hashed, and an experiment can sweep over methods or references. Results made elsewhere can still be imported |
 | Integration with spot-based data | **Neighbourhood-based integration with Visium** (2026-11-29) | A plan of its own, E3 (`neighbourhood-integration.md`); E2 provides the Visium import and deconvolution it builds on |
 
 **ENIGMA's role.** ENIGMA was designed for bulk RNA-seq. It estimates each sample's cell type
@@ -98,14 +99,31 @@ endpoint, contract case and web-readiness note, as for every M7 view.
   - **The image:** the H&E and its scale factors (`scalefactors_json.json`) are registered in
     the catalogue as the dataset's image.
   - **Visium HD:** its binned outputs (8 µm, 16 µm) are read as square spots.
-- **Deconvolution:** results of **ENIGMA, cell2location and RCTD** are *imported* first (§0),
-  as per spot (or per bulk sample) × cell type abundance tables with the method, version and
-  reference recorded. ENIGMA's cell-type-specific expression is imported too, as per sample ×
-  cell type × gene values in the expression store. Other methods (Tangram and the like) follow
-  the same import. They map
-  through the atlas hierarchy, like any label source. They become the spot dataset's
-  composition, as proportions per spot and their sum per donor. Running deconvolution inside
-  metaatlas is a later option, as a pipeline step.
+- **Deconvolution as a pipeline step (§0).** ENIGMA, cell2location and RCTD run as steps of a
+  metaatlas pipeline (M3). The pipeline spec names:
+  - **the method and its settings;**
+  - **the single-cell reference:** a catalogue selection, for example the atlas's snRNA-seq
+    datasets of a release, with the annotation column and hierarchy depth to deconvolve into,
+    plus any reference-building settings (genes, minimum cells per type);
+  - **the environment:** cell2location is Python and wants a GPU; RCTD (spacexr) and ENIGMA
+    are R packages. They run through the `external-command` adapter, in a pinned container or
+    conda environment, on the local machine, the facility server or SLURM.
+
+  The reference's content hash is part of the step's cache key. So the same spots
+  deconvolved against another reference, or another release of it, are a new result, never a
+  silent reuse. An experiment's `sweep` can compare methods or references, and the agreement
+  view shows how much they differ.
+- **Outputs, as for an import:**
+  - per spot (or per bulk sample) × cell type abundance tables, with the method, version and
+    reference recorded;
+  - ENIGMA's cell-type-specific expression, as per sample × cell type × gene values in the
+    expression store.
+
+  They map through the atlas hierarchy, like any label source, and become the spot dataset's
+  composition: proportions per spot, and their sum per donor.
+- **Import:** results made outside metaatlas (and by other methods, such as Tangram) can still
+  be imported, with their method and reference declared. They are marked as imported, not
+  reproducible from the catalogue.
 - **Service endpoints (each with a contract case):**
 
   | Endpoint | Returns |
@@ -130,7 +148,8 @@ endpoint, contract case and web-readiness note, as for every M7 view.
 | E2.2 | Dot plot, heatmap and donor-aware violin; gene search (HGNC); pseudobulk result attached (E1.6) |
 | E2.3 | Single-cell QC views per dataset, with the curator's thresholds |
 | E2.4 | Visium geometry and image in the catalogue and adapter (positions in µm, scale factors, in-tissue); image tiles endpoint; the spot map |
-| E2.5 | Deconvolution import: ENIGMA, cell2location and RCTD first (abundance tables; ENIGMA's cell-type-specific expression; method, version and reference recorded). Mapping to the hierarchy; composition maps; spot-based and bulk proportions in M6 integration |
+| E2.5 | **Deconvolution as pipeline steps:** ENIGMA, cell2location and RCTD as `external-command` steps with pinned environments. The reference is defined in the pipeline spec (catalogue selection, annotation, depth, settings) and hashed into the cache key. Runs locally, on the server or on SLURM. Import of external results with declared method and reference. Mapping to the hierarchy; composition maps; spot-based and bulk proportions in M6 integration |
+| E2.10 | **Reference building:** a pipeline step that builds a deconvolution reference from catalogue single-cell datasets: cell types at a hierarchy depth, gene selection, per-type signatures. It is registered as a versioned artefact that deconvolution steps name |
 | E2.6 | Spatial statistics for spots (Moran's I, enrichment of deconvolved types) as a spatial outcome |
 | E2.7 | Synthetic tier S3b: spot mixtures over the synthetic donors (§6), closing M6's gap |
 | E2.8 | "Open in IBIF napari" for Visium: H&E with spots as a Points layer at their true size |
@@ -155,16 +174,14 @@ endpoint, contract case and web-readiness note, as for every M7 view.
 | VV-VIZ-04 | verification | Deconvolution import and mapping | Proportions per spot sum to 1 (or the method's total); donor sums equal an independent sum; unmapped types listed |
 | VV-VIZ-05 | validation | Spot-based proportions recover the truth | With the perfect table: exact; with the noisy one, the known bias is recovered by concordance within 0.02 (as VV-INT-03) |
 | VV-VIZ-08 | validation | ENIGMA, cell2location and RCTD on the synthetic spot mixtures (and ENIGMA on synthetic bulk samples), compared with the true composition, before any is offered for spots | Per method: per-spot proportion error and donor-level CCC with the truth reported; a method is offered for spots when its donor-level CCC is ≥ 0.9 (draft) |
+| VV-VIZ-09 | verification | Deconvolution pipelines are reproducible and tied to their reference | The same pipeline on the same spots and reference gives identical tables (cached on re-run); changing the reference (a dataset, its release, the depth or a setting) changes the cache key and produces a new result; the result records method, version and reference hash |
 | VV-VIZ-06 | verification | Every new view keeps its web path | As VV-GUI-04: endpoints in OpenAPI with contract cases; valid specifications; notes |
 | VV-VIZ-07 | verification | Large data stay usable | Embedding of 10⁶ cells shown in under 3 s; a gene query over 10⁶ cells in under 1 s (draft) |
 
 ## 7. Open questions
 
-- **Deconvolution:**
-  - Should metaatlas run any of the three itself, as a pipeline step? cell2location needs a
-    GPU; RCTD and ENIGMA are R packages. Or are results always imported?
-  - Which single-cell reference should each use (the atlas's own snRNA-seq is the natural
-    one)?
+- **The default reference:** which atlas single-cell release and hierarchy depth should the
+  default deconvolution pipelines use? The reference itself is defined per pipeline (§0).
 - **Which embeddings to trust:** an atlas-wide integrated embedding (scVI / Harmony) is
   itself an analysis. Is it imported as a dataset-level result, or computed in metaatlas?
 - **Scale on the desktop:** matplotlib with binning, or a GPU scatter (vispy / napari) for

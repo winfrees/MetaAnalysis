@@ -35,16 +35,26 @@ IBIF napari already computes neighbourhoods on cell-resolved data:
 metaatlas reads those, and computes the spot-matched windows itself so that every modality
 uses the same geometry.
 
-**Status:** a plan, requested on 2026-11-29. It is proposed as extension **E3**, after E2
-(Visium import and deconvolution) and E1.3 / E1.6 (expression store, pseudobulk). It
-extends M6.
+**Status:** a plan, requested on 2026-11-29, with the requester's answers recorded (§0). It is
+proposed as extension **E3**, after E2 (Visium import and deconvolution) and E1.3 / E1.6
+(expression store, pseudobulk). It extends M6.
+
+## 0. Answers that shape this plan (2026-11-29)
+
+| Question | Answer | What it changes |
+|---|---|---|
+| Should a joint niche definition become the default when Visium misses small niches? | **Yes** | The **joint definition** is the default (§2B): Visium spots and the cell-resolved windows are clustered together, with modality as a batch. A Visium-only definition stays available |
+| Is a 10 µm slab the right match for thick 3D cytometry volumes? | **Selectable; volumes are usually about 50 µm thick** | Slab thickness is a setting per dataset. The default is the whole volume (usually about 50 µm). A Visium-matched slab (10 µm), or a stack of slabs each its own window, are options (§2A). Thickness is recorded with every window, and windows of different thickness are not compared without saying so |
+| Are any Visium sections adjacent to imaged or Xenium sections? | **They may be; make it selectable** | A selectable **adjacent-section mode** (E3.11): where the curator links a Visium section to an adjacent imaging or Xenium section, they are registered and compared spot by spot, beside the per-donor comparison |
+| Should metaatlas run deconvolution itself, and with which reference? | **As part of a workflow / pipeline** | Deconvolution is a **pipeline step** (E2.5). Its method, settings and single-cell **reference** are inputs of the pipeline spec, so they are versioned and hashed with it. Results made elsewhere can still be imported (E3.2) |
 
 ## 1. What a user does (journey J11)
 
 1. **Define the niche types.** In Integration → **Neighbourhoods**:
-   - choose the Visium datasets, the deconvolution method (or several, compared), and the
-     hierarchy depth;
-   - cluster the spots' compositions into niche types;
+   - choose the Visium datasets, the deconvolution run (method and reference; or several,
+     compared), the cell-resolved datasets and their slab thickness, and the hierarchy depth;
+   - cluster the compositions of spots and virtual spots together into niche types (the
+     default joint definition; Visium-only is an option);
    - name each niche (e.g. *healthy cortex*, *injured PT with macrophages*, *fibrotic
      interstitium*, *glomerular*) from its composition heatmap and its marker genes
      (pseudobulk over its spots);
@@ -74,11 +84,19 @@ extends M6.
 | Visium HD | 2–16 µm bins, aggregated to 55 µm discs | as Visium |
 | Xenium (v1 / 5K) | virtual spots: 55 µm discs on the Visium lattice (100 µm apart), or around each cell | the cells whose centroids fall inside, by their mapped type |
 | Multiplex IF (2D) | virtual spots, as Xenium | as Xenium |
-| 3D cytometry | virtual spots: 55 µm cylinders through a **slab of set thickness** (default 10 µm, the Visium section), or the whole stack (stated) | the cells inside, by type |
+| 3D cytometry | virtual spots: 55 µm cylinders through a **slab of selectable thickness**. The default is the whole volume, usually about 50 µm. The options are a Visium-matched 10 µm slab, or consecutive slabs, each a window of its own (§0) | the cells inside, by type |
 | IBIF napari levels | imported windows / regions with their composition and type | IBIF napari's export of a level's table |
 
-- **Size, lattice and slab:** these are settings, recorded with each result. The defaults match
-  Visium, so that compositions are comparable.
+- **Size, lattice and slab:** these are settings, recorded with each result. Disc size and
+  lattice default to Visium's. Slab thickness defaults to the whole 3D volume (usually about
+  50 µm), and is selectable per dataset (§0).
+- **Thickness matters:** a 50 µm cylinder holds about five times the cells of a 10 µm one, and
+  small or rare types are found more reliably. So a window's thickness is recorded:
+  - niche transfer uses compositions (fractions), not counts;
+  - concordance between a 50 µm window and a 10 µm Visium spot is reported with the thickness
+    stated;
+  - a sensitivity check (whole volume against 10 µm slabs of the same volume) shows how much
+    the choice changes each niche's abundance.
 - **Window size:** a window's composition depends on its size, so neighbourhoods of different
   sizes are never compared directly. IBIF napari levels with another radius are recomputed at
   the spot size when their objects are available. When they are not, they are kept apart.
@@ -100,8 +118,11 @@ extends M6.
   under-recovered fragile types (M6 concordance measures this per method). An optional
   correction removes the per-type bias measured by concordance before transfer. Results are
   reported with and without it.
-- **Joint definition (an option):** cluster spots and virtual spots together, with the
-  modality as a batch, when Visium alone does not show a niche.
+- **Joint definition (the default, §0):** spots and virtual spots are clustered together, with
+  the modality as a batch (centred per modality before clustering, or a batch-aware mixture),
+  so niches smaller than a spot, which the cell-resolved data show, are not missed. Each niche
+  records the share of its members from each modality. A niche found only in cell-resolved
+  data is marked as such. A **Visium-only** definition stays available.
 - **The niche record:** niches are versioned records in the catalogue. Each holds its
   centroids, transform, depth, the source datasets and method, and the curator's names. Every
   result cites the niche version it used.
@@ -127,7 +148,7 @@ extends M6.
 | Task | Description |
 |---|---|
 | E3.1 | Window engine (`metaatlas.integrate.neighbourhoods`): spot-matched discs, cylinders and slabs on a lattice or around cells. Composition at any hierarchy depth, with edge handling. DuckDB over object tables, so millions of cells are windowed in chunks |
-| E3.2 | Visium spots as neighbourhoods: composition from imported deconvolution (E2.5), per method; spot transcriptomes from the expression store |
+| E3.2 | Visium spots as neighbourhoods: composition from deconvolution, run as a pipeline step (E2.5) or imported, per method and reference; spot transcriptomes from the expression store |
 | E3.3 | Niche definition: features and transform; clustering with stability-based choice of k; naming; versioned niche records in the catalogue; optional joint definition |
 | E3.4 | Niche transfer to imaging and Xenium windows (nearest centroid with confidence, unassigned windows), and mapping of imported IBIF napari neighbourhood types to atlas niches (a mapping table, as for labels) |
 | E3.5 | Optional deconvolution-bias correction from M6 concordance, reported with and without |
@@ -136,6 +157,7 @@ extends M6.
 | E3.8 | GUI, in Integration → Neighbourhoods:<ul><li>niche composition heatmap and marker genes;</li><li>niche maps on the Visium H&E and on imaging / Xenium cells;</li><li>niche proportions per donor, with drill-down to spots and windows;</li><li>concordance views.</li></ul>Each view is a plot specification with an endpoint and a contract case |
 | E3.9 | Synthetic truth: planted niches (§4) |
 | E3.10 | V&V VV-NBH-* (§4); user guide section; web-readiness note |
+| E3.11 | **Adjacent sections (selectable).**<ul><li>**Linking:** the curator links a Visium section to an adjacent imaging or Xenium section of the same specimen (manifest field: the adjacent dataset and the distance between sections).</li><li>**Registration:** H&E or DAPI, affine then optional non-rigid, using IBIF napari's registration, or a transform imported from it.</li><li>**Per spot:** each spot gets the composition of the cells under its footprint in the adjacent section. Spot-by-spot comparisons then come beside the per-donor ones: per-spot concordance, and the agreement of niche types.</li><li>**Uncertainty:** registration error and section distance are recorded; spots near an edge or a large residual are flagged.</li></ul> |
 
 ## 4. Verification & validation
 
@@ -164,6 +186,8 @@ layouts:
 | VV-NBH-07 | validation | Niche-level expression | A gene planted as up in the injury niche, in AKI only, is found by the niche pseudobulk model; no false niche effect under the null (type I error within band) |
 | VV-NBH-08 | verification | Niche versions and provenance | Every result names its niche definition version; changing the definition gives a new version and leaves earlier results reproducible |
 | VV-NBH-09 | verification | The GUI views keep their web path | As VV-GUI-04 |
+| VV-NBH-10 | validation | Adjacent-section mode | Synthetic adjacent sections (the same layout, a known shift and warp, and a known change between sections): registration residual ≤ 1 spot radius / 4; per-spot composition recovered within sampling error; niche agreement per spot ≥ 85 % away from niche borders |
+| VV-NBH-11 | validation | Slab thickness | For synthetic 50 µm volumes, niche abundance from the whole volume and from 10 µm slabs both recover the truth; the reported difference matches the expected effect of thickness on rare types |
 
 ## 5. Dependencies and order
 
@@ -179,16 +203,13 @@ layouts:
 
 ## 6. Open questions
 
-- **Which modality defines the niches?** Visium is the proposed default, as asked. Should a
-  joint definition (Visium with imaging and Xenium) be the default when Visium misses a niche
-  that the cell-resolved data show (e.g. a rare immune aggregate smaller than a spot)?
-- **Thick imaging volumes:** for 3D cytometry, is a 10 µm slab the right match to a Visium
-  section, or should several slabs per volume be windows of their own?
-- **Same or adjacent sections:** are any Visium sections adjacent to imaged or Xenium sections
-  of the same specimen? If so, registration (H&E to DAPI) would allow spot-by-spot comparison,
-  not only per donor and region. That would be a later task.
 - **Expression programmes in the niche features:** should Visium niches use gene programmes
   (beyond composition), with the transfer to imaging relying on composition alone?
+- **Adjacent-section distance:** past what distance between sections should spot-by-spot
+  comparison be refused, rather than flagged?
+
+(Answered on 2026-11-29 and recorded in §0: the joint definition as default; slab thickness;
+adjacent sections; deconvolution as a pipeline step.)
 
 ## References
 
