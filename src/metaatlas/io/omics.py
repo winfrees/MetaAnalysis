@@ -40,7 +40,9 @@ def _anndata():
     return anndata
 
 
-def _from_anndata(adata, options, objects, source):
+def _from_anndata(adata, options, objects, prefix):
+    """`prefix:<obs column of the cell type>` becomes the objects' cell_type_source, so label
+    mappings (M6) can tell one annotation from another."""
     obs = adata.obs
     frame = pd.DataFrame(index=range(adata.n_obs))
     cols: dict[str, Column] = {}
@@ -91,25 +93,24 @@ def _from_anndata(adata, options, objects, source):
             cols[f"expr:{g}"] = Column("feature", "rna", stat=f"{g} expression", kind="expression")
     ndim = 3 if "spatial" in adata.obsm and np.asarray(adata.obsm["spatial"]).shape[1] == 3 else \
         (2 if "spatial" in adata.obsm else None)
-    return RawTable(frame, cols, objects, ndim, source=source, notes=notes)
+    return RawTable(frame, cols, objects, ndim, source=f"{prefix}:{ct or 'none'}", notes=notes)
 
 
 class AnnDataAdapter:
     name = "anndata"
-    version = "1"
+    version = "2"       # 2: cell_type_source names the obs column
 
     def detect(self, path: Path) -> bool:
         return path.is_file() and path.suffix.lower() == ".h5ad"
 
     def read(self, path: Path, options) -> RawTable:
         adata = _anndata().read_h5ad(path, backed="r" if not options.get("genes") else None)
-        return _from_anndata(adata, options, options.get("objects", "cells"),
-                             f"anndata:{options.get('cell_type') or 'obs'}")
+        return _from_anndata(adata, options, options.get("objects", "cells"), "anndata")
 
 
 class SpatialDataAdapter:
     name = "spatialdata"
-    version = "1"
+    version = "2"
 
     def detect(self, path: Path) -> bool:
         return path.is_dir() and (path / "tables").is_dir() and (path / "zarr.json").exists() \

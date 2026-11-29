@@ -10,13 +10,15 @@ from metaatlas.vv.run import run
 ROOT = Path(__file__).resolve().parents[1]
 
 
-MODULES = {"vtea-core": "vtea_core", "ibif-napari": "ibif_napari", "anndata": "anndata"}
+MODULES = {"vtea-core": "vtea_core", "ibif-napari": "ibif_napari", "anndata": "anndata", "numpyro": "numpyro"}
 
 
 def _missing(req):
-    """The optional tools a requirement needs that are not installed here."""
+    """The optional tools (or the POSIX platform) a requirement needs that are not here."""
     import importlib.util
-    return [n for n in req.needs if importlib.util.find_spec(MODULES.get(n, n)) is None]
+    import os
+    return [n for n in req.needs if (os.name != "posix" if n == "posix"
+                                     else importlib.util.find_spec(MODULES.get(n, n)) is None)]
 
 
 @pytest.mark.req(*[r.id for r in gated() if not r.planned])
@@ -24,7 +26,11 @@ def test_quick_suite_passes(atlas, tmp_path):
     """Every gated requirement passes, except those whose optional tool is not installed here:
     the V&V workflow installs them all and runs with --strict."""
     from metaatlas.vv.requirements import BY_ID
-    doc = run(atlas, tmp_path / "results")
+    # few simulated studies: the calibration bands widen with them (the V&V workflow runs more,
+    # the weekly calibration workflow the full numbers)
+    small = {"int03_reps": 20, "stat_reps": 80, "stat_bayes_reps": 6, "stat_spatial_reps": 20, "stat_fdr_reps": 12,
+             "bayes_warmup": 150, "bayes_samples": 300, "exp01_selections": 20, "pipe03_donors": 3}
+    doc = run(atlas, tmp_path / "results", limits=small)
     failed = {r["id"]: r["criteria"] or r["notes"] for r in doc["requirements"]
               if r["gated"] and r["status"] != "PASS"
               and not (r["status"] == "NOT RUN" and _missing(BY_ID[r["id"]]))}

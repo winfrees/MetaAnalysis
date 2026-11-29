@@ -168,22 +168,26 @@ is repeated over R independently simulated atlases.
 | VV-EXP-03 | Batch confounding is detected | verification | A | Warning given when Cramér's V(site, cohort) ≥ 0.5 in planted designs, and not given when it is ≤ 0.1 |
 | VV-AGG-01 | Donor-level aggregation is exact | verification | A | Counts, proportions and weighted means per donor equal an independent NumPy calculation (to 1e-12) |
 | VV-AGG-02 | Each object is attributed to the right donor, specimen and region | verification | A | 100% on S1 with deliberately interleaved dataset IDs |
-| VV-AGG-03 | Aggregation recovers the truth (oracle back-end) | validation | A | Donor proportions within the multinomial sampling 99% interval for ≥ 98% of donor × type pairs |
+| VV-AGG-03 | Aggregation recovers the truth (oracle back-end) | validation | A | Donor proportions within their 99% sampling interval, with no more outside than chance allows: the exact binomial probability of that many outside (each with probability 1%) is ≥ 0.001. *Changed in M4 from "≥ 98% of pairs", which fails by chance on about 6% of seeds with 270 pairs and 12% with 120.* |
 
 ### Statistics (VV-STAT)
 
 Evaluated over many simulated atlases (R reps), at the design sizes users will use (e.g.
-8, 15 and 30 donors per cohort).
+8, 15 and 30 donors per cohort). A rate from R studies is accepted within 0.05 ± max(0.015,
+k × its binomial SE), where k = 2.17 for one rate, Bonferroni-adjusted when a criterion checks
+several rates together; it widens with fewer studies; the
+report states R. The V&V workflow runs fewer studies on every pull request, and the weekly
+calibration workflow runs the full numbers.
 
 | ID | Requirement | Kind | Class | Acceptance criteria |
 |---|---|---|---|---|
-| VV-STAT-01 | Type I error is controlled under the null | validation | A | With no planted effect, R = 1000: rejection rate at α = 0.05 within [0.035, 0.065] for each frequentist model: all composition models (propeller-style, Dirichlet-multinomial), feature and spatial. For the Bayesian composition model (R = 200, as it is slower): rate of credible effects under the null ≤ 0.07 |
+| VV-STAT-01 | Type I error is controlled under the null | validation | A | With no planted effect, R = 1000: rejection rate at α = 0.05 within [0.035, 0.065] for each frequentist model: all composition models (propeller-style, Dirichlet-multinomial), feature and spatial. For the Bayesian composition model (R = 200, as it is slower): rate of credible effects under the null ≤ 0.07. *Changed in M5: [0.035, 0.065] is a per-rate band; with nine rates in one criterion a calibrated suite would fail 24% of the time, so the band is 0.05 ± max(0.015, k·SE) with k Bonferroni-adjusted for the number of rates (k = 2.94 for nine; [0.030, 0.070] at R = 1000).* |
 | VV-STAT-02 | No pseudo-replication | validation | A | With many cells per donor and donor variance > 0, the false positive rate stays within VV-STAT-01's bounds, while a deliberately naive cell-level test (run as a control) exceeds 0.2 |
-| VV-STAT-03 | Confidence intervals have nominal coverage | validation | A | 95% CIs contain the true effect in [93%, 97%] of R = 1000 reps; Bayesian 95% credible intervals in [91%, 98%] of R = 200 reps |
+| VV-STAT-03 | Confidence intervals have nominal coverage | validation | A | 95% CIs contain the true effect in [93%, 97%] of R = 1000 reps; Bayesian 95% credible intervals in [91%, 98%] of R = 200 reps. *Changed in M5: the frequentist band is Bonferroni-adjusted for the four models checked together, as in VV-STAT-01.* |
 | VV-STAT-04 | Planted effects are detected with the expected power | validation | A | Power within ±0.07 of the analytically or simulation-derived target for the design; effect estimate bias < 10% of the effect |
 | VV-STAT-05 | Batch adjustment works | validation | A | With a site effect and partial confounding, the adjusted estimate's bias < 10%, while the unadjusted estimate shows the planted bias |
 | VV-STAT-06 | FDR is controlled | validation | A | With 50 outcomes, 10 truly non-null: empirical FDR ≤ 0.05 + 0.02 at q = 0.05 |
-| VV-STAT-07 | Models agree with reference implementations | verification | A | On fixed fixtures: fixed effects within 1e-4 relative and p-values within 1e-3 of R lme4, propeller and MGLM (Dirichlet-multinomial); Bayesian posterior means within 2 Monte Carlo SE of pertpy's scCODA with the same priors; any disagreement explained |
+| VV-STAT-07 | Models agree with reference implementations | verification | A | On fixed fixtures: fixed effects within 1e-4 relative and p-values within 1e-3 of R lme4, propeller (limma) and dirmult (Dirichlet-multinomial); Bayesian posterior means from independent chains consistent within Monte Carlo error (*changed in M6: four chains, a χ² consistency test of their means with each chain's MCSE from its posterior SD and ESS, p ≥ 0.001; a single two-chain comparison at 2 MCSE failed 1 time in 20 by chance*); any disagreement explained. *Changed in M5: MGLM and pertpy cannot be installed here (R from Ubuntu's packages, no CRAN); dirmult checks the Dirichlet-multinomial fit (intercept only), and the Bayesian model, which has no same-prior reference, is checked for consistency between chains. The mixed model is compared on its estimate and standard error, since it uses a t reference where lme4 has none (D15).* |
 | VV-STAT-08 | Model problems are reported | verification | B | Singular fits, non-convergence, sampler problems (R-hat > 1.01, divergences, low effective sample size) and < 3 donors per group produce a visible warning (100% of planted cases) |
 | VV-STAT-09 | The composition models are compared correctly | verification | B | With all three models run, the agreement view shows each model's estimate exactly as fitted, and flags exactly the planted cell types where the models disagree on direction or significance (100%) |
 
@@ -193,7 +197,7 @@ Evaluated over many simulated atlases (R reps), at the design sizes users will u
 |---|---|---|---|---|
 | VV-INT-01 | Cell type mapping is applied exactly | verification | A | Mapped labels equal the mapping table (100%); unmapped labels listed with reasons |
 | VV-INT-02 | The donor × modality table is correct | verification | A | Every cell equals the independent calculation; missing modality is NA, never 0 |
-| VV-INT-03 | Concordance recovers planted agreement and bias | validation | A | On S3: estimated Bland–Altman bias within 0.02 of the planted dissociation bias; CCC within 0.05 of its expected value |
+| VV-INT-03 | Concordance recovers planted agreement and bias | validation | A | On S3: estimated Bland–Altman bias within 0.02 of the planted dissociation bias; CCC within 0.05 of its expected value (the CCC of the truth's expected proportions with each donor's sampling variance; the mean CCC over replicate draws is compared, decision D14) |
 | VV-INT-04 | Hierarchy coarsening is consistent | verification | A | Proportions at a parent equal the sum of its children's, for every donor |
 
 ### GUI and usability (VV-GUI, VV-UX)

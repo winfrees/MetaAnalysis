@@ -55,7 +55,24 @@ class Cache:
             if not self.has(key):   # someone else wrote the same key: keep theirs
                 raise
             shutil.rmtree(tmp, ignore_errors=True)
+        step = (record.get("step") or {}).get("digest")
+        if step and record.get("seconds") is not None:
+            # one line per step run, for cost estimates (a short append is safe across processes)
+            with open(self.root / "timings.jsonl", "a", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps({"step": step, "seconds": record["seconds"]}) + "\n")
         return final
+
+    def timings(self) -> dict[str, list[float]]:
+        out: dict[str, list[float]] = {}
+        p = self.root / "timings.jsonl"
+        if p.exists():
+            for line in p.read_text(encoding="utf-8").splitlines():
+                try:
+                    d = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                out.setdefault(d["step"], []).append(float(d["seconds"]))
+        return out
 
     def abort(self, tmp: Path):
         shutil.rmtree(tmp, ignore_errors=True)

@@ -121,7 +121,7 @@ def test_plan_run_and_cache(m3):
     assert sorted(t.dataset["id"] for t in plan.tasks) == sorted(FITTING)
     assert len(plan.excluded) == 5
     run = eng.run(plan)
-    assert run["summary"] == {"ok": 6, "failed": 0}
+    assert run["summary"]["ok"] == 6 and run["summary"]["failed"] == 0
     again = eng.plan("nuclei-cells@1")
     assert again.to_run() == [] and "18 cached, 0 to run" in again.summary()
     second = eng.run(again)
@@ -145,7 +145,7 @@ def test_a_failing_step_fails_its_dataset_only(m3):
     m3.register_pipeline(bad)
     eng = Engine(m3)
     run = eng.run(eng.plan("bad@1", datasets=["A", "B"]))
-    assert run["summary"] == {"ok": 0, "failed": 2}
+    assert run["summary"]["ok"] == 0 and run["summary"]["failed"] == 2
     assert all("nonsense" in r["error"] for r in run["results"])
     # the segmentation step before it is cached and reused
     assert all(s.cached for t in eng.plan("bad@1", datasets=["A", "B"]).tasks for s in t.steps[:1])
@@ -187,7 +187,7 @@ def test_slurm_script():
 
     from metaatlas.engine.executors import SlurmConfig, SlurmExecutor
     s = SlurmExecutor(SlurmConfig(partition="gpu", gpus=1, max_parallel=4, setup=["module load cuda"],
-                                  extra=["--qos=short"])).script(Path("/runs/r1"), 10)
+                                  extra=["--qos=short"], python="/env/bin/python")).script(Path("/runs/r1"), 10)
     assert "#SBATCH --array=0-9%4" in s and "#SBATCH --gres=gpu:1" in s and "#SBATCH --partition=gpu" in s
     assert "module load cuda" in s and "-m metaatlas.engine.worker /runs/r1 $SLURM_ARRAY_TASK_ID" in s
 

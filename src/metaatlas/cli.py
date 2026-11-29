@@ -26,7 +26,18 @@
     metaatlas pipeline try STORE NAME[@V] DATASET ...            run a few datasets here, now
     metaatlas pipeline runs STORE
     metaatlas pipeline reproduce STORE KEY                       re-run a step from its provenance
+    metaatlas pipeline cancel STORE RUN_ID
     metaatlas cache verify STORE | cache gc STORE
+    metaatlas experiment plan STORE EXPERIMENT.yaml [--csv FILE]       selection, groups, confounding, cost
+    metaatlas experiment run STORE EXPERIMENT.yaml [--executor …] [--workers N] [--retries N]
+    metaatlas experiment status STORE [NAME]
+    metaatlas experiment diff STORE NAME RUN_A RUN_B [--variant V]
+    metaatlas experiment analyse STORE NAME [RUN] [--models propeller dirichlet-multinomial bayesian]
+    metaatlas integrate check SPEC.yaml|HIERARCHY.yaml            the hierarchy and mappings, offline
+    metaatlas integrate plan STORE INTEGRATION.yaml [--csv FILE]
+    metaatlas integrate run STORE INTEGRATION.yaml                donor table, concordance, plug-ins
+    metaatlas integrate runs STORE [NAME] | integrate plugins
+    metaatlas power feature|composition --n 8 15 30 --effect 0.2 --sd 0.15 [--reps 500] [--model M]
 
 STORE is a folder (the database is catalog.sqlite inside it) or a database URL such as
 postgresql+psycopg://user@host/atlas; with a URL, --store-dir names the folder for object
@@ -156,11 +167,56 @@ def main(argv=None):
     store(psub.add_parser("runs"))
     sp = store(psub.add_parser("reproduce"))
     sp.add_argument("key")
+    sp = store(psub.add_parser("cancel", help="stop a running run before each dataset's next step"))
+    sp.add_argument("run_id")
     cache = sub.add_parser("cache", help="the pipeline result cache")
     csub = cache.add_subparsers(dest="ccmd", required=True)
     store(csub.add_parser("verify"))
     store(csub.add_parser("gc", help="remove entries no run record refers to"))
-    for sp in list(psub.choices.values()) + list(csub.choices.values()):
+    exp = sub.add_parser("experiment", help="comparison experiments across cohorts (M4)")
+    esub = exp.add_subparsers(dest="ecmd", required=True)
+    sp = store(esub.add_parser("plan"))
+    sp.add_argument("spec")
+    sp.add_argument("--csv", help="write every dataset with why it is or is not used")
+    sp = store(esub.add_parser("run"))
+    sp.add_argument("spec")
+    sp.add_argument("--executor", choices=["serial", "local", "slurm"])
+    sp.add_argument("--workers", type=int)
+    sp.add_argument("--slurm-config")
+    sp.add_argument("--retries", type=int, default=0)
+    sp = store(esub.add_parser("status"))
+    sp.add_argument("name", nargs="?")
+    sp = store(esub.add_parser("diff"))
+    sp.add_argument("name")
+    sp.add_argument("a")
+    sp.add_argument("b")
+    sp.add_argument("--variant", default="base")
+    sp = store(esub.add_parser("analyse", help="fit the statistical models of a run (M5)"))
+    sp.add_argument("name")
+    sp.add_argument("run", nargs="?")
+    sp.add_argument("--models", nargs="+", choices=["propeller", "dirichlet-multinomial", "bayesian"])
+    integ = sub.add_parser("integrate", help="multimodal integration: harmonised types, donor table, concordance (M6)")
+    isub = integ.add_subparsers(dest="icmd", required=True)
+    sp = isub.add_parser("check", help="check a hierarchy and its mappings (no catalogue needed)")
+    sp.add_argument("spec", help="an integration spec, or a hierarchy file with nodes and mappings")
+    sp = store(isub.add_parser("plan", help="the datasets and donors an integration would use"))
+    sp.add_argument("spec")
+    sp.add_argument("--csv", help="write every dataset with why it is or is not used")
+    sp = store(isub.add_parser("run"))
+    sp.add_argument("spec")
+    sp = store(isub.add_parser("runs"))
+    sp.add_argument("name", nargs="?")
+    isub.add_parser("plugins", help="the integration plug-ins found")
+    pw = sub.add_parser("power", help="power of a design by simulation (M5)")
+    pw.add_argument("kind", choices=["feature", "composition"])
+    pw.add_argument("--n", type=int, nargs="+", default=[8, 15, 30], help="donors per group")
+    pw.add_argument("--effect", type=float, required=True, help="log fold change (feature) or logit difference")
+    pw.add_argument("--sd", type=float, required=True, help="donor-to-donor SD on the same scale")
+    pw.add_argument("--reps", type=int, default=500)
+    pw.add_argument("--alpha", type=float, default=0.05)
+    pw.add_argument("--model", default="propeller", choices=["propeller", "dirichlet-multinomial", "bayesian"])
+    for sp in list(psub.choices.values()) + list(csub.choices.values()) + list(esub.choices.values()) + \
+            [isub.choices[n] for n in ("plan", "run", "runs")]:
         sp.add_argument("--store-dir", help="folder for the cache and results when STORE is a database URL")
 
     a = p.parse_args(argv)
@@ -172,15 +228,77 @@ def main(argv=None):
 
 
 def _run(a):
+    if a.cmd == "power":
+        from .stats.power import power
+        _out(power(a.kind, a.n, a.effect, a.sd, a.reps, a.alpha, a.model).round(4))
+        return 0
     if a.cmd == "ontology":
         print(json.dumps(Ontologies().snapshot_info(), indent=2))
         return 0
+    if a.cmd == "integrate" and a.icmd in ("check", "plugins"):
+        return _integrate_offline(a)
     with Catalog.open(a.store, store_dir=getattr(a, "store_dir", None)) as cat:
         if a.cmd == "objects":
             return _run_objects(a, cat)
         if a.cmd in ("pipeline", "cache"):
             return _run_pipeline(a, cat)
+        if a.cmd == "experiment":
+            return _run_experiment(a, cat)
+        if a.cmd == "integrate":
+            return _run_integrate(a, cat)
         return _run_catalog(a, cat)
+
+
+def _integrate_offline(a):
+    from .integrate import Hierarchy, build_mappings
+    from .integrate.plugins import plugins
+    if a.icmd == "plugins":
+        for name, obj in sorted(plugins().items()):
+            print(f"{name:16s} {getattr(obj, 'version', '(entry point)')}")
+        return 0
+    import yaml
+    raw = yaml.safe_load(open(a.spec, encoding="utf-8"))
+    if isinstance(raw, dict) and "release" in raw:
+        from .integrate import load
+        h = load(a.spec).hierarchy
+        nodes, maps = h.nodes, h.mappings
+    else:
+        nodes, maps = raw.get("nodes", []), raw.get("mappings", [])
+    hier = Hierarchy.build(nodes)
+    m = build_mappings(maps, hier)
+    _out(hier.table())
+    print(f"{len(hier.nodes)} nodes, {len(m)} mappings ({int(m['to'].isna().sum())} unmapped with a reason)")
+    for i in hier.issues:
+        print(f"note: {i}")
+    return 0
+
+
+def _run_integrate(a, cat):
+    from .integrate import Integrations, load
+    integ = Integrations(cat)
+    if a.icmd == "runs":
+        for r in integ.runs(a.name):
+            print(f"{r['run_id']}  {r['integration']:24s} donors {r['donors']:4d}  present {r['present']}")
+        return 0
+    spec = load(a.spec)
+    if a.icmd == "plan":
+        ds = integ.datasets(spec)
+        used = ds[ds["selected"]]
+        print(f"{len(used)} of {len(ds)} datasets used, {used['donor'].nunique() if len(used) else 0} donors")
+        if len(used):
+            _out(used.groupby("modality_group")["donor"].nunique().rename("donors").reset_index())
+        if a.csv:
+            ds.to_csv(a.csv, index=False)
+            print(f"datasets written to {a.csv}")
+        return 0
+    run = integ.run(spec)
+    print(f"{run['donors']} donors; present per modality: {run['present']}; "
+          f"{run['unmapped_objects']} unmapped object(s)")
+    for name, p in run["plugins"].items():
+        if "error" in p:
+            print(f"plug-in {name} failed: {p['error']}")
+    print(f"results in {run['folder']}")
+    return 0
 
 
 def _run_pipeline(a, cat):
@@ -222,6 +340,10 @@ def _run_pipeline(a, cat):
                 print(f"{r['run_id']}  {r['pipeline']:28s} {r['executor']:7s} ok {r['summary']['ok']:4d} "
                       f"failed {r['summary']['failed']:3d}  excluded {len(r['excluded'])}")
             return 0
+        if a.pcmd == "cancel":
+            eng.cancel(a.run_id)
+            print(f"asked run {a.run_id} to stop")
+            return 0
         if a.pcmd == "reproduce":
             r = reproduce(eng.cache.root, a.key)
             print(f"{a.key[:16]}: {'reproduced exactly' if r['match'] else 'DIFFERENT outputs'}")
@@ -253,6 +375,45 @@ def _run_pipeline(a, cat):
     except (StepError, FileNotFoundError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+
+
+def _run_experiment(a, cat):
+    from .experiments import Experiments, load
+    ex = Experiments(cat)
+    if a.ecmd in ("plan", "run"):
+        plan = ex.plan(load(a.spec))
+        print(plan.summary())
+        if a.ecmd == "plan":
+            if a.csv:
+                plan.selection.datasets.to_csv(a.csv, index=False)
+                print(f"datasets written to {a.csv}")
+            _out(plan.selection.confounding.drop(columns=["table"]))
+            return 0
+        run = ex.run(plan, a.executor, a.workers, a.slurm_config, a.retries)
+        for vid, s in run["variants"].items():
+            print(f"{vid}: {s['datasets']} dataset(s), {s['units']} unit(s), {s['failed']} failed {s['values'] or ''}")
+        print(f"results in {run['folder']}")
+        return 1 if any(s["failed"] for s in run["variants"].values()) else 0
+    if a.ecmd == "status":
+        for r in ex.runs(a.name):
+            v = ", ".join(f"{k}: {s['units']} units" for k, s in r["variants"].items())
+            print(f"{r['experiment']:28s} {r['run_id']}  release {r['release']:16s} {v}"
+                  + (f"  ({len(r['warnings'])} warning(s))" if r["warnings"] else ""))
+        return 0
+    if a.ecmd == "analyse":
+        from .stats import analyse
+        r = analyse(ex.folder(a.name, a.run), models=a.models)
+        print(f"{r['tests']} test(s), {r['warnings']} warning(s), {r['flagged_disagreements']} model disagreement(s); "
+              f"report in {r['folder']}/report.html")
+        return 0
+    if a.ecmd == "diff":
+        d = ex.diff(ex.folder(a.name, a.a), ex.folder(a.name, a.b), a.variant)
+        for name, table in d.items():
+            print(f"== {name}: {len(table)} change(s)")
+            if len(table):
+                _out(table)
+        return 0
+    return 1
 
 
 def _option(text):

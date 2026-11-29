@@ -1,0 +1,165 @@
+# Multimodal integration
+
+Milestone M6 brings modalities together per donor. Imaging cell types and snRNA-seq clusters
+are mapped onto one atlas cell type hierarchy. The donor × modality table then holds both, with
+missing data stated explicitly. Concordance shows where two modalities agree and where they
+are known to differ.
+
+```bash
+metaatlas integrate check kidney-hierarchy.yaml               # the hierarchy and mappings (offline)
+metaatlas integrate plan store imaging-vs-snrna.yaml          # datasets and donors used, and why not
+metaatlas integrate run store imaging-vs-snrna.yaml           # donor table, concordance, plug-ins
+metaatlas integrate runs store
+metaatlas-vv generate truth --omics                           # synthetic atlas with tier S3 (snRNA-seq)
+pip install -e ".[omics]"                                     # AnnData / SpatialData object tables
+```
+
+## The atlas cell type hierarchy
+
+A hierarchy file has the nodes, each with a Cell Ontology term, and each source's label
+mappings:
+
+```yaml
+nodes:
+  - {name: Cell, cl: "CL:0000000"}
+  - {name: Epithelial, cl: "CL:0000066", parent: Cell}
+  - {name: PT, cl: "CL:0002306", parent: Epithelial}
+  - {name: Podocyte, cl: "CL:0000653", parent: Epithelial}
+  - {name: Immune, cl: "CL:0000738", parent: Cell}
+  - {name: Macrophage, cl: "CL:0000235", parent: Immune}
+  - {name: T cell, cl: "CL:0000084", parent: Immune}
+  # ...
+mappings:
+  - {source: "ibif-napari phenotype", label: PT, to: PT}             # 1:1
+  - {source: "anndata:cell_type", label: PT-S1, to: PT}              # many-to-one: subtypes
+  - {source: "anndata:cell_type", label: PT-S3, to: PT}
+  - {source: "anndata:cell_type", label: Immune, to: Immune}         # coarsening: onto a parent
+  - {source: "anndata:cell_type", label: Doublet, to: null, reason: technical artefact}
+```
+
+**The rules.**
+- **The tree:** one root; every parent must exist; no cycles; node names are unique.
+- **CL terms:** every term must be in the bundled CL snapshot. A term that is not under its
+  parent's term in CL is reported as a note, not refused. Atlas hierarchies sometimes group
+  differently from CL.
+- **The source:** a mapping's `source` is the object table's `cell_type_source`. That is
+  `ibif-napari phenotype` and `vtea-core` for imaging, and `anndata:<obs column>` or
+  `spatialdata:<table>:<obs column>` for omics. So two annotations of the same data can map
+  differently.
+- **Unmapped labels:** a label mapped to `null` needs a reason. A label without a mapping is
+  unmapped as well, reported as "no mapping".
+- **Leaving objects out:** unmapped objects are left out of the totals, and `labels.csv` counts
+  them.
+- **Labels kept:** each object keeps its original label. The atlas type (`atlas_type`,
+  `atlas_cl`) is added beside it.
+
+**Levels.** The root is depth 0. At depth *d*, each object counts at its node's ancestor at that
+depth. An object mapped to a shallower node stays at that node and is marked `resolved: false`
+(e.g. snRNA-seq "Immune" nuclei at depth 2). This makes a parent's proportion exactly the sum of
+its children's (VV-INT-04).
+
+## The integration spec
+
+```yaml
+name: imaging-vs-snrna
+release: r1
+select: {cohorts: [REF, AKI, CKD], qc: [passed]}   # as in an experiment
+modalities:                                        # integration modality -> catalogue modalities
+  imaging: [3d-cytometry, multiplex-if]
+  snrna: [snrnaseq]
+hierarchy: kidney-hierarchy.yaml                   # or inline {nodes: …, mappings: …}
+depth: 2                                           # the donor table's level (default: deepest)
+features:
+  - {name: "objects: CD68 mean", modality: imaging, types: [Macrophage]}
+concordance:
+  pairs: [[imaging, snrna]]
+  scale: proportion                                # or logit (propeller's transform)
+  known_biases:
+    - "snRNA-seq: podocytes are lost in dissociation; macrophages are over-recovered"
+plugins:
+  - {name: pca}
+```
+
+## The donor × modality table
+
+`donor_table.csv` (and `.parquet`) has one row per donor, with its group. For each modality it
+has:
+- `<modality>:status`;
+- `:datasets` and `:objects`;
+- per node at the table's depth, `:<node>:count` and `:<node>:proportion`;
+- per feature, `:<node>:<feature>:mean` and `:n_cells`.
+
+**Missing is never 0.** A donor without a modality has NA for all of that modality's values.
+`missingness.csv` says why:
+
+| Status | Meaning |
+|---|---|
+| `present` | at least one dataset used, with mapped objects |
+| `missing` | no dataset of this modality |
+| `excluded` | datasets, none used (the reasons, e.g. "QC failed") |
+| `empty` | datasets used, but no object maps to the hierarchy |
+
+A donor measured in a modality with no cell of a type has count 0 and proportion 0.
+`proportions.csv` has the same counts and proportions for every depth (long format).
+
+## Concordance
+
+For each modality pair and node (at every depth), over the donors measured in both:
+
+| Measure | Meaning |
+|---|---|
+| `ccc` (`ccc_low`, `ccc_high`) | Lin's concordance correlation coefficient, with a Fisher-z 95% interval |
+| `pearson_r` | correlation: a high r with a low CCC means related, but not on the same scale |
+| `bias` (`bias_low`, `bias_high`) | Bland–Altman bias, the mean of b − a, with its 95% CI |
+| `loa_low`, `loa_high` | the 95% limits of agreement, bias ± 1.96 SD |
+| `p`, `q_hierarchical`, `bias_significant` | a t-test of bias 0, adjusted hierarchically along the tree |
+
+**Hierarchical testing** (Yekutieli 2008, `metaatlas.stats.multiple.hierarchical`):
+- The nodes at depth 1 form one family, adjusted with Benjamini–Hochberg.
+- A node's children are tested, as a family, only when the node itself was rejected.
+- So a bias in "Immune" is looked into further, as macrophages against T cells, only when
+  "Immune" itself differs.
+
+**Known biases of the modalities** (state them in `known_biases`):
+- **Dissociation (sc/snRNA-seq):** some cell types are under-recovered, e.g. podocytes and other
+  large or fragile cells, and some over-recovered. This shows as a bias of known sign.
+- **Annotation resolution:** a coarse label ("Immune") lowers the leaf proportions of its
+  children in that modality. The parent-level comparison is unaffected.
+- **Section depth:** 2D sections compared with 3D cytometry count large cells more often per
+  section.
+
+## Plug-ins
+
+Plug-ins do deeper integration, such as MOFA+ factor models or reference transfer, without
+changing the core. A plug-in is any object with `name`, `version` and
+`run(context, options) -> dict`.
+- **Where it is found:** among the built-in plug-ins and the `metaatlas.integrations` entry
+  points.
+- **What it gets:** the donor table, the long proportions, the missingness, the hierarchy, an
+  iterator over the harmonised object tables per modality, and its own output folder
+  `plugins/<name>/`.
+- **If it fails:** the failure is reported in `run.json`, and the core results are kept.
+
+```toml
+[project.entry-points."metaatlas.integrations"]
+mofa = "my_package.mofa:MofaPlugin"
+```
+
+Built in: `pca`. It is a principal component analysis of the donors' centred log-ratio
+proportions, across the modalities, for the donors measured in all of them. Its options are
+`modalities`, `components`, `pseudocount` and `scale`.
+
+## Tier S3 of the synthetic atlas
+
+`metaatlas-vv generate truth --omics` (or `metaatlas.vv.synth.omics.add`) gives each snRNA-seq
+dataset an AnnData file. Its nuclei are drawn from the donor's true proportions, with planted
+biases:
+- **Dissociation efficiency:** per type, e.g. podocytes 0.45 and macrophages 1.3.
+- **Subtype labels:** `PT-S1`/`PT-S3` and `EC-GC`/`EC-PTC`.
+- **Coarse labels:** 25% of immune nuclei are labelled only `Immune`.
+- **Artefacts:** 3% doublets and 1% `Unknown`.
+
+`truth/omics.csv` has each donor's expected proportion per node and depth in both modalities.
+VV-INT-01 to 04 check the integration against it, and against the raw files read without the
+object store. Spot-level spatial transcriptomics mixtures (the `visium` datasets) are not
+simulated yet.

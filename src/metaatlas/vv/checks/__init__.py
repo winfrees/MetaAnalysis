@@ -47,6 +47,7 @@ class Context:
     _dbs: list = field(default_factory=list)
     _catalogs: list = field(default_factory=list)
     _variants: list | None = None
+    memo: dict = field(default_factory=dict)   # set-ups shared by several checks of one run
 
     @property
     def manifest(self):

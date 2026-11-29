@@ -502,6 +502,17 @@ gives the same tables as running it in napari, within the stated tolerances.
 
 **Exit:** J4 runs end to end from the CLI on the synthetic atlas and on the pilot cohorts.
 
+**Status (2026-11-29):** M4.1 to M4.7 done; the V&V gate passes on SQLite and PostgreSQL
+(`docs/experiments.md`).
+- **J4 on the synthetic atlas:** runs end to end from the CLI. Its imaging datasets now carry typed
+  object tables drawn from each donor's true composition, with a planted cohort effect and a
+  planted batch effect on CD68 for M5.
+- **Region selection:** follows UBERON `part_of` as well as `is_a`. The bundled snapshots were
+  rebuilt from the same release files to include it.
+- **M4.3:** priority, retries with backoff, cancellation and resume are built.
+- **Spatial outcomes:** these come with M5 (they need U4).
+- **Still open:** the pilot-cohort part of the exit waits on M0.3.
+
 ### M5: Statistics and reporting (0.5, ~6 weeks)
 
 | Task | Description |
@@ -518,6 +529,17 @@ gives the same tables as running it in napari, within the stated tolerances.
 
 **Exit:** VV-STAT-* pass; the pilot comparison report has been reviewed by a statistician.
 
+**Status (2026-11-29):** M5.1 to M5.8 done (`docs/statistics.md`).
+- **Bayesian model:** scCODA's spike-and-slab is sampled as a softer continuous relaxation, because
+  the original's sharpness made NUTS diverge (decision D13).
+- **M5.4:** hierarchical FDR along the phenotype tree came with M6's cell type hierarchy.
+- **M5.7:** propeller, the mixed model and the Dirichlet-multinomial fit agree with R's limma, lme4
+  and dirmult. The Bayesian model has no same-prior reference available here (pertpy is not
+  installable), so it is checked for agreement between independent chains.
+- **VV-PIPE-03:** passes with IBIF napari's threshold + watershed on rendered multiplex images; a
+  Cellpose run needs model weights.
+- **Exit:** the statistician's review of a pilot report is still to come (M0.3).
+
 ### M6: Multimodal integration (0.6, ~5 weeks)
 
 | Task | Description |
@@ -530,6 +552,18 @@ gives the same tables as running it in napari, within the stated tolerances.
 | M6.6 | V&V: VV-INT-* |
 
 **Exit:** J6 runs on the synthetic atlas v2 and on the pilot cohorts.
+
+**Status (2026-11-29):** M6.1 to M6.6 done (`docs/integration.md`); VV-INT-01 to 04 pass.
+- **M6.1:** the hierarchy and its mappings are checked by an API and `metaatlas integrate check`.
+  The mapping editor in the GUI is M7.9.
+- **M6.4:** tier S3 gives the same donors as snRNA-seq AnnData files, with planted dissociation
+  bias, subtype and coarse labels, and artefacts (`metaatlas-vv generate --omics`). Two gaps:
+  - spatial transcriptomics spot mixtures are not simulated yet;
+  - rendered images of the same donors are S2 (VV-PIPE-03).
+- **M5.4's hierarchical FDR along the tree** is in `stats.multiple.hierarchical`. It is used for
+  the concordance bias tests. Experiments on harmonised types come with the GUI's integration
+  view (M7.9).
+- **Exit:** J6 runs on the synthetic atlas; the pilot cohorts wait for M0.3.
 
 ### M7: GUI (0.7 to 0.8, ~10 weeks, can start after M2 in parallel)
 

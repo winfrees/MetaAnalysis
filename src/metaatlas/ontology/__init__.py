@@ -58,7 +58,8 @@ class Term:
     label: str
     obsolete: bool
     replaced_by: str = ""
-    parents: tuple[str, ...] = ()
+    parents: tuple[str, ...] = ()      # is_a
+    part_of: tuple[str, ...] = ()
 
 
 def _read_tsv(text):
@@ -83,8 +84,9 @@ def _terms(rows):
     out = {}
     for r in rows:
         parents = tuple(p for p in (r.get("parents") or "").split("|") if p)
+        part_of = tuple(p for p in (r.get("part_of") or "").split("|") if p)
         out[r["id"]] = Term(r["id"], r.get("label", ""), r.get("obsolete", "0") == "1",
-                            r.get("replaced_by", "") or "", parents)
+                            r.get("replaced_by", "") or "", parents, part_of)
     return out
 
 
@@ -136,16 +138,27 @@ class Ontologies:
         t = (self.terms(kind) or {}).get(value)
         return t.label if t else ""
 
-    def ancestors(self, kind, value):
-        """All is_a ancestors of a term within its own ontology."""
+    def ancestors(self, kind, value, relations=("is_a",)):
+        """All ancestors of a term within its own ontology, following `relations` (is_a, part_of)."""
         terms = self.terms(kind) or {}
-        seen, stack = set(), list(terms[value].parents) if value in terms else []
+
+        def up(t):
+            term = terms.get(t)
+            if term is None:
+                return ()
+            return (term.parents if "is_a" in relations else ()) + (term.part_of if "part_of" in relations else ())
+        seen, stack = set(), list(up(value))
         while stack:
             t = stack.pop()
             if t not in seen:
                 seen.add(t)
-                stack.extend(terms[t].parents if t in terms else ())
+                stack.extend(up(t))
         return seen
+
+    def within(self, kind, value, ancestor):
+        """Whether `value` is `ancestor` or under it (is_a or part_of): the glomerulus is within the
+        kidney, a podocyte within epithelial cell."""
+        return value == ancestor or ancestor in self.ancestors(kind, value, ("is_a", "part_of"))
 
     def gene_symbol(self, symbol):
         """HGNC ID for an approved gene symbol (case-sensitive), or None."""

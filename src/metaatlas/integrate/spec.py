@@ -1,0 +1,113 @@
+"""The integration specification (M6): a YAML file, like an experiment's.
+
+    name: imaging-vs-snrna
+    release: r1
+    select: {cohorts: [REF, AKI, CKD], qc: [passed]}
+    modalities:                       # integration modality -> catalogue modalities
+      imaging: [3d-cytometry, multiplex-if]
+      snrna: [snrnaseq]
+    hierarchy: kidney-hierarchy.yaml  # or inline: {nodes: [...], mappings: [...]}
+    depth: 2                          # the donor table's level (default: the deepest)
+    features:
+      - {name: "objects: CD68 mean", modality: imaging, types: [Macrophage]}
+    concordance:
+      pairs: [[imaging, snrna]]
+      scale: proportion               # or logit
+      known_biases:                   # stated with the results
+        - "snRNA-seq: podocytes are lost in dissociation"
+    plugins:
+      - {name: pca}
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ..experiments.spec import Selection
+from ..pipelines.spec import digest
+
+FORMAT_VERSION = 1
+
+
+class FeatureSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    modality: str
+    types: list[str] | None = None       # atlas nodes (at the table's depth); None: all
+
+
+class Concordance(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pairs: list[tuple[str, str]] = []
+    scale: Literal["proportion", "logit"] = "proportion"
+    alpha: float = Field(0.05, gt=0, lt=1)
+    known_biases: list[str] = []
+
+
+class Plugin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    options: dict[str, Any] = {}
+
+
+class HierarchySpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    nodes: list[dict] = Field(min_length=1)
+    mappings: list[dict] = []
+
+
+class IntegrationSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    metaatlas_integration_version: int = FORMAT_VERSION
+    name: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
+    description: str = ""
+    release: str = Field(min_length=1)
+    select: Selection
+    modalities: dict[str, list[str]] = Field(min_length=1)
+    hierarchy: HierarchySpec
+    depth: int | None = Field(None, ge=1)
+    features: list[FeatureSpec] = []
+    concordance: Concordance = Concordance()
+    plugins: list[Plugin] = []
+
+    @model_validator(mode="after")
+    def _checks(self):
+        seen = {}
+        for name, mods in self.modalities.items():
+            if not mods:
+                raise ValueError(f"modality {name!r} lists no catalogue modalities")
+            for m in mods:
+                if m in seen:
+                    raise ValueError(f"catalogue modality {m!r} is in both {seen[m]!r} and {name!r}")
+                seen[m] = name
+        for f in self.features:
+            if f.modality not in self.modalities:
+                raise ValueError(f"feature {f.name!r}: unknown modality {f.modality!r}")
+        for a, b in self.concordance.pairs:
+            for m in (a, b):
+                if m not in self.modalities:
+                    raise ValueError(f"concordance pair ({a}, {b}): unknown modality {m!r}")
+            if a == b:
+                raise ValueError(f"concordance pair ({a}, {b}) compares a modality with itself")
+        return self
+
+    def hash(self) -> str:
+        d = self.model_dump(mode="json")
+        d.pop("name")
+        d.pop("description")
+        return digest(d)
+
+
+def load(path) -> IntegrationSpec:
+    path = Path(path)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path}: not a YAML mapping")
+    h = raw.get("hierarchy")
+    if isinstance(h, str):                 # a separate hierarchy file, relative to the spec
+        hp = (path.parent / h) if not Path(h).is_absolute() else Path(h)
+        raw["hierarchy"] = yaml.safe_load(hp.read_text(encoding="utf-8"))
+    return IntegrationSpec(**raw)

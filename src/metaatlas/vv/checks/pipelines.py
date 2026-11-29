@@ -459,12 +459,16 @@ def exec02_resume(ctx: Context) -> Result:
     total = sum(len(t.steps) for t in ref_plan.tasks)
     rng = random.Random(ctx.spec.seed)
     rows = []
-    for trial in range(int(ctx.limits["exec02_trials"])):
+    wanted = int(ctx.limits["exec02_trials"])
+    trial = 0
+    # Trials continue until `wanted` kills have landed part-way through a run (at most 3 × wanted
+    # trials): on a fast machine a kill can come after the last step, which tests nothing.
+    while sum(1 for r in rows if r["part_way"]) < wanted and trial < 3 * wanted:
         cat = _fresh(ctx, f"exec02-{trial}")
         cache = Cache(Path(cat.store_dir) / "cache")
         # kill once a random number of steps (0 … all but one) are in the cache, after a random
-        # extra pause of up to 50 ms, so the kill can land while a step is being written
-        target, jitter = rng.randrange(0, total), rng.uniform(0, 0.05)
+        # extra pause of up to 20 ms, so the kill can land while a step is being written
+        target, jitter = rng.randrange(0, total), rng.uniform(0, 0.02)
         cmd = [sys.executable, "-m", "metaatlas.cli", "pipeline", "run", cat.url, "nuclei-cells@1",
                "--executor", "local", "--workers", "2", "--store-dir", str(cat.store_dir)]
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -486,17 +490,19 @@ def exec02_resume(ctx: Context) -> Result:
         out, tables = _outputs(eng, plan)
         intact = all(eng.cache.verify(k) for k in eng.cache.keys())
         rows.append({"trial": trial, "kill": delay, "finished_before_kill": finished_before_kill,
-                     "steps_done_at_kill": f"{done_before}/{n}", "identical": out == ref_out and _same_tables(tables, ref_tables),
-                     "cache_intact": intact})
+                     "steps_done_at_kill": f"{done_before}/{n}",
+                     "part_way": not finished_before_kill and done_before < n,
+                     "identical": out == ref_out and _same_tables(tables, ref_tables), "cache_intact": intact})
+        trial += 1
     t = pd.DataFrame(rows)
     res.tables["exec02_trials"] = t
-    mid = [r for r in rows if not r["finished_before_kill"] and not r["steps_done_at_kill"].startswith(f"{total}/")]
+    mid = int(t.part_way.sum())
     res.add("resumed runs give results identical to an uninterrupted run", t.identical.all(),
             f"{int(t.identical.sum())} of {len(t)} trials", "100%")
     res.add("no partial cache entry is ever read (every entry matches its checksums)", t.cache_intact.all(),
             f"{int(t.cache_intact.sum())} of {len(t)}", "100%")
-    res.add("at least 80% of the trials were killed part-way through the run", len(mid) >= 0.8 * len(rows),
-            f"{len(mid)} of {len(rows)}", "≥ 80%")
+    res.add("enough trials were killed part-way through the run", mid >= wanted,
+            f"{mid} part-way in {len(t)} trials", f"{wanted}")
     return res
 
 

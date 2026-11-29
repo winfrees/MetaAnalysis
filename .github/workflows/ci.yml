@@ -34,7 +34,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -e ".[dev,postgres,omics,pipelines]"
+      - run: pip install -e ".[dev,postgres,omics,pipelines,bayes,report]"
       # IBIF napari's processing code only (not napari), at the commit the fixtures were written with
       - run: pip install --no-deps "ibif-napari @ git+https://github.com/CU-IBIF/Napari_Cellpose@c3bde203b66f8aabf362fe9f552a82fe3fe6325d"
       - name: Start PostgreSQL (Linux)

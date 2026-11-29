@@ -87,10 +87,12 @@ class SlurmExecutor:
         self.config = config or SlurmConfig()
 
     def script(self, run_dir: Path, n: int) -> str:
+        """The job script. It runs on the cluster's (Linux) nodes, so its paths are POSIX."""
         c = self.config
         array = f"0-{n - 1}" + (f"%{c.max_parallel}" if c.max_parallel else "")
-        lines = ["#!/bin/bash", f"#SBATCH --job-name=metaatlas-{run_dir.name}", f"#SBATCH --array={array}",
-                 f"#SBATCH --output={run_dir / 'logs' / '%a.out'}", f"#SBATCH --time={c.time}",
+        rd = Path(run_dir).as_posix()
+        lines = ["#!/bin/bash", f"#SBATCH --job-name=metaatlas-{Path(run_dir).name}", f"#SBATCH --array={array}",
+                 f"#SBATCH --output={rd}/logs/%a.out", f"#SBATCH --time={c.time}",
                  f"#SBATCH --mem={c.mem}", f"#SBATCH --cpus-per-task={c.cpus}"]
         if c.partition:
             lines.append(f"#SBATCH --partition={c.partition}")
@@ -100,7 +102,7 @@ class SlurmExecutor:
             lines.append(f"#SBATCH --gres=gpu:{c.gpus}")
         lines += [f"#SBATCH {e}" for e in c.extra]
         lines += ["set -e", *c.setup,
-                  f"{shlex.quote(c.python)} -m metaatlas.engine.worker {shlex.quote(str(run_dir))} $SLURM_ARRAY_TASK_ID"]
+                  f"{shlex.quote(c.python)} -m metaatlas.engine.worker {shlex.quote(rd)} $SLURM_ARRAY_TASK_ID"]
         return "\n".join(lines) + "\n"
 
     def run(self, run_dir: Path, task_files: list[Path], progress=None) -> list[dict]:

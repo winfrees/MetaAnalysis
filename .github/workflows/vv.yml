@@ -1,7 +1,8 @@
 name: V&V
 
 # The full V&V suite, on SQLite and PostgreSQL, gated at the current milestone (--strict).
-# Runs on pull requests and pushes to main, nightly, and on demand.
+# Runs on pull requests and pushes to main, nightly, and on demand. The statistical calibration
+# runs with fewer simulated studies here; calibration.yml runs the full numbers weekly.
 on:
   push:
     branches: [main]
@@ -25,7 +26,7 @@ jobs:
           python-version: "3.12"
       # vtea-core (VV-IO-02, VV-PIPE-02) and IBIF napari's processing code (VV-PIPE-*, VV-EXEC-*),
       # pinned to the commits the fixtures and checks were written against
-      - run: pip install -e ".[postgres,omics,pipelines]" "vtea-core @ git+https://github.com/winfrees/vtea-python@b2badb09d2595ce529100af7a06ddcf00e8f2799#subdirectory=packages/vtea-core"
+      - run: pip install -e ".[postgres,omics,pipelines,bayes,report]" "vtea-core @ git+https://github.com/winfrees/vtea-python@b2badb09d2595ce529100af7a06ddcf00e8f2799#subdirectory=packages/vtea-core"
       - run: pip install --no-deps "ibif-napari @ git+https://github.com/CU-IBIF/Napari_Cellpose@c3bde203b66f8aabf362fe9f552a82fe3fe6325d"
       - name: Start PostgreSQL
         if: matrix.database == 'postgresql'
@@ -33,7 +34,8 @@ jobs:
           sudo systemctl start postgresql.service
           sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'postgres'"
           echo "DB_ARG=--db postgresql+psycopg://postgres:postgres@localhost/postgres" >> "$GITHUB_ENV"
-      - run: metaatlas-vv all vv --strict $DB_ARG
+      # fewer simulated studies than the weekly calibration (bands widen accordingly; see VV_PLAN)
+      - run: metaatlas-vv all vv --strict $DB_ARG --limits .github/vv-limits-pr.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
