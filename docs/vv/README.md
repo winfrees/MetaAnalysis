@@ -30,7 +30,7 @@ metaatlas-vv requirements --out docs/vv/requirements.md
 | `--strict` | Exit with status 1 unless every requirement gated at the current milestone passed; NOT RUN counts as a failure |
 | `--milestone M1` | The gate to check (default: the current milestone) |
 
-The full suite takes about 25 s on one CPU core.
+The full suite takes about a minute on one CPU core.
 
 ## What is in a results folder
 
@@ -72,6 +72,20 @@ make permuted-channel copies, nm / mm tables, an AnnData file and a SpatialData 
 time. The truth is computed from the scene's labels and image with NumPy
 (`vv/synth/objects.py`). VV-IO-03 needs anndata (`pip install -e ".[omics]"`) and is NOT RUN
 without it.
+
+## The pipeline checks (M3)
+
+VV-PIPE-* and VV-EXEC-* run on a small atlas made at run time: six imaging datasets (the
+synthetic scene with six seeds, as OME-TIFF) that fit the pipeline, and five that each break
+the input contract one way. They need IBIF napari's processing code (`pip install --no-deps
+ibif-napari …` and `.[pipelines]`). VV-PIPE-02 also needs vtea-core. Without them these
+requirements are NOT RUN, which `--strict` counts as a failure. The V&V workflow installs both
+at pinned commits.
+
+- **VV-EXEC-02 (kill and resume):** kills a local run once a random number of its steps are
+  cached. It needs POSIX process groups.
+- **VV-EXEC-03 (executors):** runs SLURM through a stand-in `sbatch` / `squeue`
+  (`metaatlas.vv.fake_slurm`), which needs bash.
 
 ## Independence
 

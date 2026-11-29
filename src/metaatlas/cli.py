@@ -18,6 +18,15 @@
     metaatlas objects list STORE
     metaatlas objects show STORE DATASET [--dictionary] [--csv FILE]
     metaatlas objects sql STORE "SELECT … FROM objects JOIN datasets …" [--csv FILE]
+    metaatlas pipeline register STORE SPEC.yaml [--note TEXT]
+    metaatlas pipeline list | show NAME[@V] | diff A B          STORE first
+    metaatlas pipeline check STORE NAME[@V] [DATASET ...] [--where Q] [--cohort C]
+    metaatlas pipeline run STORE NAME[@V] [DATASET ...] [--where Q] [--cohort C]
+                       [--executor serial|local|slurm] [--workers N] [--slurm-config FILE] [--plan-only]
+    metaatlas pipeline try STORE NAME[@V] DATASET ...            run a few datasets here, now
+    metaatlas pipeline runs STORE
+    metaatlas pipeline reproduce STORE KEY                       re-run a step from its provenance
+    metaatlas cache verify STORE | cache gc STORE
 
 STORE is a folder (the database is catalog.sqlite inside it) or a database URL such as
 postgresql+psycopg://user@host/atlas; with a URL, --store-dir names the folder for object
@@ -120,6 +129,39 @@ def main(argv=None):
     sp.add_argument("--csv")
     for sp in osub.choices.values():
         sp.add_argument("--store-dir", help="folder for object tables when STORE is a database URL")
+    pip = sub.add_parser("pipeline", help="register and run dataset pipelines (M3)")
+    psub = pip.add_subparsers(dest="pcmd", required=True)
+    sp = store(psub.add_parser("register"))
+    sp.add_argument("spec")
+    sp.add_argument("--note", default="")
+    store(psub.add_parser("list"))
+    sp = store(psub.add_parser("show"))
+    sp.add_argument("ref")
+    sp = store(psub.add_parser("diff"))
+    sp.add_argument("a")
+    sp.add_argument("b")
+    for name in ("check", "run", "try"):
+        sp = store(psub.add_parser(name))
+        sp.add_argument("ref")
+        sp.add_argument("datasets", nargs="*")
+        sp.add_argument("--where")
+        sp.add_argument("--cohort", action="append")
+        sp.add_argument("--axes", help="image axes when the file does not say (e.g. CZYX)")
+        sp.add_argument("--seed", type=int, default=0)
+        if name == "run":
+            sp.add_argument("--executor", default="serial", choices=["serial", "local", "slurm"])
+            sp.add_argument("--workers", type=int)
+            sp.add_argument("--slurm-config", help="YAML: partition, time, mem, cpus, gpus, setup, …")
+            sp.add_argument("--plan-only", action="store_true", help="show what would run, run nothing")
+    store(psub.add_parser("runs"))
+    sp = store(psub.add_parser("reproduce"))
+    sp.add_argument("key")
+    cache = sub.add_parser("cache", help="the pipeline result cache")
+    csub = cache.add_subparsers(dest="ccmd", required=True)
+    store(csub.add_parser("verify"))
+    store(csub.add_parser("gc", help="remove entries no run record refers to"))
+    for sp in list(psub.choices.values()) + list(csub.choices.values()):
+        sp.add_argument("--store-dir", help="folder for the cache and results when STORE is a database URL")
 
     a = p.parse_args(argv)
     try:
@@ -136,7 +178,81 @@ def _run(a):
     with Catalog.open(a.store, store_dir=getattr(a, "store_dir", None)) as cat:
         if a.cmd == "objects":
             return _run_objects(a, cat)
+        if a.cmd in ("pipeline", "cache"):
+            return _run_pipeline(a, cat)
         return _run_catalog(a, cat)
+
+
+def _run_pipeline(a, cat):
+    from .engine import Engine
+    from .engine.worker import reproduce
+    from .pipelines import load
+    from .pipelines.adapters import StepError
+    from .pipelines.contract import report
+    try:
+        if a.cmd == "cache":
+            eng = Engine(cat)
+            if a.ccmd == "verify":
+                keys = eng.cache.keys()
+                bad = [k for k in keys if not eng.cache.verify(k)]
+                for k in bad:
+                    print(f"CHANGED {k}")
+                print(f"{len(keys) - len(bad)} of {len(keys)} cache entries match their records")
+                return 1 if bad else 0
+            keep = {s["key"] for r in eng.runs() for res in r["results"] for s in res.get("steps", [])}
+            print(f"removed {eng.cache.gc(keep)} entries not used by any run")
+            return 0
+        if a.pcmd == "register":
+            rec, new = cat.register_pipeline(load(a.spec), a.note)
+            print(f"{'registered' if new else 'already registered'} {rec.name}@{rec.version} ({rec.spec_hash[:16]})")
+            return 0
+        if a.pcmd == "list":
+            _out(cat.pipelines())
+            return 0
+        if a.pcmd == "show":
+            import yaml
+            print(yaml.safe_dump(cat.pipeline(a.ref).model_dump(mode="json"), sort_keys=False, allow_unicode=True))
+            return 0
+        if a.pcmd == "diff":
+            _out(cat.pipeline_diff(a.a, a.b))
+            return 0
+        eng = Engine(cat)
+        if a.pcmd == "runs":
+            for r in eng.runs():
+                print(f"{r['run_id']}  {r['pipeline']:28s} {r['executor']:7s} ok {r['summary']['ok']:4d} "
+                      f"failed {r['summary']['failed']:3d}  excluded {len(r['excluded'])}")
+            return 0
+        if a.pcmd == "reproduce":
+            r = reproduce(eng.cache.root, a.key)
+            print(f"{a.key[:16]}: {'reproduced exactly' if r['match'] else 'DIFFERENT outputs'}")
+            if not r["match"]:
+                for f in sorted(set(r["expected"]) | set(r["actual"])):
+                    if r["expected"].get(f) != r["actual"].get(f):
+                        print(f"  {f}: {str(r['expected'].get(f))[:12]} -> {str(r['actual'].get(f))[:12]}")
+            return 0 if r["match"] else 1
+        plan = eng.plan(a.ref, a.datasets or None, a.where, a.cohort, seed=a.seed, image_axes=a.axes)
+        print(plan.summary())
+        if a.pcmd == "check":
+            _out(report(plan.fits))
+            return 0 if all(f.ok for f in plan.fits) else 1
+        if a.pcmd == "run" and a.plan_only:
+            _out(plan.table())
+            return 0
+        if plan.excluded:
+            print(f"excluded: {', '.join(f'{f.dataset} ({f.reasons[0]})' for f in plan.excluded[:10])}"
+                  + (" …" if len(plan.excluded) > 10 else ""))
+        executor = "serial" if a.pcmd == "try" else a.executor
+        run = eng.run(plan, executor, getattr(a, "workers", None), getattr(a, "slurm_config", None))
+        for r in run["results"]:
+            ran = sum(s["status"] == "ran" for s in r["steps"])
+            print(f"{r['status']:6s} {r['dataset']:40s} {ran} ran, {len(r['steps']) - ran} cached, "
+                  f"{r.get('rows') or 0} objects  {r.get('error') or ''}")
+        print(f"run {run['run_id']}: {run['summary']['ok']} ok, {run['summary']['failed']} failed; "
+              f"objects in {run['objects']}")
+        return 1 if run["summary"]["failed"] else 0
+    except (StepError, FileNotFoundError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
 
 
 def _option(text):

@@ -1,6 +1,6 @@
 # MetaAnalysis: a multimodal tissue atlas workbench
 
-**Status: milestones M1 (the catalogue) and M2 (dataset adapters) built; M3 next.** See [Status](#status).
+**Status: milestones M1 (catalogue), M2 (dataset adapters) and M3 (pipelines) built; M4 next.** See [Status](#status).
 
 MetaAnalysis is a desktop and server tool for meta-analysis across many tissue datasets,
 in the style of a multimodal tissue atlas. Its levels are:
@@ -36,7 +36,8 @@ donor, not the cell, as the unit of replication.
 | M0 Foundations | Built: package, CI (Linux / macOS / Windows, Python 3.10–3.12, PostgreSQL), V&V harness, decision records. Open: data inventory and pilot cohorts (M0.3), data governance (M0.5), upstream agreement (M0.6) |
 | M1 Catalogue | Built: entities, manifest import and validation, versions, queries and cohorts, releases, file checksums, ontology and reagent checks, identifier checks, CLI |
 | M2 Dataset adapters | Built: readers for IBIF napari tables and workspaces, vtea-core exports, AnnData, SpatialData and any table with a column map; one object table format in µm with features named by marker; Parquet object store with DuckDB queries across datasets. V&V gate M2 passes on SQLite and PostgreSQL (15 of 15 requirements) |
-| M3 to M8 | Not started |
+| M3 Pipelines | Built: pipeline specs and registry, input contract, IBIF napari / vtea-core / external-command adapters, a step-level content-addressed cache, serial / local / SLURM executors, provenance records and reproduction. V&V gate M3 passes on SQLite and PostgreSQL (24 of 24 requirements) |
+| M4 to M8 | Not started |
 
 ## Quick start
 
@@ -64,5 +65,6 @@ V&V suite in [docs/vv/README.md](docs/vv/README.md).
 | [docs/DECISIONS.md](docs/DECISIONS.md) | The accepted design decisions and their consequences |
 | [docs/catalog.md](docs/catalog.md) | The catalogue: manifest format, checks, queries, versions and releases |
 | [docs/objects.md](docs/objects.md) | Object tables: the readers, the table format, units and markers, the object store |
+| [docs/pipelines.md](docs/pipelines.md) | Pipelines: specs, steps, the input contract, caching, executors (local, SLURM), provenance |
 | [docs/vv/README.md](docs/vv/README.md), [docs/vv/requirements.md](docs/vv/requirements.md) | Running the V&V suite; the requirements, generated from the code |
 | [docs/UPSTREAM.md](docs/UPSTREAM.md) | What IBIF napari and vtea-core need to provide, and in which milestone |

@@ -4,7 +4,7 @@ Generated from `src/metaatlas/vv/requirements.py` (`metaatlas-vv requirements > 
 
 *Verification* compares the tool with an independent calculation of the same thing; *validation* compares it with the synthetic truth or a real-world reference. Risk classes are defined in [VV_PLAN.md](../VV_PLAN.md#1-organisation).
 
-Current milestone: **M2**. Requirements of later milestones are *planned*: listed for traceability, checked when their milestone is built.
+Current milestone: **M3**. Requirements of later milestones are *planned*: listed for traceability, checked when their milestone is built.
 
 | ID | Area | Requirement | Kind | Risk | Gate | Goals | Status |
 |---|---|---|---|---|---|---|---|
@@ -23,17 +23,17 @@ Current milestone: **M2**. Requirements of later milestones are *planned*: liste
 | VV-IO-03 | Adapters | AnnData and SpatialData are read correctly | verification | A | M2 | G5 | checked |
 | VV-IO-04 | Adapters | Features are matched by marker, not by position | verification | A | M2 | G5 | checked |
 | VV-IO-05 | Adapters | Units are normalised | verification | A | M2 | G2 | checked |
+| VV-PIPE-01 | Pipelines | A pipeline gives the same result in MetaAnalysis as in IBIF napari | verification | A | M3 | G3 | checked |
+| VV-PIPE-02 | Pipelines | A pipeline gives the same result in MetaAnalysis as in vtea-core | verification | A | M3 | G3 | checked |
+| VV-PIPE-04 | Pipelines | The input contract excludes datasets that do not fit | verification | A | M3 | G3 | checked |
+| VV-PIPE-05 | Pipelines | Pipeline hashing is canonical | verification | A | M3 | G3, G6 | checked |
+| VV-EXEC-01 | Execution | The cache re-runs exactly what changed | verification | A | M3 | G3 | checked |
+| VV-EXEC-02 | Execution | Killed runs resume correctly | verification | B | M3 | G3 | checked |
+| VV-EXEC-03 | Execution | Executors give the same results | verification | A | M3 | G3 | checked |
+| VV-EXEC-04 | Execution | Runs are reproducible | verification | A | M3 | G6 | checked |
+| VV-EXEC-05 | Execution | Provenance is complete | verification | A | M3 | G6 | checked |
 | VV-H-02 | Harness | The suite's statistical metrics are correct | verification | A | M5 | G7 | planned |
-| VV-PIPE-01 | Pipelines | Same result in MetaAnalysis as in IBIF napari | verification | A | M3 | G3 | planned |
-| VV-PIPE-02 | Pipelines | Same result in MetaAnalysis as in vtea-core | verification | A | M3 | G3 | planned |
 | VV-PIPE-03 | Pipelines | The full chain recovers the truth | validation | A | M5 | G3, G4 | planned |
-| VV-PIPE-04 | Pipelines | The input contract excludes datasets that do not fit | verification | A | M3 | G3 | planned |
-| VV-PIPE-05 | Pipelines | Pipeline hashing is canonical | verification | A | M3 | G3, G6 | planned |
-| VV-EXEC-01 | Execution | The cache re-runs exactly what changed | verification | A | M3 | G3 | planned |
-| VV-EXEC-02 | Execution | Killed runs resume correctly | verification | B | M3 | G3 | planned |
-| VV-EXEC-03 | Execution | Executors give the same results | verification | A | M3 | G3 | planned |
-| VV-EXEC-04 | Execution | Runs are reproducible | verification | A | M3 | G6 | planned |
-| VV-EXEC-05 | Execution | Provenance is complete | verification | A | M3 | G6 | planned |
 | VV-EXP-01 | Experiments | The plan selects exactly the right datasets | verification | A | M4 | G3 | planned |
 | VV-EXP-02 | Experiments | Sweeps expand correctly | verification | B | M4 | G3 | planned |
 | VV-EXP-03 | Experiments | Batch confounding is detected | verification | A | M4 | G4 | planned |
@@ -70,7 +70,7 @@ Current milestone: **M2**. Requirements of later milestones are *planned*: liste
 |---|---|
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-PERF-01 |
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-UX-01 |
-| G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-03, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PERF-03 |
+| G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-PIPE-03, VV-EXP-01, VV-EXP-02, VV-PERF-03 |
 | G4 Sound comparisons | VV-PIPE-03, VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PERF-02 |
 | G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-SEC-02, VV-PUB-01 |
@@ -316,3 +316,142 @@ Current milestone: **M2**. Requirements of later milestones are *planned*: liste
 - a table in px from a dataset with no voxel size is refused
 
 *kind: verification; risk class A; gate M2; goals G2*
+
+## VV-PIPE-01: A pipeline gives the same result in MetaAnalysis as in IBIF napari
+
+**Requirement.** An IBIF napari pipeline run by MetaAnalysis shall give exactly the labels and measurement tables that IBIF napari's own functions give on the same image and settings.
+
+**Feature.** ibif-napari pipeline adapter; engine
+
+**Method.** Test: threshold + watershed nuclei, expanded into cells, measured, on six synthetic datasets; the same IBIF napari functions called directly on the same images.
+
+**Acceptance criteria.**
+
+- the pipeline runs on every fitting dataset
+- nuclei and cell labels identical to IBIF napari's functions run directly
+- measurement tables identical to IBIF napari's measure_block + combine
+- every object of the table reaches the atlas object table
+
+*kind: verification; risk class A; gate M3; goals G3*
+
+## VV-PIPE-02: A pipeline gives the same result in MetaAnalysis as in vtea-core
+
+**Requirement.** A vtea-core protocol run by MetaAnalysis shall give exactly the table vtea-core's own run of the protocol gives, with the dataset's voxel size.
+
+**Feature.** vtea-core pipeline adapter
+
+**Method.** Test: a threshold + label + measure protocol built with vtea-core, run by both on three datasets.
+
+**Acceptance criteria.**
+
+- the protocol runs on every selected dataset
+- measurement tables identical to vtea-core's own run of the protocol
+- the object tables have centroids in µm (the dataset's voxel size) and features by marker
+
+*kind: verification; risk class A; gate M3; goals G3*
+
+## VV-PIPE-04: The input contract excludes datasets that do not fit
+
+**Requirement.** Datasets without a required marker, with a voxel size out of range, with failed QC, of another modality or without an image shall be excluded with the reason; fitting datasets shall be kept.
+
+**Feature.** Input contract (pipelines/contract.py)
+
+**Method.** Test: five datasets that each break the contract one way, six that fit.
+
+**Acceptance criteria.**
+
+- each unfit dataset is excluded with the right reason(s) and no other
+- every fitting dataset is kept, with its nuclei channel mapped
+
+*kind: verification; risk class A; gate M3; goals G3*
+
+## VV-PIPE-05: Pipeline hashing is canonical
+
+**Requirement.** Equivalent pipeline specs shall have the same hash, and any change to a parameter a different one.
+
+**Feature.** PipelineSpec.hash
+
+**Method.** Test: keys reordered, integral floats, YAML vs JSON, relabelling; every parameter changed in turn.
+
+**Acceptance criteria.**
+
+- equivalent specs give the same hash
+- changing any single parameter changes the hash
+
+*kind: verification; risk class A; gate M3; goals G3, G6*
+
+## VV-EXEC-01: The cache re-runs exactly what changed
+
+**Requirement.** After a change, exactly the steps it affects shall run again, and nothing else.
+
+**Feature.** Content-addressed cache; planner
+
+**Method.** Test: no change; a change to step 2; to step 1; to labels only; one dataset's channel record; one dataset's image. The planned steps are compared with the expected list.
+
+**Acceptance criteria.**
+
+- each change re-runs exactly the steps it affects
+
+*kind: verification; risk class A; gate M3; goals G3*
+
+## VV-EXEC-02: Killed runs resume correctly
+
+**Requirement.** A run killed at any moment shall resume to results identical to an uninterrupted run, and no partial result shall ever be used.
+
+**Feature.** Atomic cache entries; resume
+
+**Method.** Test: exec02_trials runs on a local process pool, each killed (SIGKILL, whole process group) once a random number of its steps were cached, plus a random pause of up to 50 ms; then resumed.
+
+**Acceptance criteria.**
+
+- resumed runs give results identical to an uninterrupted run
+- no partial cache entry is ever read (every entry matches its checksums)
+- at least 80% of the trials were killed part-way through the run
+
+*kind: verification; risk class B; gate M3; goals G3*
+
+## VV-EXEC-03: Executors give the same results
+
+**Requirement.** Serial, local-pool and SLURM execution shall give identical results.
+
+**Feature.** Executors (engine/executors.py)
+
+**Method.** Test: the same run in three fresh stores, serial, on a 2-worker pool, and as a SLURM array job through a stand-in sbatch / squeue.
+
+**Acceptance criteria.**
+
+- every executor runs every dataset
+- serial, local and SLURM (fake) give identical outputs
+
+*kind: verification; risk class A; gate M3; goals G3*
+
+## VV-EXEC-04: Runs are reproducible
+
+**Requirement.** The same pipeline on the same data shall give byte-identical outputs.
+
+**Feature.** Engine; deterministic output files
+
+**Method.** Test: two runs in two fresh stores; every output's SHA-256 compared.
+
+**Acceptance criteria.**
+
+- every step's outputs are byte-identical (SHA-256)
+- object tables are identical, down to the Parquet bytes
+- run results are identical apart from times and host
+
+*kind: verification; risk class A; gate M3; goals G6*
+
+## VV-EXEC-05: Provenance is complete
+
+**Requirement.** Every result shall record its inputs with checksums, parameters, tool versions, host, seed and time, and be re-creatable from that record alone.
+
+**Feature.** Provenance records; reproduce
+
+**Method.** Test: every record of a run inspected; every step re-run from its record into a scratch cache.
+
+**Acceptance criteria.**
+
+- every result records its inputs (with checksums), parameters, versions, host, seed and time
+- every result is re-created exactly from its provenance record alone
+
+*kind: verification; risk class A; gate M3; goals G6*

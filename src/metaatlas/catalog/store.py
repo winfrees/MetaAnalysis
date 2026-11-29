@@ -98,10 +98,22 @@ class ReleaseMember(Base):
     content_hash: Mapped[str] = mapped_column(String(64))
 
 
+class PipelineRecord(Base):
+    """A registered pipeline version (M3). Immutable: a change is a new version."""
+
+    __tablename__ = "pipelines"
+    name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    spec_hash: Mapped[str] = mapped_column(String(64))
+    spec: Mapped[dict] = mapped_column(JSON)
+    registered_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
 @event.listens_for(Session, "before_flush")
 def _guard(session, flush_context, instances):
     for obj in list(session.dirty) + list(session.deleted):
-        if isinstance(obj, (Release, ReleaseMember, Import)):
+        if isinstance(obj, (Release, ReleaseMember, Import, PipelineRecord)):
             raise FrozenError(f"{type(obj).__name__} is immutable")
         if isinstance(obj, Record):
             if obj in session.deleted:

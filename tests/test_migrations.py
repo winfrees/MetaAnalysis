@@ -24,7 +24,7 @@ def test_migration_builds_the_orm_schema(tmp_path):
     assert sa.keys() == sb.keys()
     for t in sa:
         assert {k: v[0] for k, v in sa[t].items()} == {k: v[0] for k, v in sb[t].items()}, t
-    assert migrate.current(a) == migrate.head() == "0001"
+    assert migrate.current(a) == migrate.head() == "0002"
     a.dispose()
     b.dispose()
 
@@ -33,5 +33,5 @@ def test_upgrade_is_idempotent(tmp_path):
     e = create_engine(f"sqlite:///{tmp_path / 'a.sqlite'}")
     migrate.upgrade(e)
     migrate.upgrade(e)
-    assert migrate.current(e) == "0001"
+    assert migrate.current(e) == "0002"
     e.dispose()
