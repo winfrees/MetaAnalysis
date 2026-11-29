@@ -93,24 +93,40 @@ def _from_anndata(adata, options, objects, prefix):
             cols[f"expr:{g}"] = Column("feature", "rna", stat=f"{g} expression", kind="expression")
     ndim = 3 if "spatial" in adata.obsm and np.asarray(adata.obsm["spatial"]).shape[1] == 3 else \
         (2 if "spatial" in adata.obsm else None)
-    return RawTable(frame, cols, objects, ndim, source=f"{prefix}:{ct or 'none'}", notes=notes)
+    raw = RawTable(frame, cols, objects, ndim, source=f"{prefix}:{ct or 'none'}", notes=notes)
+    if options.get("expression", True):           # counts for the expression store (E1.3)
+        layer = options.get("counts_layer") or ("counts" if "counts" in getattr(adata, "layers", {}) else None)
+        X = adata.layers[layer] if layer else adata.X
+        if X is not None:
+            import scipy.sparse as sp
+            m = sp.csr_matrix(X.to_memory() if hasattr(X, "to_memory") else X)
+            names = list(map(str, adata.var["feature_name"])) if "feature_name" in adata.var.columns \
+                else list(map(str, adata.var_names))
+            feats = pd.DataFrame({"id": list(map(str, adata.var_names)), "name": names,
+                                  "type": ["Gene Expression"] * len(names)})
+            raw.expression = {"matrix": m, "features": feats, "cell_ids": list(frame["obs_name"]),
+                              "meta": {"layer": layer or "X"}}
+            if m.nnz and not np.all(np.mod(m.data[: min(m.nnz, 10000)], 1) == 0):
+                notes.append(f"{layer or 'X'} holds non-integer values: stored as they are, but they are not counts "
+                             "(give counts_layer=… for raw counts)")
+    return raw
 
 
 class AnnDataAdapter:
     name = "anndata"
-    version = "2"       # 2: cell_type_source names the obs column
+    version = "3"       # 2: cell_type_source names the obs column; 3: counts to the expression store
 
     def detect(self, path: Path) -> bool:
         return path.is_file() and path.suffix.lower() == ".h5ad"
 
     def read(self, path: Path, options) -> RawTable:
-        adata = _anndata().read_h5ad(path, backed="r" if not options.get("genes") else None)
+        adata = _anndata().read_h5ad(path)
         return _from_anndata(adata, options, options.get("objects", "cells"), "anndata")
 
 
 class SpatialDataAdapter:
     name = "spatialdata"
-    version = "2"
+    version = "3"
 
     def detect(self, path: Path) -> bool:
         return path.is_dir() and (path / "tables").is_dir() and (path / "zarr.json").exists() \

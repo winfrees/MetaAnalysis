@@ -262,7 +262,7 @@ class Catalog:
         return view.reset_index(drop=True)
 
     def counts(self, atlas=None, release=None) -> dict[str, int]:
-        kinds = ("cohort", "donor", "specimen", "region", "dataset", "file", "reagent", "channel")
+        kinds = ("cohort", "donor", "specimen", "region", "dataset", "file", "reagent", "channel", "panel")
         return {k: len(self.records(k, atlas, release)) for k in kinds}
 
     def coverage(self, atlas=None, release=None) -> pd.DataFrame:

@@ -22,8 +22,26 @@ IBIF napari opens the same bundles for viewing, re-segmentation and post-Xenium 
   (re-segmented cells, phenotypes);
 - **shared test data:** both use the same synthetic bundle writer.
 
-**Status:** a plan, with the requester's first answers recorded (§0, 2026-11-29). It is
-proposed as extension **E1**, after M7 and before or alongside M8.
+**Status:** in progress (extension **E1**, after M7 and before or alongside M8). The
+requester's first answers are recorded in §0 (2026-11-29).
+
+**Step 1 is built** (2026-11-29):
+- E1.1, the adapter;
+- E1.2, catalogue checks: panels, pixel size, release;
+- E1.3, the expression store;
+- E1.4, QC: metrics, limits and the CLI;
+- the `panels` and release parts of E1.11 and E1.13;
+- E1.9, tier S4;
+- VV-XEN-01 to 04 and 10.
+
+Usage is in [`../xenium.md`](../xenium.md). Formats stay provisional until E1.0.
+
+**Next:**
+- E1.6 with VV-XEN-05;
+- E1.11's release diff (VV-XEN-08);
+- E1.12;
+- E1.7 and the batch key of E1.13;
+- E1.8.
 
 ## 0. Answers that shape this plan (2026-11-29)
 

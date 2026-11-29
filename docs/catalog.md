@@ -38,6 +38,7 @@ earlier stay in the catalogue, and rows may refer to them.
 | `datasets` | acquisition in one modality | `id` |
 | `files` | file of a dataset | `dataset` + `path` |
 | `reagents` | antibody, stain, lectin or probe | `id` |
+| `panels` | gene panel of a targeted spatial transcriptomics assay (Xenium; extension E1) | `id` |
 | `channels` | channel of a dataset | `dataset` + `index` |
 
 IDs may contain letters, digits, `.`, `_` and `-`, and start with a letter or digit.
@@ -65,13 +66,14 @@ of kidney), `defined_by` (`whole-specimen`, `annotation`, `segmentation`, `other
 (`3d-cytometry`, `multiplex-if`, `codex`, `imaging-mass-cytometry`, `histology`, `visium`,
 `xenium`, `merfish`, `snrnaseq`, `scrnaseq`, `lmd-proteomics`, `other`), `assay` (an OBI or
 EFO term), `imaging_method` (an FBbi term), `instrument`, `voxel_z_um`, `voxel_y_um`,
-`voxel_x_um`, `qc` (`pending`, `passed`, `failed`), and batch keys as columns starting with
+`voxel_x_um`, `qc` (`pending`, `passed`, `failed`), `panel` (a gene panel's id, for Xenium),
+`source_release` (the atlas data release it came from, e.g. `v21`), and batch keys as columns starting with
 `batch.`, e.g. `batch.site`, `batch.run`.
 
 **files**: `dataset`, `path` (relative to the manifest folder, or absolute; a file or a
 folder such as an IBIF workspace or a SpatialData store), `role` (`raw`, `labels`, `table`,
 `workspace`, `omics`, `other`), `format` (which reader opens it: `ibif-workspace`,
-`ibif-table`, `vtea-table`, `anndata`, `spatialdata`, `table`, `image`, `other`; see
+`ibif-table`, `vtea-table`, `anndata`, `spatialdata`, `xenium`, `table`, `image`, `other`; see
 [objects.md](objects.md)), `sha256` (optional: if given, the file must match it). The
 catalogue measures every file's size and SHA-256 at import. A folder's checksum covers every
 file in it (path and content), so adding, removing or changing any file changes it.
@@ -80,6 +82,11 @@ file in it (path and content), so adding, removing or changing any file changes 
 `name`, `rrid` (required for antibodies, e.g. `RRID:AB_2314167`), `chebi` (dyes, e.g.
 `CHEBI:51231` for DAPI), `uniprot`, `pr`, `clone`, `host`, `isotype`, `vendor`,
 `catalog_number`, `lot`, `conjugate`, `conjugate_fpbase`, `conjugate_chebi`.
+
+**panels** (E1): `id`, `name`, `family` (`xenium-v1`, `xenium-prime-5k`, `xenium-custom`,
+`other`), `version`, `vendor`, `genes_file` (10x's `gene_panel.json`, a CSV / TSV with a `gene`
+column, or one symbol per line), `addons_file`. The import stores the genes with their HGNC ids
+and the file's checksum. See [xenium.md](xenium.md).
 
 **channels**: `dataset`, `index` (from 0), `name` (as in the file), `reagent`, `target_hgnc`
 (an HGNC ID such as `HGNC:1693`, not the symbol `CD68`), `target_uniprot`, `fluorophore`,
@@ -97,13 +104,15 @@ imported while there is any error; warnings do not stop an import.
 |---|---|
 | Unknown sheet or column; wrong value or type; value outside the allowed list | `unknown_sheet`, `unknown_column`, pydantic codes such as `literal_error`, `greater_than` |
 | An ID defined twice | `duplicate_id` |
-| A reference to something that does not exist (donor, specimen, cohort, region, reagent) | `unknown_reference` |
+| A reference to something that does not exist (donor, specimen, cohort, region, reagent, panel) | `unknown_reference` |
 | A dataset's region belonging to another specimen | `inconsistent_reference` |
 | A cohort query that does not parse or uses unknown donor columns | `invalid_query` |
 | A malformed ontology or reagent identifier | `invalid_term` |
 | A well-formed term that is not in the snapshot, or is obsolete (with its replacement, if any); an RRID not in the resolved-RRID cache | `unknown_term` |
 | A term checked by format only (no snapshot loaded); an RRID with no cache | `unverified_term` (warning) |
 | A missing file; a file that does not match the manifest's checksum | `file_not_found`, `checksum_mismatch` |
+| A panel's gene file that is empty or unreadable; a gene listed twice | `invalid_panel`, `duplicate_gene` |
+| A panel gene that is not an approved HGNC symbol | `unknown_gene_symbol` (warning) |
 | Anything that looks like a direct identifier: name, date-of-birth, MRN, address, phone or e-mail columns; e-mail addresses, phone numbers or SSNs in values; exact dates in donor or specimen records; ages over 89 | `possible_identifier` |
 
 The identifier check is a safety net (requirement VV-SEC-01). It does not replace

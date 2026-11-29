@@ -619,10 +619,12 @@ sections using their endpoints, plot specifications and web-readiness notes (D1)
 browser image viewer for OME-Zarr in place of the napari drill-down; a public read-only
 atlas browser; more integration plug-ins; and federated queries across institutions.
 
-### Extensions (planned, 2026-11-29)
+### Extensions (2026-11-29)
 
 Planned after M7, before or alongside M8. Each has its own plan with tasks and V&V
-requirements; the requirements join the registry when the work starts.
+requirements; the requirements join the registry when the work starts. **E1 step 1 is
+built:** the adapter, panels and releases, the expression store, QC, tier S4 and VV-XEN-01 to
+04 and 10 ([`xenium.md`](xenium.md)).
 
 | # | Extension | Plan | Summary |
 |---|---|---|---|

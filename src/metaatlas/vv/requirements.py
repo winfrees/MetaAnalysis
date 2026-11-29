@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 CURRENT_MILESTONE = "M6"
-MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8")
+MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "E1", "M8")
 
 # Acceptance limits. Names are stable: they are what --limits overrides.
 LIMITS = {
@@ -498,6 +498,49 @@ REQUIREMENTS += [
        "every plot is drawn from a valid plot specification (Vega-Lite subset)",
        "every finished section has its web-readiness note"),
       "verification", "B", "M7", ("G2",), "gui04_web_path", needs=("server", "qt", "anndata")),
+    R("VV-XEN-01", "Xenium", "Xenium bundles are read exactly",
+      "The Xenium adapter shall read every cell, centroid, area, QC count, cell type and count of a standard "
+      "Xenium Onboard Analysis bundle, in both the older (CSV, Matrix Market) and newer (parquet, HDF5) layouts.",
+      "io.xenium (Bundle, XeniumAdapter); expression.ExpressionStore",
+      "Test: tier S4 of the synthetic atlas (Xenium v1 and 5K panels, both layouts); each bundle read again with "
+      "pyarrow, h5py, gzip and scipy only.",
+      ("every cell, position, area, QC count and cell type equals an independent read of the bundle",
+       "the expression store holds exactly the bundle's matrix and features, in the object table's order",
+       "both layouts and both panel families are read"),
+      "verification", "A", "E1", ("G1", "G5"), "xen01_adapter", needs=("anndata",)),
+    R("VV-XEN-02", "Xenium", "The expression store gives exact gene counts and pseudobulk",
+      "Gene queries and pseudobulk sums from the expression store shall equal sums of the raw matrices.",
+      "expression.ExpressionStore (genes, pseudobulk)",
+      "Test: tier S4; five random genes per dataset, and donor × cell type pseudobulk of shared genes, "
+      "against NumPy on an independent read.",
+      ("gene queries equal the bundle's columns exactly",
+       "pseudobulk counts, cell numbers and library sizes equal NumPy sums of the bundles"),
+      "verification", "A", "E1", ("G4", "G5"), "xen02_expression_store", needs=("anndata",)),
+    R("VV-XEN-03", "Xenium", "Panels and releases are catalogued, and their errors caught",
+      "The catalogue shall record each Xenium dataset's gene panel and atlas release, check panel genes against "
+      "HGNC, and refuse a bundle that does not match its catalogue record.",
+      "catalog (Panel; dataset.panel, source_release); io.read_dataset (panel and pixel-size checks)",
+      "Test: tier S4 with planted errors: an unknown gene symbol, a missing panel file, an unknown panel, the wrong "
+      "panel, the wrong pixel size, and a folder that is not a bundle.",
+      ("each Xenium dataset records its panel and atlas release", "panels hold their genes with HGNC ids",
+       "planted catalogue and bundle errors are each reported as the right issue"),
+      "verification", "A", "E1", ("G1", "G7"), "xen03_catalogue_checks", needs=("anndata",)),
+    R("VV-XEN-04", "Xenium", "Xenium QC flags poor sections",
+      "Xenium QC shall fail sections with too few transcripts, too many control-probe or codeword counts, too few "
+      "assigned or high-quality transcripts, and pass sections without these faults.",
+      "io.xenium.qc; metaatlas xenium qc",
+      "Test: tier S4, one section planted poor (20× controls, 5× fewer counts, low quality, 60% unassigned).",
+      ("planted poor sections fail Xenium QC, with reasons", "clean sections pass"),
+      "validation", "B", "E1", ("G4", "G7"), "xen04_qc", needs=("anndata",)),
+    R("VV-XEN-10", "Xenium", "Mixed panels give missing values, never zeros",
+      "A gene that a dataset's panel does not measure shall be missing (NA), never 0, in gene queries and pooled "
+      "counts, so v1 and 5K sections can be pooled.",
+      "expression.ExpressionStore; catalog panels",
+      "Test: tier S4 (v1 and 5K panels sharing marker genes and half of v1's other genes); cohort pseudobulk.",
+      ("the shared-gene set equals the panels' intersection",
+       "a gene off a dataset's panel reads as missing (NA), never 0",
+       "pooled counts of a gene on one panel family use only the datasets that measure it, and are NA where none do"),
+      "verification", "A", "E1", ("G4", "G5"), "xen10_mixed_panels", needs=("anndata",)),
 ]
 
 # Planned requirements of later milestones (VV_PLAN §3): listed for traceability.

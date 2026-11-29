@@ -350,3 +350,34 @@ liberal at α = 0.05. With the smaller PR-sized runs this was hidden in the wide
   VV-GUI-04 fails until it has a contract case.
 - **Migrations:** catalogue migrations now take a lock. Alembic's environment is a module
   global, and two jobs opening catalogues at once corrupted each other's upgrade.
+
+## D17: Where counts live, and missing genes (E1)
+
+**Decision.**
+- **Counts outside the object table:** count matrices (Xenium; AnnData and SpatialData with
+  counts) go to an expression store beside the object tables: one sparse CSC Zarr matrix per
+  dataset, with its features and the object table's cell order. Object tables keep only
+  chosen genes (`rna: <gene> counts`).
+- **Missing, never 0:** a gene that a dataset does not measure is missing (NA), never 0, in
+  gene queries and pseudobulk sums. A pooled sum uses only the datasets that measure the gene.
+- **Panels are records:** a gene panel is a catalogue record of its own (kind `panel`), with
+  its genes, their HGNC ids and a checksum. Datasets name their panel. A bundle whose genes are
+  not on its panel is refused at ingest.
+- **Releases:** each dataset may record the atlas data release it came from
+  (`source_release`). New dataset fields are left out of a record when they are empty, so
+  existing records keep their checksums.
+
+**Why.**
+- **Size:** a 5K-panel section has 5,000 genes for up to 10⁶ cells. As object-table columns,
+  every query and plot would carry them. CSC by gene reads a few genes without the rest.
+- **Mixed panels:** v1 and 5K panels differ by thousands of genes. Writing 0 for an unmeasured
+  gene would bias every pooled mean and every test towards no expression.
+- **Panels as records:** many datasets share a panel, and a wrong panel is a curation error
+  that the catalogue can catch.
+
+**Consequences.**
+- **Every model of counts** (E1.6 and later) must handle NA per gene and dataset, and state
+  the datasets it left out.
+- **AnnData and SpatialData readers** now also write counts (adapter version 3), so those
+  datasets are read again at their next ingest.
+- **The bundle formats are provisional** until E1.0 checks them against the atlas's bundles.

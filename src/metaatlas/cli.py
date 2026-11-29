@@ -28,6 +28,7 @@
     metaatlas pipeline reproduce STORE KEY                       re-run a step from its provenance
     metaatlas pipeline cancel STORE RUN_ID
     metaatlas cache verify STORE | cache gc STORE
+    metaatlas xenium qc BUNDLE ... | --store STORE [DATASET ...]  [--limits FILE] [--csv FILE] [--json]
     metaatlas experiment plan STORE EXPERIMENT.yaml [--csv FILE]       selection, groups, confounding, cost
     metaatlas experiment run STORE EXPERIMENT.yaml [--executor …] [--workers N] [--retries N]
     metaatlas experiment status STORE [NAME]
@@ -50,6 +51,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 import pandas as pd
 
@@ -224,6 +226,15 @@ def main(argv=None):
     sp = store(isub.add_parser("runs"))
     sp.add_argument("name", nargs="?")
     isub.add_parser("plugins", help="the integration plug-ins found")
+    xen = sub.add_parser("xenium", help="Xenium bundles: QC (E1)")
+    xsub = xen.add_subparsers(dest="xcmd", required=True)
+    sp = xsub.add_parser("qc", help="QC metrics of Xenium bundles, with pass / fail against limits")
+    sp.add_argument("targets", nargs="*", help="bundle folders; with --store, dataset ids (default: every Xenium dataset)")
+    sp.add_argument("--store", help="a catalogue: check its Xenium datasets' bundles")
+    sp.add_argument("--store-dir", help="folder for the stores when --store is a database URL")
+    sp.add_argument("--limits", help="a JSON file overriding the QC limits")
+    sp.add_argument("--csv", help="write the metrics table to a CSV file")
+    sp.add_argument("--json", action="store_true", help="print the full results as JSON")
     pw = sub.add_parser("power", help="power of a design by simulation (M5)")
     pw.add_argument("kind", choices=["feature", "composition"])
     pw.add_argument("--n", type=int, nargs="+", default=[8, 15, 30], help="donors per group")
@@ -252,6 +263,8 @@ def _run(a):
     if a.cmd == "ontology":
         print(json.dumps(Ontologies().snapshot_info(), indent=2))
         return 0
+    if a.cmd == "xenium":
+        return _xenium(a)
     if a.cmd == "integrate" and a.icmd in ("check", "plugins"):
         return _integrate_offline(a)
     with Catalog.open(a.store, store_dir=getattr(a, "store_dir", None)) as cat:
@@ -264,6 +277,42 @@ def _run(a):
         if a.cmd == "integrate":
             return _run_integrate(a, cat)
         return _run_catalog(a, cat)
+
+
+def _xenium(a):
+    from .catalog.manifest import uri_to_path
+    from .io import AdapterError, xenium
+    limits = json.loads(Path(a.limits).read_text(encoding="utf-8")) if a.limits else None
+    if a.store:
+        with Catalog.open(a.store, store_dir=a.store_dir) as cat:
+            xs = [d["id"] for d in cat.records("dataset") if d.get("modality") == "xenium"]
+            want = a.targets or xs
+            unknown = [d for d in want if d not in xs]
+            if unknown:
+                raise ValueError(f"not Xenium datasets of this catalogue: {', '.join(unknown)}")
+            files = {f["dataset"]: uri_to_path(f["uri"]) for f in cat.records("file")
+                     if f["dataset"] in want and f.get("format") == "xenium"}
+            targets = [(d, files[d]) for d in want if d in files]
+            missing = [d for d in want if d not in files]
+            if missing:
+                raise ValueError(f"no Xenium bundle catalogued for: {', '.join(missing)}")
+    else:
+        if not a.targets:
+            raise ValueError("give bundle folders, or --store STORE")
+        targets = [(Path(t).name, Path(t)) for t in a.targets]
+    results, rows = {}, []
+    for name, path in targets:
+        try:
+            q = xenium.qc(path, limits)
+        except AdapterError as e:
+            q = {"qc": "error", "reasons": [str(e)], "metrics": {}}
+        results[name] = q
+        rows.append({"dataset": name, "qc": q["qc"], **q["metrics"], "reasons": "; ".join(q["reasons"])})
+    if a.json:
+        print(json.dumps(results, indent=1, default=str))
+    else:
+        _out(pd.DataFrame(rows), a.csv)
+    return 0 if all(q["qc"] == "passed" for q in results.values()) else 2
 
 
 def _integrate_offline(a):

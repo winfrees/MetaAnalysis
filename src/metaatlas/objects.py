@@ -113,7 +113,11 @@ class ObjectStore:
                 continue
             sources = [{"path": f["path"], "sha256": f["sha256"]} for f in catalog.records("file")
                        if f["dataset"] == ds]
-            self.write(table, key, options, sources)
+            try:
+                self.write(table, key, options, sources)
+            except ImportError as e:      # an optional package the counts need (zarr)
+                results.append(IngestResult(ds, "failed", message=f"{ds}: {e}"))
+                continue
             results.append(IngestResult(ds, "written", len(table.frame), "; ".join(table.notes)))
         return results
 
@@ -124,11 +128,20 @@ class ObjectStore:
         tmp.mkdir()
         frame = _parquet_safe(table.frame)
         frame.to_parquet(tmp / "objects.parquet", index=False)
+        from .expression import ExpressionStore
+        expr = ExpressionStore(self.root.parent / "expression")
+        expression_info = None
+        if getattr(table, "expression", None) is not None:   # counts go to the expression store (E1.3)
+            e = table.expression
+            expression_info = expr.write(table.dataset, e["matrix"], e["features"], e["cell_ids"], e.get("meta"))
+        else:
+            expr.remove(table.dataset)
         _parquet_safe(table.dictionary).to_parquet(tmp / "dictionary.parquet", index=False)
         meta = {"dataset": table.dataset, "adapter": table.adapter, "options": options,
                 "ingest_key": key, "sources": sources, "rows": len(frame),
                 "features": len(frame.columns) - len(CORE), "notes": table.notes,
                 "napari": table.napari, "labels": table.labels, "metaatlas": __version__,
+                "expression": {k: expression_info[k] for k in ("shape", "genes", "gene_total")} if expression_info else None,
                 "written": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                 **(extra or {})}
         (tmp / "meta.json").write_text(json.dumps(meta, indent=2, default=str) + "\n", encoding="utf-8", newline="\n")

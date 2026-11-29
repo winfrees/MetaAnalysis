@@ -26,6 +26,7 @@ dataset with several readable files needs `--option file=PATH`.
 | `ibif-workspace` | an IBIF napari workspace folder (`name.ibif`) | `workspace.json` in a `.ibif` folder |
 | `vtea-table` | vtea-core table exports (CSV / Parquet) with their `.dictionary.csv` | `object_id` and `centroid-N` columns |
 | `anndata` | single-cell / single-nucleus `.h5ad` | the `.h5ad` suffix |
+| `xenium` | a 10x Xenium output bundle (XOA 1 and 2 layouts; see [xenium.md](xenium.md)) | a folder with `experiment.xenium` |
 | `spatialdata` | the table element of a SpatialData Zarr store (read with anndata, no spatialdata package needed) | a Zarr folder with `tables/` |
 | `table` | any CSV / Parquet, with a column map | never automatic: needs `--option columns=…` |
 
@@ -102,7 +103,12 @@ workspace waits for the headless recipe in IBIF napari (UPSTREAM.md, U1).
 store/objects/<dataset>/objects.parquet
 store/objects/<dataset>/dictionary.parquet
 store/objects/<dataset>/meta.json      adapter, options, source checksums, rows, notes, napari path
+store/expression/<dataset>/…          count matrices (Xenium, AnnData, SpatialData): see xenium.md
 ```
+
+Counts are not put in the object table. Readers that have them (Xenium bundles, and AnnData or
+SpatialData files with counts) write them to the expression store (extension E1), where a gene
+that a dataset does not measure is missing, never 0.
 
 Ingesting is idempotent. A dataset is read again only if a source file's checksum, its
 catalogue record, its channel records, the adapter (or its version) or the options changed;

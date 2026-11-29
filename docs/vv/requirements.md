@@ -57,6 +57,11 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-GUI-02 | GUI | Drill-down opens the right data | verification | A | M7 | G2 | checked |
 | VV-GUI-03 | GUI | Journeys J1 to J7 work end to end | validation | B | M7 | G2 | checked |
 | VV-GUI-04 | GUI | Every finished GUI section keeps its web path (D1) | verification | B | M7 | G2 | checked |
+| VV-XEN-01 | Xenium | Xenium bundles are read exactly | verification | A | E1 | G1, G5 | checked |
+| VV-XEN-02 | Xenium | The expression store gives exact gene counts and pseudobulk | verification | A | E1 | G4, G5 | checked |
+| VV-XEN-03 | Xenium | Panels and releases are catalogued, and their errors caught | verification | A | E1 | G1, G7 | checked |
+| VV-XEN-04 | Xenium | Xenium QC flags poor sections | validation | B | E1 | G4, G7 | checked |
+| VV-XEN-10 | Xenium | Mixed panels give missing values, never zeros | verification | A | E1 | G4, G5 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
 | VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
 | VV-PERF-02 | Performance | Aggregation scales | verification | B | M8 | G4 | planned |
@@ -68,13 +73,13 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 | Goal | Requirements |
 |---|---|
-| G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-PERF-01 |
+| G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-PERF-01 |
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
-| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-PERF-02 |
-| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04 |
+| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-10, VV-PERF-02 |
+| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-10 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-SEC-02, VV-PUB-01 |
-| G7 Trusted with evidence | VV-H-01, VV-H-02 |
+| G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
 
 ## VV-H-01: The synthetic atlas generator produces what its parameters say
 
@@ -851,3 +856,81 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every finished section has its web-readiness note
 
 *kind: verification; risk class B; gate M7; goals G2*
+
+## VV-XEN-01: Xenium bundles are read exactly
+
+**Requirement.** The Xenium adapter shall read every cell, centroid, area, QC count, cell type and count of a standard Xenium Onboard Analysis bundle, in both the older (CSV, Matrix Market) and newer (parquet, HDF5) layouts.
+
+**Feature.** io.xenium (Bundle, XeniumAdapter); expression.ExpressionStore
+
+**Method.** Test: tier S4 of the synthetic atlas (Xenium v1 and 5K panels, both layouts); each bundle read again with pyarrow, h5py, gzip and scipy only.
+
+**Acceptance criteria.**
+
+- every cell, position, area, QC count and cell type equals an independent read of the bundle
+- the expression store holds exactly the bundle's matrix and features, in the object table's order
+- both layouts and both panel families are read
+
+*kind: verification; risk class A; gate E1; goals G1, G5*
+
+## VV-XEN-02: The expression store gives exact gene counts and pseudobulk
+
+**Requirement.** Gene queries and pseudobulk sums from the expression store shall equal sums of the raw matrices.
+
+**Feature.** expression.ExpressionStore (genes, pseudobulk)
+
+**Method.** Test: tier S4; five random genes per dataset, and donor × cell type pseudobulk of shared genes, against NumPy on an independent read.
+
+**Acceptance criteria.**
+
+- gene queries equal the bundle's columns exactly
+- pseudobulk counts, cell numbers and library sizes equal NumPy sums of the bundles
+
+*kind: verification; risk class A; gate E1; goals G4, G5*
+
+## VV-XEN-03: Panels and releases are catalogued, and their errors caught
+
+**Requirement.** The catalogue shall record each Xenium dataset's gene panel and atlas release, check panel genes against HGNC, and refuse a bundle that does not match its catalogue record.
+
+**Feature.** catalog (Panel; dataset.panel, source_release); io.read_dataset (panel and pixel-size checks)
+
+**Method.** Test: tier S4 with planted errors: an unknown gene symbol, a missing panel file, an unknown panel, the wrong panel, the wrong pixel size, and a folder that is not a bundle.
+
+**Acceptance criteria.**
+
+- each Xenium dataset records its panel and atlas release
+- panels hold their genes with HGNC ids
+- planted catalogue and bundle errors are each reported as the right issue
+
+*kind: verification; risk class A; gate E1; goals G1, G7*
+
+## VV-XEN-04: Xenium QC flags poor sections
+
+**Requirement.** Xenium QC shall fail sections with too few transcripts, too many control-probe or codeword counts, too few assigned or high-quality transcripts, and pass sections without these faults.
+
+**Feature.** io.xenium.qc; metaatlas xenium qc
+
+**Method.** Test: tier S4, one section planted poor (20× controls, 5× fewer counts, low quality, 60% unassigned).
+
+**Acceptance criteria.**
+
+- planted poor sections fail Xenium QC, with reasons
+- clean sections pass
+
+*kind: validation; risk class B; gate E1; goals G4, G7*
+
+## VV-XEN-10: Mixed panels give missing values, never zeros
+
+**Requirement.** A gene that a dataset's panel does not measure shall be missing (NA), never 0, in gene queries and pooled counts, so v1 and 5K sections can be pooled.
+
+**Feature.** expression.ExpressionStore; catalog panels
+
+**Method.** Test: tier S4 (v1 and 5K panels sharing marker genes and half of v1's other genes); cohort pseudobulk.
+
+**Acceptance criteria.**
+
+- the shared-gene set equals the panels' intersection
+- a gene off a dataset's panel reads as missing (NA), never 0
+- pooled counts of a gene on one panel family use only the datasets that measure it, and are NA where none do
+
+*kind: verification; risk class A; gate E1; goals G4, G5*
