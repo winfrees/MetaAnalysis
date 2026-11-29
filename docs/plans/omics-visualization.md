@@ -14,8 +14,25 @@ statistics guard-rails of the atlas:
 - cells are shown, but groups are compared per donor;
 - spots are mixtures, so cell types come from deconvolution, stated as such.
 
-**Status:** a plan for review. It is proposed as extension **E2**, after M7, and shares the
-expression store with E1 (Xenium).
+**Status:** a plan, with the requester's first answer recorded (deconvolution, 2026-11-29).
+It is proposed as extension **E2**, after M7, and shares the expression store with E1
+(Xenium).
+
+## 0. Answer that shapes this plan (2026-11-29)
+
+| Question | Answer | What it changes |
+|---|---|---|
+| Which deconvolution methods first? | **ENIGMA, and both frequently cited methods** (read as cell2location and RCTD, the two proposed in this plan; to confirm) | E2.5 imports ENIGMA, cell2location and RCTD results first (§4) |
+
+**ENIGMA's role.** ENIGMA was designed for bulk RNA-seq. It estimates each sample's cell type
+fractions and, beyond most methods, each sample's cell-type-specific expression, from a
+single-cell reference. So in the atlas it serves two purposes:
+- **Bulk RNA-seq datasets:** deconvolved into cell type fractions (composition, like any
+  modality), and into cell-type-specific expression per donor, which feeds the pseudobulk
+  feature models alongside snRNA-seq.
+- **Visium spots:** a spot is a small bulk sample, so ENIGMA can be applied per spot. Whether
+  it does as well as the spot-specific methods (cell2location, RCTD) on spots is checked on
+  the synthetic spot mixtures (VV-VIZ-05) before it is offered there.
 
 ## 1. Who does what (journeys J9, J10)
 
@@ -80,8 +97,11 @@ endpoint, contract case and web-readiness note, as for every M7 view.
   - **The image:** the H&E and its scale factors (`scalefactors_json.json`) are registered in
     the catalogue as the dataset's image.
   - **Visium HD:** its binned outputs (8 µm, 16 µm) are read as square spots.
-- **Deconvolution:** results of cell2location, RCTD, Tangram or similar are *imported*, as
-  per spot × cell type abundance tables with the method and version recorded. They map
+- **Deconvolution:** results of **ENIGMA, cell2location and RCTD** are *imported* first (§0),
+  as per spot (or per bulk sample) × cell type abundance tables with the method, version and
+  reference recorded. ENIGMA's cell-type-specific expression is imported too, as per sample ×
+  cell type × gene values in the expression store. Other methods (Tangram and the like) follow
+  the same import. They map
   through the atlas hierarchy, like any label source. They become the spot dataset's
   composition, as proportions per spot and their sum per donor. Running deconvolution inside
   metaatlas is a later option, as a pipeline step.
@@ -109,7 +129,7 @@ endpoint, contract case and web-readiness note, as for every M7 view.
 | E2.2 | Dot plot, heatmap and donor-aware violin; gene search (HGNC); pseudobulk result attached (E1.6) |
 | E2.3 | Single-cell QC views per dataset, with the curator's thresholds |
 | E2.4 | Visium geometry and image in the catalogue and adapter (positions in µm, scale factors, in-tissue); image tiles endpoint; the spot map |
-| E2.5 | Deconvolution import (abundance tables, method recorded), mapping to the hierarchy; composition maps; spot-based proportions in M6 integration |
+| E2.5 | Deconvolution import: ENIGMA, cell2location and RCTD first (abundance tables; ENIGMA's cell-type-specific expression; method, version and reference recorded). Mapping to the hierarchy; composition maps; spot-based and bulk proportions in M6 integration |
 | E2.6 | Spatial statistics for spots (Moran's I, enrichment of deconvolved types) as a spatial outcome |
 | E2.7 | Synthetic tier S3b: spot mixtures over the synthetic donors (§6), closing M6's gap |
 | E2.8 | "Open in IBIF napari" for Visium: H&E with spots as a Points layer at their true size |
@@ -133,13 +153,18 @@ endpoint, contract case and web-readiness note, as for every M7 view.
 | VV-VIZ-03 | verification | Spots are drawn at the right place and size over the image | Spot centre error ≤ 1 image pixel at each resolution; diameter within 2 % |
 | VV-VIZ-04 | verification | Deconvolution import and mapping | Proportions per spot sum to 1 (or the method's total); donor sums equal an independent sum; unmapped types listed |
 | VV-VIZ-05 | validation | Spot-based proportions recover the truth | With the perfect table: exact; with the noisy one, the known bias is recovered by concordance within 0.02 (as VV-INT-03) |
+| VV-VIZ-08 | validation | ENIGMA, cell2location and RCTD on the synthetic spot mixtures (and ENIGMA on synthetic bulk samples), compared with the true composition, before any is offered for spots | Per method: per-spot proportion error and donor-level CCC with the truth reported; a method is offered for spots when its donor-level CCC is ≥ 0.9 (draft) |
 | VV-VIZ-06 | verification | Every new view keeps its web path | As VV-GUI-04: endpoints in OpenAPI with contract cases; valid specifications; notes |
 | VV-VIZ-07 | verification | Large data stay usable | Embedding of 10⁶ cells shown in under 3 s; a gene query over 10⁶ cells in under 1 s (draft) |
 
 ## 7. Open questions
 
-- **Deconvolution:** which methods to import first, and whether metaatlas should run one
-  (cell2location needs a GPU and a reference)?
+- **Deconvolution:**
+  - Confirm that "both frequently cited methods" means cell2location and RCTD.
+  - Should metaatlas run any of the three itself, as a pipeline step? cell2location needs a
+    GPU; RCTD and ENIGMA are R packages. Or are results always imported?
+  - Which single-cell reference should each use (the atlas's own snRNA-seq is the natural
+    one)?
 - **Which embeddings to trust:** an atlas-wide integrated embedding (scVI / Harmony) is
   itself an analysis. Is it imported as a dataset-level result, or computed in metaatlas?
 - **Scale on the desktop:** matplotlib with binning, or a GPU scatter (vispy / napari) for
