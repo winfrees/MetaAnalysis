@@ -22,8 +22,29 @@ IBIF napari opens the same bundles for viewing, re-segmentation and post-Xenium 
   (re-segmented cells, phenotypes);
 - **shared test data:** both use the same synthetic bundle writer.
 
-**Status:** a plan for review. It is proposed as extension **E1**, after M7 and before or
-alongside M8.
+**Status:** a plan, with the requester's first answers recorded (§0, 2026-11-29). It is
+proposed as extension **E1**, after M7 and before or alongside M8.
+
+## 0. Answers that shape this plan (2026-11-29)
+
+| Question | Answer | What it changes |
+|---|---|---|
+| Which Xenium software versions and panels? | **The atlas's quarterly data releases v6 through v22.1** (confirmed 2026-11-29: these are the atlas's version numbers; its web portal, Explorer and Spatial Viewer follow them). **Panels: Xenium v1 and Xenium Prime 5K** | Each dataset records the release it came from (E1.11). E1.0 maps every release to the XOA / Xenium Ranger versions, layouts and panels of its bundles. Both panel families are supported (E1.13) |
+| Is H&E or IF done on the section after the Xenium run? | **Yes** | The post-Xenium stains of a section are datasets of their own (`histology`, `multiplex-if`) on the **same region**, linked to the Xenium dataset by a registration. Protein and RNA of the same cell are compared per cell, not only per donor (E1.12) |
+
+**On the releases (confirmed).** The numbers are the atlas's data releases, not 10x's software
+versions (XOA and Xenium Ranger are numbered 1.x–3.x). So:
+- **Each atlas release** becomes a source of manifest rows.
+- **A re-processed run** in a newer release is a new version of its dataset records, not a
+  silent replacement. M1's versioning and release diff show what changed.
+- **Frozen releases:** metaatlas releases can be frozen against a stated atlas release.
+
+**The form of the data (answered 2026-11-29):** the atlas distributes the **XOA output** as 10x
+documents it in [XOA output at a glance](https://www.10xgenomics.com/support/software/xenium-onboard-analysis/latest/analysis/xoa-output-at-a-glance). So the adapter reads the
+standard XOA bundle, not a reduced or portal-specific form. E1.0 takes the file list, formats
+and version notes from that page, which has not yet been read for this plan, and from bundles
+of the atlas's releases. The bundle descriptions in this plan are therefore provisional
+until E1.0.
 
 ## 1. What a user does (journey J8)
 
@@ -55,7 +76,7 @@ alongside M8.
 
 | Task | Description |
 |---|---|
-| E1.0 | Formats pinned: format notes per XOA version (1.x CSV / gzip, ≥ 2 parquet and `morphology_focus/`, Xenium Ranger outputs); small public fixtures pinned by checksum. Shared with IBIF napari X0 |
+| E1.0 | Formats pinned: a table of the atlas's releases (v6–v22.1) against the XOA / Xenium Ranger versions, file layouts and panels (v1, Prime 5K) of their Xenium bundles; format notes per layout (1.x CSV / gzip, ≥ 2 parquet and `morphology_focus/`, Xenium Ranger outputs, any portal-specific form); small fixtures for each layout, pinned by checksum. Shared with IBIF napari X0 |
 | E1.1 | `xenium` adapter (`metaatlas.io.xenium`). It reads `experiment.xenium`, `cells.parquet` and `cell_feature_matrix.h5`, and the clustering under `analysis/`. The object table has `centroid_x_um` and `centroid_y_um` (Xenium is in µm already), `area_um2`, a nucleus-area feature, and QC features (transcripts, control probes, control codewords, unassigned codewords). `cell_type` comes from the option `cell_type` (`graphclust`, `kmeans_k`, or a CSV / AnnData of `cell_id → label`), with `cell_type_source` = `xenium:<annotation>` |
 | E1.2 | Catalogue checks for Xenium datasets: the required files are present; the panel genes are valid HGNC symbols, with a list of those that are not; the pixel size and versions are recorded as dataset metadata; the morphology stains map to reagents where IF is used. PHI checks on free-text run names |
 | E1.3 | **Expression store** (also for snRNA-seq and Visium; §3). Counts are kept per dataset as a sparse matrix (CSC in Zarr, one chunk per gene block), with the gene index (symbol, Ensembl id, HGNC id, feature type). It is queried by gene, by cells, or as pseudobulk per unit × cell type. Object tables keep only chosen genes as features |
@@ -66,6 +87,9 @@ alongside M8.
 | E1.8 | GUI: Xenium datasets in the atlas and coverage grid; a QC tab; spatial plots of cells coloured by type or gene, with drill-down (from the visualisation plan, `docs/plans/omics-visualization.md`); "Open in IBIF napari" opens the bundle with its reader |
 | E1.9 | Synthetic tier S4: Xenium bundles for the synthetic donors (§5) |
 | E1.10 | V&V: VV-XEN-* (§5) |
+| E1.11 | **Data release provenance.** A dataset field records the atlas release it came from (e.g. `v21`), beside the software versions. The manifest import of a newer release:<ul><li>shows, per dataset, what changed (files, versions, cell counts, annotation);</li><li>creates new record versions for re-processed runs;</li><li>reports runs that disappeared.</li></ul>Experiments state the portal release of their data in `run.json` and the report |
+| E1.12 | **Post-Xenium stains on the same section.** The H&E or IF image is its own dataset on the same region, with a registration (an affine or non-rigid transform, from IBIF napari's X4) to the Xenium coordinates. Its measurements in the Xenium cells come from IBIF napari's export. The object table then has protein and RNA columns for the same cells. Integration adds a **per-cell** comparison of a gene's RNA counts against its protein's intensity, summarised per donor, with the dynamic range and detection limits stated |
+| E1.13 | **Xenium v1 and 5K panels.**<ul><li>**Panels in the catalogue:** the panel is a catalogue record of its own: name, family (v1 / Prime 5K), version and genes (HGNC), with add-on genes marked. Each Xenium dataset names its panel.</li><li>**Not on the panel is NA:** a gene not on a dataset's panel is **missing (NA), never 0**: in the object table's features, in the expression store's queries, in pseudobulk sums and in the donor × modality table.</li><li>**Shared genes only:** experiments and integration that compare a gene across datasets use only the datasets whose panel holds it. The plan names the datasets left out.</li><li>**Gene sets:** clustering and gene-set scores across datasets default to the genes shared by all panels.</li><li>**Batch:** the panel family is a batch key, because panels differ in probe design and sensitivity per gene.</li></ul> |
 
 ## 3. The expression store
 
@@ -107,7 +131,7 @@ as a fourth feature model, `pseudobulk`.
 **Synthetic tier S4 (Xenium).** For the synthetic donors (their true cell type proportions),
 each Xenium dataset gets a bundle:
 - **cells:** drawn from the donor's proportions, with positions from the S1 spatial process;
-- **counts:** from a known mean expression per cell type × gene over a 100-gene panel
+- **counts:** from a known mean expression per cell type × gene, over a v1-sized panel (300 genes) for some datasets and a 5K-sized panel for others, sharing part of their genes
   (negative binomial with known dispersion);
 - **planted effects:** a known log fold change of a gene in a cell type between cohorts,
   and a known donor effect;
@@ -124,6 +148,9 @@ each Xenium dataset gets a bundle:
 | VV-XEN-05 | validation | The pseudobulk model is calibrated and finds planted effects | Type I error within VV-STAT-01's band at R = 1000; power for the planted log fold change within the analytic expectation; agrees with edgeR / limma on fixtures (estimates 1e-6 relative, p-values 1e-4) |
 | VV-XEN-06 | validation | Xenium composition and concordance recover the truth | Donor proportions within sampling error of the truth; Xenium vs imaging concordance as for VV-INT-03 |
 | VV-XEN-07 | verification | IBIF napari's export is read with its provenance | Cells, counts and cell types equal the export; segmentation source recorded |
+| VV-XEN-08 | verification | Release provenance and re-processing | Importing a newer synthetic release with one re-processed run: that run's records get a new version, the others are unchanged, and the release diff lists exactly the change |
+| VV-XEN-09 | validation | Post-Xenium protein per cell | On synthetic sections whose cells have known protein levels, and an IF image registered with a known transform: the per-cell protein values and their correlation with RNA recover the truth (correlation within 0.05) |
+| VV-XEN-10 | verification | v1 and 5K panels together | On synthetic v1-panel and 5K-panel datasets: genes absent from a panel are NA in that dataset (never 0) in object tables, the store, pseudobulk and the donor table; an experiment on a gene uses exactly the datasets whose panel holds it, and names the others |
 
 ## 6. Open questions
 
