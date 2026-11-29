@@ -626,8 +626,9 @@ requirements; the requirements join the registry when the work starts.
 
 | # | Extension | Plan | Summary |
 |---|---|---|---|
-| E1 | Xenium (processed output) as an atlas modality | [`plans/xenium.md`](plans/xenium.md) | A native bundle adapter, an expression store for counts, Xenium QC, a pseudobulk model for counts, Xenium in integration, and synthetic tier S4. Designed with IBIF napari's Xenium plan (viewing, re-segmentation, post-Xenium stains) |
-| E2 | Visualising single-cell and spot-based transcriptomics | [`plans/omics-visualization.md`](plans/omics-visualization.md) | Embeddings, dot plots, donor-aware violins, QC; Visium spot maps over H&E; deconvolution import and composition maps; synthetic tier S3b (spot mixtures) |
+| E1 | Xenium (processed output, v1 and 5K panels) as an atlas modality | [`plans/xenium.md`](plans/xenium.md) | A native bundle adapter, an expression store for counts, Xenium QC, a pseudobulk model for counts, Xenium in integration, and synthetic tier S4. Designed with IBIF napari's Xenium plan (viewing, re-segmentation, post-Xenium stains) |
+| E2 | Visualising single-cell and spot-based transcriptomics | [`plans/omics-visualization.md`](plans/omics-visualization.md) | Embeddings, dot plots, donor-aware violins, QC; Visium spot maps over H&E; deconvolution import (ENIGMA, cell2location, RCTD) and composition maps; synthetic tier S3b (spot mixtures) |
+| E3 | Neighbourhood-based integration, anchored on Visium | [`plans/neighbourhood-integration.md`](plans/neighbourhood-integration.md) | Spots and spot-matched windows (virtual spots) in imaging and Xenium, described by composition on the atlas hierarchy; atlas niche types defined on Visium and transferred; niche abundance per donor and modality, niche concordance, niche outcomes in experiments, niche-level pseudobulk and protein profiles |
 
 IBIF napari's related plans are kept in its own repository: RNAscope-like dots
 (`docs/rnascope-plan.md`) and Xenium (`docs/xenium-plan.md`).

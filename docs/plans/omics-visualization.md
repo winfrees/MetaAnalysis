@@ -22,7 +22,8 @@ It is proposed as extension **E2**, after M7, and shares the expression store wi
 
 | Question | Answer | What it changes |
 |---|---|---|
-| Which deconvolution methods first? | **ENIGMA, and both frequently cited methods** (read as cell2location and RCTD, the two proposed in this plan; to confirm) | E2.5 imports ENIGMA, cell2location and RCTD results first (§4) |
+| Which deconvolution methods first? | **ENIGMA, cell2location and RCTD** (confirmed 2026-11-29) | E2.5 imports their results first (§4) |
+| Integration with spot-based data | **Neighbourhood-based integration with Visium** (2026-11-29) | A plan of its own, E3 (`neighbourhood-integration.md`); E2 provides the Visium import and deconvolution it builds on |
 
 **ENIGMA's role.** ENIGMA was designed for bulk RNA-seq. It estimates each sample's cell type
 fractions and, beyond most methods, each sample's cell-type-specific expression, from a
@@ -160,7 +161,6 @@ endpoint, contract case and web-readiness note, as for every M7 view.
 ## 7. Open questions
 
 - **Deconvolution:**
-  - Confirm that "both frequently cited methods" means cell2location and RCTD.
   - Should metaatlas run any of the three itself, as a pipeline step? cell2location needs a
     GPU; RCTD and ENIGMA are R packages. Or are results always imported?
   - Which single-cell reference should each use (the atlas's own snRNA-seq is the natural
