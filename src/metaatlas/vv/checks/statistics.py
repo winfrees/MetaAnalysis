@@ -1,9 +1,10 @@
 """Checks for the M5 requirements: the statistics (VV-H-02, VV-STAT-01 to 09, VV-PIPE-03).
 
 Calibration is judged over many simulated studies (`metaatlas.stats.simulate`). A rate from R
-simulated studies is accepted within 0.05 ± max(0.015, 2.17 × its binomial standard error), so
-the plan's band [0.035, 0.065] at R = 1000 widens honestly when fewer studies are run (the
-number used is in the report). The reference values of VV-STAT-07 are R's (fixtures written by
+simulated studies is accepted within 0.05 ± max(0.015, k × its binomial standard error), with
+k = 2.17 for one rate and Bonferroni-adjusted when a criterion checks several rates at once (so
+the criterion as a whole holds a calibrated model with 97% probability); the band widens
+honestly when fewer studies are run (the number used is in the report). The reference values of VV-STAT-07 are R's (fixtures written by
 scripts/make_stats_fixtures.py).
 """
 from __future__ import annotations
@@ -24,13 +25,19 @@ from ...stats.spatial import enrichment
 from . import Context, Result
 
 
-def band(rate_target, reps, minimum=0.015, k=2.17):
+def band(rate_target, reps, minimum=0.015, k=2.17, family=1):
+    """The acceptance band of a simulated rate. k = 2.17 holds a calibrated rate with 97%
+    probability; when one criterion checks `family` rates at once, k is Bonferroni-adjusted so
+    the whole criterion still holds with 97% (else nine calibrated rates fail together 24% of
+    the time)."""
+    if family > 1:
+        k = float(sps.norm.ppf(1 - 0.015 / family))
     half = max(minimum, k * math.sqrt(rate_target * (1 - rate_target) / reps))
     return rate_target - half, rate_target + half
 
 
-def coverage_band(reps, target=0.95, minimum=0.02):
-    return band(target, reps, minimum)
+def coverage_band(reps, target=0.95, minimum=0.02, family=1):
+    return band(target, reps, minimum, family=family)
 
 
 def widen(lo, hi, reps, planned, p=0.05, k=2.17):
@@ -134,7 +141,7 @@ def stat01_type1(ctx: Context) -> Result:
         hits.append(float(fit.contrast(d.contrast("AKI", "REF"))["p"][0]) < 0.05)
     rows.append(("spatial z", 15, RS, float(np.mean(hits))))
     t = pd.DataFrame(rows, columns=["model", "n_per_group", "reps", "rejection_rate"])
-    t["band"] = [band(0.05, r) for r in t.reps]
+    t["band"] = [band(0.05, r, family=len(t)) for r in t.reps]
     t["ok"] = [b[0] <= x <= b[1] for x, b in zip(t.rejection_rate, t.band, strict=True)]
     res.tables["stat01_frequentist"] = t.assign(band=t.band.map(lambda b: f"[{b[0]:.3f}, {b[1]:.3f}]"))
     res.metrics["propeller_moderated_n8_rate"] = moderated
@@ -142,7 +149,7 @@ def stat01_type1(ctx: Context) -> Result:
                      f"(R = {R}); see decision D15")
     res.add("type I error at α = 0.05 within the band for every frequentist model and design size", t.ok.all(),
             "; ".join(f"{r.model} n={r.n_per_group}: {r.rejection_rate:.3f}" for r in t.itertuples()),
-            f"0.05 ± max(0.015, 2.17 SE) (R = {R})")
+            f"0.05 ± max(0.015, k SE), k = {sps.norm.ppf(1 - 0.015 / len(t)):.2f} for {len(t)} rates (R = {R})")
     credible = []
     for i in range(RB):
         s = simulate.composition_dm(rng, 15)
@@ -222,9 +229,11 @@ def stat03_coverage(ctx: Context) -> Result:
         cov.append(r["ci_low"] <= true_ratio <= r["ci_high"])
     rows.append(("dirichlet-multinomial", round(true_ratio, 4), R, float(np.mean(cov))))
     t = pd.DataFrame(rows, columns=["model", "true_effect", "reps", "coverage"])
-    t["ok"] = [coverage_band(r)[0] <= c <= coverage_band(r)[1] for r, c in zip(t.reps, t.coverage, strict=True)]
+    m = len(t)
+    t["ok"] = [coverage_band(r, family=m)[0] <= c <= coverage_band(r, family=m)[1]
+               for r, c in zip(t.reps, t.coverage, strict=True)]
     res.tables["stat03_frequentist"] = t
-    lo, hi = coverage_band(R)
+    lo, hi = coverage_band(R, family=m)
     res.add("95% confidence intervals contain the true effect at the nominal rate", t.ok.all(),
             "; ".join(f"{r.model}: {r.coverage:.3f}" for r in t.itertuples()), f"[{lo:.3f}, {hi:.3f}] (R = {R})")
     cov = []

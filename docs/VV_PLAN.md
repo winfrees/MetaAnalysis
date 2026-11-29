@@ -174,15 +174,16 @@ is repeated over R independently simulated atlases.
 
 Evaluated over many simulated atlases (R reps), at the design sizes users will use (e.g.
 8, 15 and 30 donors per cohort). A rate from R studies is accepted within 0.05 ± max(0.015,
-2.17 × its binomial SE), which is the band below at R = 1000 and widens with fewer studies; the
+k × its binomial SE), where k = 2.17 for one rate, Bonferroni-adjusted when a criterion checks
+several rates together; it widens with fewer studies; the
 report states R. The V&V workflow runs fewer studies on every pull request, and the weekly
 calibration workflow runs the full numbers.
 
 | ID | Requirement | Kind | Class | Acceptance criteria |
 |---|---|---|---|---|
-| VV-STAT-01 | Type I error is controlled under the null | validation | A | With no planted effect, R = 1000: rejection rate at α = 0.05 within [0.035, 0.065] for each frequentist model: all composition models (propeller-style, Dirichlet-multinomial), feature and spatial. For the Bayesian composition model (R = 200, as it is slower): rate of credible effects under the null ≤ 0.07 |
+| VV-STAT-01 | Type I error is controlled under the null | validation | A | With no planted effect, R = 1000: rejection rate at α = 0.05 within [0.035, 0.065] for each frequentist model: all composition models (propeller-style, Dirichlet-multinomial), feature and spatial. For the Bayesian composition model (R = 200, as it is slower): rate of credible effects under the null ≤ 0.07. *Changed in M5: [0.035, 0.065] is a per-rate band; with nine rates in one criterion a calibrated suite would fail 24% of the time, so the band is 0.05 ± max(0.015, k·SE) with k Bonferroni-adjusted for the number of rates (k = 2.94 for nine; [0.030, 0.070] at R = 1000).* |
 | VV-STAT-02 | No pseudo-replication | validation | A | With many cells per donor and donor variance > 0, the false positive rate stays within VV-STAT-01's bounds, while a deliberately naive cell-level test (run as a control) exceeds 0.2 |
-| VV-STAT-03 | Confidence intervals have nominal coverage | validation | A | 95% CIs contain the true effect in [93%, 97%] of R = 1000 reps; Bayesian 95% credible intervals in [91%, 98%] of R = 200 reps |
+| VV-STAT-03 | Confidence intervals have nominal coverage | validation | A | 95% CIs contain the true effect in [93%, 97%] of R = 1000 reps; Bayesian 95% credible intervals in [91%, 98%] of R = 200 reps. *Changed in M5: the frequentist band is Bonferroni-adjusted for the four models checked together, as in VV-STAT-01.* |
 | VV-STAT-04 | Planted effects are detected with the expected power | validation | A | Power within ±0.07 of the analytically or simulation-derived target for the design; effect estimate bias < 10% of the effect |
 | VV-STAT-05 | Batch adjustment works | validation | A | With a site effect and partial confounding, the adjusted estimate's bias < 10%, while the unadjusted estimate shows the planted bias |
 | VV-STAT-06 | FDR is controlled | validation | A | With 50 outcomes, 10 truly non-null: empirical FDR ≤ 0.05 + 0.02 at q = 0.05 |
