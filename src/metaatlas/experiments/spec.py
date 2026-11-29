@@ -78,6 +78,33 @@ class Feature(BaseModel):
     types: list[str] | None = None
 
 
+class Spatial(BaseModel):
+    """Neighbourhood enrichment of `to` cells around `from` cells (M5)."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    from_: str = Field(alias="from")
+    to: str
+    radius_um: float = Field(30.0, gt=0)
+    permutations: int = Field(200, ge=20)
+    level: str = "cell_type"
+
+
+class Models(BaseModel):
+    """Which statistical models M5 fits (decision D4)."""
+
+    model_config = ConfigDict(extra="forbid")
+    composition: list[Literal["propeller", "dirichlet-multinomial", "bayesian"]] = ["propeller"]
+    feature: Literal["auto", "mixed", "donor-mean"] = "auto"
+    transform: Literal["logit", "asin"] = "logit"
+    moderate: bool = False         # limma-style moderation: anticonservative with few types (D15)
+    multiple_testing: Literal["bh", "holm", "none"] = "bh"
+    alpha: float = Field(0.05, gt=0, lt=1)
+    bayesian: dict[str, Any] = {}       # warmup, samples, chains, reference, fdr
+
+
+OUTCOMES = {"composition": Composition, "feature": Feature, "spatial": Spatial}
+
+
 class Design(BaseModel):
     model_config = ConfigDict(extra="forbid")
     unit: Literal["donor", "specimen", "region", "dataset"] = "donor"
@@ -87,17 +114,16 @@ class Design(BaseModel):
     batch: list[str] = []
     random: list[str] = ["donor"]
     confounding_limit: float = Field(0.5, ge=0, le=1)   # Cramér's V at which batch is flagged
+    models: Models = Models()
 
     @field_validator("outcomes")
     @classmethod
     def _outcomes(cls, v):
         for o in v:
-            if len(o) != 1 or next(iter(o)) not in ("composition", "feature", "spatial"):
-                raise ValueError("each outcome is one of {composition: …}, {feature: …}")
+            if len(o) != 1 or next(iter(o)) not in OUTCOMES:
+                raise ValueError("each outcome is one of {composition: …}, {feature: …}, {spatial: …}")
             kind, body = next(iter(o.items()))
-            if kind == "spatial":
-                raise ValueError("spatial outcomes come with the statistics milestone (M5)")
-            (Composition if kind == "composition" else Feature)(**(body or {}))
+            OUTCOMES[kind](**(body or {}))
         return v
 
     @field_validator("contrasts")
@@ -112,7 +138,7 @@ class Design(BaseModel):
         out = []
         for o in self.outcomes:
             kind, body = next(iter(o.items()))
-            out.append((kind, (Composition if kind == "composition" else Feature)(**(body or {}))))
+            out.append((kind, OUTCOMES[kind](**(body or {}))))
         return out
 
 

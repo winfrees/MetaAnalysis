@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-CURRENT_MILESTONE = "M4"
+CURRENT_MILESTONE = "M5"
 MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8")
 
 # Acceptance limits. Names are stable: they are what --limits overrides.
@@ -21,6 +21,13 @@ LIMITS = {
     "exec02_trials": 5,          # runs killed at a random moment and resumed
     "exp01_selections": 50,      # random experiment selections compared with the independent evaluation
     "agg03_tail": 0.001,         # VV-AGG-03 fails if that many pairs outside their 99% interval is this unlikely
+    "stat_reps": 1000,           # simulated studies per frequentist calibration (VV-STAT-01 to 05)
+    "stat_bayes_reps": 200,      # … for the Bayesian model
+    "stat_spatial_reps": 200,    # … for the spatial model
+    "stat_fdr_reps": 200,        # … for the FDR check (50 tests each)
+    "bayes_warmup": 300,         # NUTS warm-up and samples per Bayesian fit in calibration
+    "bayes_samples": 600,
+    "pipe03_donors": 6,          # donors per group in the rendered atlas of VV-PIPE-03
 }
 
 
@@ -339,20 +346,86 @@ REQUIREMENTS += [
       "validation", "A", "M4", ("G4",), "agg03_truth"),
 ]
 
+REQUIREMENTS += [
+    R("VV-H-02", "Harness", "The suite's statistical metrics are correct",
+      "The calibration bands, false discovery proportion, binomial tail, multiple-testing adjustments and "
+      "analytic power used by the checks shall give hand-worked values.",
+      "V&V suite (checks/statistics.py)", "Test: known-answer cases.",
+      ("the rate band at R = 1000 is the plan's [0.035, 0.065]", "false discovery proportion: 1 false of 4 rejected = 0.25",
+       "binomial tail P(X ≥ 2), X ~ Bin(3, 0.5) = 0.5",
+       "Benjamini–Hochberg and Holm adjust a hand-worked example correctly", "analytic power at no effect equals alpha"),
+      "verification", "A", "M5", ("G7",), "h02_metrics"),
+    R("VV-STAT-01", "Statistics", "Type I error is controlled under the null",
+      "Without a group effect, every model shall reject at about its nominal rate.",
+      "Composition (propeller, Dirichlet-multinomial, Bayesian), feature (donor-mean, mixed) and spatial models",
+      "Test: stat_reps simulated studies per model and design size (8, 15, 30 donors per group for propeller and "
+      "donor-mean; 15 for the others; stat_spatial_reps for spatial; stat_bayes_reps for the Bayesian model).",
+      ("type I error at α = 0.05 within the band for every frequentist model and design size",
+       "Bayesian model: rate of credible effects under the null"),
+      "validation", "A", "M5", ("G4",), "stat01_type1", needs=("numpyro",)),
+    R("VV-STAT-02", "Statistics", "No pseudo-replication",
+      "With many cells per donor and donor-to-donor variation, the donor-level model shall keep its type I "
+      "error, where treating cells as replicates does not.",
+      "Feature models (the donor is the unit)", "Test: stat_reps null studies; a Welch test on pooled cells as control.",
+      ("the donor-level model keeps type I error within the band",
+       "a test on pooled cells (the naive control) has an inflated type I error"),
+      "validation", "A", "M5", ("G4",), "stat02_pseudoreplication"),
+    R("VV-STAT-03", "Statistics", "Confidence and credible intervals have nominal coverage",
+      "95% intervals shall contain the true effect in about 95% of studies.",
+      "All models", "Test: studies with planted effects of known size (stat_reps; stat_bayes_reps for the Bayesian model).",
+      ("95% confidence intervals contain the true effect at the nominal rate",
+       "Bayesian 95% credible intervals contain the true effect at about the nominal rate"),
+      "validation", "A", "M5", ("G4",), "stat03_coverage", needs=("numpyro",)),
+    R("VV-STAT-04", "Statistics", "Planted effects are detected with the expected power",
+      "The donor-level feature model shall have the power the design predicts, and unbiased estimates.",
+      "Feature model; stats/power.py", "Test: three design sizes against the analytic power of the t-test.",
+      ("power within ±0.07 of the analytic power of the design", "effect estimates unbiased (bias < 10% of the effect)"),
+      "validation", "A", "M5", ("G4",), "stat04_power"),
+    R("VV-STAT-05", "Statistics", "Batch adjustment works",
+      "With a site effect partly confounded with the groups, the site-adjusted estimate shall be unbiased and "
+      "the unadjusted one shall show the planted bias.",
+      "Design matrices with batch terms", "Test: site effect 0.3, confounding 0.6, effect 0.2; stat_reps studies.",
+      ("adjusted for site, the estimate is unbiased (bias < 10% of the effect)",
+       "unadjusted, the estimate shows the planted confounding bias"),
+      "validation", "A", "M5", ("G4",), "stat05_batch"),
+    R("VV-STAT-06", "Statistics", "FDR is controlled",
+      "Benjamini–Hochberg shall keep the false discovery rate at its level.",
+      "Multiple testing (stats/multiple.py)", "Test: stat_fdr_reps studies of 50 tests, 10 non-null.",
+      ("Benjamini–Hochberg at q = 0.05 keeps the false discovery rate",),
+      "validation", "A", "M5", ("G4",), "stat06_fdr"),
+    R("VV-STAT-07", "Statistics", "Models agree with reference implementations",
+      "The models shall give the same results as the standard R implementations.",
+      "propeller vs limma; mixed model vs lme4; Dirichlet-multinomial vs dirmult",
+      "Test: fixtures fitted by R 4.3 (scripts/make_stats_fixtures.py). The Bayesian model, which has no "
+      "same-prior reference available, is checked for agreement between independent chains.",
+      ("propeller agrees with limma (lmFit, eBayes): estimates, p-values and the variance prior",
+       "the mixed model agrees with lme4 (REML): fixed effect and its standard error",
+       "the Dirichlet-multinomial fit agrees with dirmult (α, log-likelihood)",
+       "Bayesian posterior means from independent chains agree within 2 Monte Carlo SE"),
+      "verification", "A", "M5", ("G4",), "stat07_reference", needs=("numpyro",)),
+    R("VV-STAT-08", "Statistics", "Model problems are reported",
+      "Singular fits, non-convergence, sampler problems and too few units shall produce warnings.",
+      "Warnings in the models and the analysis", "Test: one planted case of each.",
+      ("every planted model problem produces a warning",),
+      "verification", "B", "M5", ("G4",), "stat08_problems", needs=("numpyro",)),
+    R("VV-STAT-09", "Statistics", "The composition models are compared correctly",
+      "The agreement view shall show each model's estimate as fitted and flag exactly the cell types where the "
+      "models disagree on direction or significance.",
+      "Model agreement view (stats/agreement.py)", "Test: the three models on one study; planted disagreements.",
+      ("the agreement view shows each model's estimate exactly as fitted",
+       "exactly the planted disagreements are flagged (direction: B; significance: C)"),
+      "verification", "B", "M5", ("G4",), "stat09_agreement", needs=("numpyro",)),
+    R("VV-PIPE-03", "Pipelines", "The full chain recovers the truth",
+      "From images to cell types, the pipeline shall find the objects and type them accurately.",
+      "ibif-napari adapter with a vtea-core phenotype tree; engine",
+      "Test: rendered multiplex images (cell types drawn from donor proportions) through threshold + watershed, "
+      "cells, measurements and phenotype rules.",
+      ("objects found per dataset within 10% of the truth", "every cell type's proportion within 0.05 of the truth"),
+      "validation", "A", "M5", ("G3", "G4"), "pipe03_chain", needs=("ibif-napari", "vtea-core")),
+]
+
 # Planned requirements of later milestones (VV_PLAN §3): listed for traceability.
 _PLANNED = [
-    ("VV-H-02", "Harness", "The suite's statistical metrics are correct", "verification", "A", "M5", ("G7",)),
-    ("VV-PIPE-03", "Pipelines", "The full chain recovers the truth", "validation", "A", "M5", ("G3", "G4")),
-    *[(f"VV-STAT-0{i}", "Statistics", t, k, "A" if i != 8 else "B", "M5", ("G4",)) for i, t, k in (
-        (1, "Type I error is controlled under the null", "validation"),
-        (2, "No pseudo-replication", "validation"),
-        (3, "Confidence and credible intervals have nominal coverage", "validation"),
-        (4, "Planted effects are detected with the expected power", "validation"),
-        (5, "Batch adjustment works", "validation"),
-        (6, "FDR is controlled", "validation"),
-        (7, "Models agree with reference implementations", "verification"),
-        (8, "Model problems are reported", "verification"),
-        (9, "The composition models are compared correctly", "verification"))],
     ("VV-INT-01", "Integration", "Cell type mapping is applied exactly", "verification", "A", "M6", ("G5",)),
     ("VV-INT-02", "Integration", "The donor × modality table is correct", "verification", "A", "M6", ("G5",)),
     ("VV-INT-03", "Integration", "Concordance recovers planted agreement and bias", "validation", "A", "M6", ("G5",)),

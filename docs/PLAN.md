@@ -529,6 +529,17 @@ gives the same tables as running it in napari, within the stated tolerances.
 
 **Exit:** VV-STAT-* pass; the pilot comparison report has been reviewed by a statistician.
 
+**Status (2026-11-29):** M5.1 to M5.8 done (`docs/statistics.md`).
+- **Bayesian model:** scCODA's spike-and-slab is sampled as a softer continuous relaxation, because
+  the original's sharpness made NUTS diverge (decision D13).
+- **M5.4:** hierarchical FDR along the phenotype tree waits for M6's cell type hierarchy.
+- **M5.7:** propeller, the mixed model and the Dirichlet-multinomial fit agree with R's limma, lme4
+  and dirmult. The Bayesian model has no same-prior reference available here (pertpy is not
+  installable), so it is checked for agreement between independent chains.
+- **VV-PIPE-03:** passes with IBIF napari's threshold + watershed on rendered multiplex images; a
+  Cellpose run needs model weights.
+- **Exit:** the statistician's review of a pilot report is still to come (M0.3).
+
 ### M6: Multimodal integration (0.6, ~5 weeks)
 
 | Task | Description |

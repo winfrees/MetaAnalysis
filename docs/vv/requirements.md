@@ -4,7 +4,7 @@ Generated from `src/metaatlas/vv/requirements.py` (`metaatlas-vv requirements > 
 
 *Verification* compares the tool with an independent calculation of the same thing; *validation* compares it with the synthetic truth or a real-world reference. Risk classes are defined in [VV_PLAN.md](../VV_PLAN.md#1-organisation).
 
-Current milestone: **M4**. Requirements of later milestones are *planned*: listed for traceability, checked when their milestone is built.
+Current milestone: **M5**. Requirements of later milestones are *planned*: listed for traceability, checked when their milestone is built.
 
 | ID | Area | Requirement | Kind | Risk | Gate | Goals | Status |
 |---|---|---|---|---|---|---|---|
@@ -38,17 +38,17 @@ Current milestone: **M4**. Requirements of later milestones are *planned*: liste
 | VV-AGG-01 | Aggregation | Donor-level aggregation is exact | verification | A | M4 | G4 | checked |
 | VV-AGG-02 | Aggregation | Each object is attributed to the right donor, specimen and region | verification | A | M4 | G2, G4 | checked |
 | VV-AGG-03 | Aggregation | Aggregation recovers the truth | validation | A | M4 | G4 | checked |
-| VV-H-02 | Harness | The suite's statistical metrics are correct | verification | A | M5 | G7 | planned |
-| VV-PIPE-03 | Pipelines | The full chain recovers the truth | validation | A | M5 | G3, G4 | planned |
-| VV-STAT-01 | Statistics | Type I error is controlled under the null | validation | A | M5 | G4 | planned |
-| VV-STAT-02 | Statistics | No pseudo-replication | validation | A | M5 | G4 | planned |
-| VV-STAT-03 | Statistics | Confidence and credible intervals have nominal coverage | validation | A | M5 | G4 | planned |
-| VV-STAT-04 | Statistics | Planted effects are detected with the expected power | validation | A | M5 | G4 | planned |
-| VV-STAT-05 | Statistics | Batch adjustment works | validation | A | M5 | G4 | planned |
-| VV-STAT-06 | Statistics | FDR is controlled | validation | A | M5 | G4 | planned |
-| VV-STAT-07 | Statistics | Models agree with reference implementations | verification | A | M5 | G4 | planned |
-| VV-STAT-08 | Statistics | Model problems are reported | verification | B | M5 | G4 | planned |
-| VV-STAT-09 | Statistics | The composition models are compared correctly | verification | A | M5 | G4 | planned |
+| VV-H-02 | Harness | The suite's statistical metrics are correct | verification | A | M5 | G7 | checked |
+| VV-STAT-01 | Statistics | Type I error is controlled under the null | validation | A | M5 | G4 | checked |
+| VV-STAT-02 | Statistics | No pseudo-replication | validation | A | M5 | G4 | checked |
+| VV-STAT-03 | Statistics | Confidence and credible intervals have nominal coverage | validation | A | M5 | G4 | checked |
+| VV-STAT-04 | Statistics | Planted effects are detected with the expected power | validation | A | M5 | G4 | checked |
+| VV-STAT-05 | Statistics | Batch adjustment works | validation | A | M5 | G4 | checked |
+| VV-STAT-06 | Statistics | FDR is controlled | validation | A | M5 | G4 | checked |
+| VV-STAT-07 | Statistics | Models agree with reference implementations | verification | A | M5 | G4 | checked |
+| VV-STAT-08 | Statistics | Model problems are reported | verification | B | M5 | G4 | checked |
+| VV-STAT-09 | Statistics | The composition models are compared correctly | verification | B | M5 | G4 | checked |
+| VV-PIPE-03 | Pipelines | The full chain recovers the truth | validation | A | M5 | G3, G4 | checked |
 | VV-INT-01 | Integration | Cell type mapping is applied exactly | verification | A | M6 | G5 | planned |
 | VV-INT-02 | Integration | The donor × modality table is correct | verification | A | M6 | G5 | planned |
 | VV-INT-03 | Integration | Concordance recovers planted agreement and bias | validation | A | M6 | G5 | planned |
@@ -71,7 +71,7 @@ Current milestone: **M4**. Requirements of later milestones are *planned*: liste
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-PERF-01 |
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
-| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-PIPE-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PERF-02 |
+| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-PERF-02 |
 | G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02 |
@@ -552,3 +552,171 @@ Current milestone: **M4**. Requirements of later milestones are *planned*: liste
 - no more donor × type proportions outside their 99% sampling interval than chance allows
 
 *kind: validation; risk class A; gate M4; goals G4*
+
+## VV-H-02: The suite's statistical metrics are correct
+
+**Requirement.** The calibration bands, false discovery proportion, binomial tail, multiple-testing adjustments and analytic power used by the checks shall give hand-worked values.
+
+**Feature.** V&V suite (checks/statistics.py)
+
+**Method.** Test: known-answer cases.
+
+**Acceptance criteria.**
+
+- the rate band at R = 1000 is the plan's [0.035, 0.065]
+- false discovery proportion: 1 false of 4 rejected = 0.25
+- binomial tail P(X ≥ 2), X ~ Bin(3, 0.5) = 0.5
+- Benjamini–Hochberg and Holm adjust a hand-worked example correctly
+- analytic power at no effect equals alpha
+
+*kind: verification; risk class A; gate M5; goals G7*
+
+## VV-STAT-01: Type I error is controlled under the null
+
+**Requirement.** Without a group effect, every model shall reject at about its nominal rate.
+
+**Feature.** Composition (propeller, Dirichlet-multinomial, Bayesian), feature (donor-mean, mixed) and spatial models
+
+**Method.** Test: stat_reps simulated studies per model and design size (8, 15, 30 donors per group for propeller and donor-mean; 15 for the others; stat_spatial_reps for spatial; stat_bayes_reps for the Bayesian model).
+
+**Acceptance criteria.**
+
+- type I error at α = 0.05 within the band for every frequentist model and design size
+- Bayesian model: rate of credible effects under the null
+
+*kind: validation; risk class A; gate M5; goals G4*
+
+## VV-STAT-02: No pseudo-replication
+
+**Requirement.** With many cells per donor and donor-to-donor variation, the donor-level model shall keep its type I error, where treating cells as replicates does not.
+
+**Feature.** Feature models (the donor is the unit)
+
+**Method.** Test: stat_reps null studies; a Welch test on pooled cells as control.
+
+**Acceptance criteria.**
+
+- the donor-level model keeps type I error within the band
+- a test on pooled cells (the naive control) has an inflated type I error
+
+*kind: validation; risk class A; gate M5; goals G4*
+
+## VV-STAT-03: Confidence and credible intervals have nominal coverage
+
+**Requirement.** 95% intervals shall contain the true effect in about 95% of studies.
+
+**Feature.** All models
+
+**Method.** Test: studies with planted effects of known size (stat_reps; stat_bayes_reps for the Bayesian model).
+
+**Acceptance criteria.**
+
+- 95% confidence intervals contain the true effect at the nominal rate
+- Bayesian 95% credible intervals contain the true effect at about the nominal rate
+
+*kind: validation; risk class A; gate M5; goals G4*
+
+## VV-STAT-04: Planted effects are detected with the expected power
+
+**Requirement.** The donor-level feature model shall have the power the design predicts, and unbiased estimates.
+
+**Feature.** Feature model; stats/power.py
+
+**Method.** Test: three design sizes against the analytic power of the t-test.
+
+**Acceptance criteria.**
+
+- power within ±0.07 of the analytic power of the design
+- effect estimates unbiased (bias < 10% of the effect)
+
+*kind: validation; risk class A; gate M5; goals G4*
+
+## VV-STAT-05: Batch adjustment works
+
+**Requirement.** With a site effect partly confounded with the groups, the site-adjusted estimate shall be unbiased and the unadjusted one shall show the planted bias.
+
+**Feature.** Design matrices with batch terms
+
+**Method.** Test: site effect 0.3, confounding 0.6, effect 0.2; stat_reps studies.
+
+**Acceptance criteria.**
+
+- adjusted for site, the estimate is unbiased (bias < 10% of the effect)
+- unadjusted, the estimate shows the planted confounding bias
+
+*kind: validation; risk class A; gate M5; goals G4*
+
+## VV-STAT-06: FDR is controlled
+
+**Requirement.** Benjamini–Hochberg shall keep the false discovery rate at its level.
+
+**Feature.** Multiple testing (stats/multiple.py)
+
+**Method.** Test: stat_fdr_reps studies of 50 tests, 10 non-null.
+
+**Acceptance criteria.**
+
+- Benjamini–Hochberg at q = 0.05 keeps the false discovery rate
+
+*kind: validation; risk class A; gate M5; goals G4*
+
+## VV-STAT-07: Models agree with reference implementations
+
+**Requirement.** The models shall give the same results as the standard R implementations.
+
+**Feature.** propeller vs limma; mixed model vs lme4; Dirichlet-multinomial vs dirmult
+
+**Method.** Test: fixtures fitted by R 4.3 (scripts/make_stats_fixtures.py). The Bayesian model, which has no same-prior reference available, is checked for agreement between independent chains.
+
+**Acceptance criteria.**
+
+- propeller agrees with limma (lmFit, eBayes): estimates, p-values and the variance prior
+- the mixed model agrees with lme4 (REML): fixed effect and Wald p-value
+- the Dirichlet-multinomial fit agrees with dirmult (α, log-likelihood)
+- Bayesian posterior means from independent chains agree within 2 Monte Carlo SE
+
+*kind: verification; risk class A; gate M5; goals G4*
+
+## VV-STAT-08: Model problems are reported
+
+**Requirement.** Singular fits, non-convergence, sampler problems and too few units shall produce warnings.
+
+**Feature.** Warnings in the models and the analysis
+
+**Method.** Test: one planted case of each.
+
+**Acceptance criteria.**
+
+- every planted model problem produces a warning
+
+*kind: verification; risk class B; gate M5; goals G4*
+
+## VV-STAT-09: The composition models are compared correctly
+
+**Requirement.** The agreement view shall show each model's estimate as fitted and flag exactly the cell types where the models disagree on direction or significance.
+
+**Feature.** Model agreement view (stats/agreement.py)
+
+**Method.** Test: the three models on one study; planted disagreements.
+
+**Acceptance criteria.**
+
+- the agreement view shows each model's estimate exactly as fitted
+- exactly the planted disagreements are flagged (direction: B; significance: C)
+
+*kind: verification; risk class B; gate M5; goals G4*
+
+## VV-PIPE-03: The full chain recovers the truth
+
+**Requirement.** From images to cell types, the pipeline shall find the objects and type them accurately.
+
+**Feature.** ibif-napari adapter with a vtea-core phenotype tree; engine
+
+**Method.** Test: rendered multiplex images (cell types drawn from donor proportions) through threshold + watershed, cells, measurements and phenotype rules.
+
+**Acceptance criteria.**
+
+- objects found per dataset within 10% of the truth
+- every cell type's proportion within 0.05 of the truth
+
+*kind: validation; risk class A; gate M5; goals G3, G4*

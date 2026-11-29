@@ -1,0 +1,41 @@
+name: Calibration
+
+# VV-STAT-* with the full numbers of simulated studies (1000 per frequentist model, 200 for the
+# Bayesian one), weekly and on demand; and a check that R still gives the committed reference
+# values (VV-STAT-07's fixtures).
+on:
+  schedule:
+    - cron: "41 2 * * 0"
+  workflow_dispatch:
+
+jobs:
+  calibration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[omics,pipelines,bayes,report]" "vtea-core @ git+https://github.com/winfrees/vtea-python@b2badb09d2595ce529100af7a06ddcf00e8f2799#subdirectory=packages/vtea-core"
+      - run: pip install --no-deps "ibif-napari @ git+https://github.com/CU-IBIF/Napari_Cellpose@c3bde203b66f8aabf362fe9f552a82fe3fe6325d"
+      - run: metaatlas-vv generate vv/truth
+      - run: metaatlas-vv run vv/truth vv/results --strict --only VV-H-02 VV-STAT-01 VV-STAT-02 VV-STAT-03 VV-STAT-04 VV-STAT-05 VV-STAT-06 VV-STAT-07 VV-STAT-08 VV-STAT-09
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: calibration-report
+          path: vv/results/
+
+  r-reference:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y r-base-core r-cran-lme4 r-bioc-limma r-cran-dirmult
+      - run: pip install -e .
+      - run: python scripts/make_stats_fixtures.py
+      - name: R gives the committed reference values
+        run: git diff --exit-code -- src/metaatlas/vv/fixtures/stats/*_r.csv

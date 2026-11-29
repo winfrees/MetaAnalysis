@@ -32,6 +32,8 @@
     metaatlas experiment run STORE EXPERIMENT.yaml [--executor …] [--workers N] [--retries N]
     metaatlas experiment status STORE [NAME]
     metaatlas experiment diff STORE NAME RUN_A RUN_B [--variant V]
+    metaatlas experiment analyse STORE NAME [RUN] [--models propeller dirichlet-multinomial bayesian]
+    metaatlas power feature|composition --n 8 15 30 --effect 0.2 --sd 0.15 [--reps 500] [--model M]
 
 STORE is a folder (the database is catalog.sqlite inside it) or a database URL such as
 postgresql+psycopg://user@host/atlas; with a URL, --store-dir names the folder for object
@@ -185,6 +187,18 @@ def main(argv=None):
     sp.add_argument("a")
     sp.add_argument("b")
     sp.add_argument("--variant", default="base")
+    sp = store(esub.add_parser("analyse", help="fit the statistical models of a run (M5)"))
+    sp.add_argument("name")
+    sp.add_argument("run", nargs="?")
+    sp.add_argument("--models", nargs="+", choices=["propeller", "dirichlet-multinomial", "bayesian"])
+    pw = sub.add_parser("power", help="power of a design by simulation (M5)")
+    pw.add_argument("kind", choices=["feature", "composition"])
+    pw.add_argument("--n", type=int, nargs="+", default=[8, 15, 30], help="donors per group")
+    pw.add_argument("--effect", type=float, required=True, help="log fold change (feature) or logit difference")
+    pw.add_argument("--sd", type=float, required=True, help="donor-to-donor SD on the same scale")
+    pw.add_argument("--reps", type=int, default=500)
+    pw.add_argument("--alpha", type=float, default=0.05)
+    pw.add_argument("--model", default="propeller", choices=["propeller", "dirichlet-multinomial", "bayesian"])
     for sp in list(psub.choices.values()) + list(csub.choices.values()) + list(esub.choices.values()):
         sp.add_argument("--store-dir", help="folder for the cache and results when STORE is a database URL")
 
@@ -197,6 +211,10 @@ def main(argv=None):
 
 
 def _run(a):
+    if a.cmd == "power":
+        from .stats.power import power
+        _out(power(a.kind, a.n, a.effect, a.sd, a.reps, a.alpha, a.model).round(4))
+        return 0
     if a.cmd == "ontology":
         print(json.dumps(Ontologies().snapshot_info(), indent=2))
         return 0
@@ -308,6 +326,12 @@ def _run_experiment(a, cat):
             v = ", ".join(f"{k}: {s['units']} units" for k, s in r["variants"].items())
             print(f"{r['experiment']:28s} {r['run_id']}  release {r['release']:16s} {v}"
                   + (f"  ({len(r['warnings'])} warning(s))" if r["warnings"] else ""))
+        return 0
+    if a.ecmd == "analyse":
+        from .stats import analyse
+        r = analyse(ex.folder(a.name, a.run), models=a.models)
+        print(f"{r['tests']} test(s), {r['warnings']} warning(s), {r['flagged_disagreements']} model disagreement(s); "
+              f"report in {r['folder']}/report.html")
         return 0
     if a.ecmd == "diff":
         d = ex.diff(ex.folder(a.name, a.a), ex.folder(a.name, a.b), a.variant)

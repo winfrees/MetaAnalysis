@@ -47,8 +47,10 @@ def test_spec_validation():
         ExperimentSpec(**base(design={"outcomes": [{"composition": {}}], "contrasts": [["AKI", "NOPE"]]}))
     with pytest.raises(ValueError, match="sweep varies a pipeline"):
         ExperimentSpec(**base(sweep={"steps[0].x": [1]}))
-    with pytest.raises(ValueError, match="M5"):
-        ExperimentSpec(**base(design={"outcomes": [{"spatial": {}}]}))
+    with pytest.raises(ValueError):
+        ExperimentSpec(**base(design={"outcomes": [{"spatial": {"to": "PT"}}]}))   # needs from
+    ok = ExperimentSpec(**base(design={"outcomes": [{"spatial": {"from": "Macrophage", "to": "PT"}}]}))
+    assert ok.design.parsed_outcomes()[0][1].from_ == "Macrophage"
     with pytest.raises(ValueError, match="exactly one"):
         ExperimentSpec(**base(source={}))
     with pytest.raises(ValueError):

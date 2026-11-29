@@ -1,7 +1,7 @@
 # Decisions
 
 Decisions D1 to D7 from [PLAN.md §11](PLAN.md#11-decisions), accepted on 2026-11-28. D8 and D9
-were made while building M1, D10 while building M2, D11 while building M3, D12 while building M4.
+were made while building M1, D10 while building M2, D11 while building M3, D12 while building M4, D13 while building M5.
 A decision is changed only by adding a new entry that replaces it, never by editing an
 accepted one.
 
@@ -19,6 +19,7 @@ accepted one.
 | D10 | The object table format | Fixed core columns in µm, then features named `<objects>: <marker> <stat>`, with a data dictionary; one Parquet file per dataset |
 | D11 | How pipelines run | IBIF napari's own functions, headless; a cache entry per step; one worker for every executor; SLURM through a shared file system |
 | D12 | How experiments group and summarise | A frozen release; groups are the selected cohorts, one per donor; summaries per unit with the cell as the weight, plus per-dataset tables |
+| D13 | How the composition models are fitted | propeller with non-robust limma moderation; DM effects as expected-proportion ratios; the Bayesian spike-and-slab relaxed to sigmoid(10 r) |
 
 ---
 
@@ -228,3 +229,68 @@ voxels) stays in px, labelled, rather than being converted wrongly.
   rather than re-running aggregation.
 - **VV-AGG-03's criterion:** this is an exact binomial test rather than a fixed share. A fixed 98%
   would fail by chance on some seeds, as VV_PLAN now records.
+
+## D13: How the composition models are fitted
+
+**Decision.**
+- **propeller:** follows speckle's transformation and limma's `lmFit` and `eBayes` with
+  `robust = FALSE`. speckle's default is the robust version.
+- **Dirichlet-multinomial:** reports the log ratio of each type's *expected proportion* between
+  groups, with a delta-method interval, rather than the raw coefficient of log α.
+- **Bayesian:** keeps scCODA's structure (a reference type, a spike-and-slab prior, inclusion
+  probabilities, Bayesian FDR). Its relaxation is sigmoid(10 r) instead of sigmoid(50 r), with
+  NUTS at a target acceptance of 0.95, and a divergence warning above 1% of draws.
+
+**Why.**
+- **Non-robust moderation:** it is what the reference comparison (VV-STAT-07) can check exactly
+  against limma.
+- **Expected proportions:** the raw coefficient also moves when only the overall precision
+  changes, so it does not, by itself, say whether a type's share changed. In a test with one
+  planted change, every type's raw coefficient moved by about −0.26.
+- **The softer relaxation:** with sigmoid(50 r), NUTS had about 13% divergent transitions on a
+  30-donor study; with sigmoid(10 r) about 0.2%, at a similar cost per fit.
+
+**Consequences.**
+- **Not a drop-in for scCODA:** the Bayesian model's inclusion probabilities are not numerically
+  scCODA's. Its calibration (VV-STAT-01 and 03) is checked on its own terms.
+- **Robust moderation:** can be added later as an option.
+
+## D15: Calibrated defaults for propeller and the mixed model
+
+**Decision.**
+- **propeller:** limma-style variance moderation is off by default (`moderate: false`) and
+  available as an option.
+- **The feature mixed model:** its Wald statistic is referred to a t distribution with
+  (donors − fixed effects) degrees of freedom, not to the normal.
+
+**Why.** The full-size calibration of VV-STAT-01 (R = 1000 studies per setting) found both too
+liberal at α = 0.05. With the smaller PR-sized runs this was hidden in the wider bands.
+
+| Test | n per group | Before | After |
+|---|---|---|---|
+| propeller, moderated | 8 | 0.070 to 0.082 (5 seeds) | (option only) |
+| propeller, moderated | 15 | 0.056 to 0.069 | (option only) |
+| propeller, unmoderated | 8, 15, 30 | — | 0.033 to 0.063 (3 seeds), mean 0.049 |
+| mixed model, normal reference | 15 | 0.055 to 0.074 | — |
+| mixed model, t (donors − p) | 15 | — | 0.048, 0.053 |
+
+- **Why moderation is too liberal here:** moderation borrows a variance prior from the other
+  types. limma does this across thousands of genes; a composition has five to thirty types. The
+  most variable type, often the rare immune type that is the target, has its variance shrunk
+  towards the others', so its test is too liberal.
+- **Why the normal reference is too liberal:** the group effect is a donor-level term. Its
+  uncertainty is that of about (donors − p) residual degrees of freedom.
+
+**Consequences.**
+- **Matching speckle:** for numerical agreement with speckle/limma results, set
+  `moderate: true`. VV-STAT-07 still checks that option against limma, and VV-STAT-01 reports
+  its null rate (not gated).
+- **The comparison with lme4:** VV-STAT-07 now compares the estimate and its standard error
+  (lme4 gives no p-value; the fixture's p used the normal reference).
+- **Open: the Bayesian model's interval coverage.** The full-size VV-STAT-03 gives 0.88 against
+  the band [0.91, 0.98] for a planted log-α effect of 0.4. The posterior means are about 0.05
+  low. The cause is the scCODA-style prior: one slab scale σ is shared by all types, so the
+  null types shrink the real effect. The relaxation is not the cause; sigmoid(10 r), (20 r) and
+  (30 r) give the same bias. A slab scale per type reduced the bias (mean 0.37) in a small trial
+  of 60 fits, with more divergences. Changing the prior, or accepting a shrinkage criterion, is
+  for the project to decide; the check is left failing until then.

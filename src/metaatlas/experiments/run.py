@@ -146,7 +146,9 @@ class Experiments:
     # ---- run ----------------------------------------------------------------------------
 
     def run(self, plan: ExperimentPlan, executor=None, workers=None, slurm_config=None, retries=0,
-            backoff_seconds=5.0, progress=None) -> dict:
+            backoff_seconds=5.0, progress=None, analyse=True) -> dict:
+        """Run the pipeline variants, aggregate, and (with contrasts and analyse=True) fit the
+        statistical models of M5 into `<run folder>/stats/`."""
         spec = plan.spec
         ex_cfg = dict(spec.executor)
         executor = executor or ex_cfg.get("kind", "serial")
@@ -185,18 +187,23 @@ class Experiments:
             pd.DataFrame([{"dataset": d, "problem": e} for d, e in failed.items()],
                          columns=["dataset", "problem"]).to_csv(out / "failed.csv", index=False)
             store = ObjectStore(v.store_root)
-            comps, feats, dcomps, dfeats = [], [], [], []
+            comps, feats, dcomps, dfeats, spat, dspat = [], [], [], [], [], []
             for i, (kind, o) in enumerate(outcomes):
                 if units.empty:
                     continue
                 if kind == "composition":
                     comps.append(aggregate.composition(store, units, o).assign(outcome=i))
                     dcomps.append(aggregate.composition(store, units, o, level="dataset").assign(outcome=i))
-                else:
+                elif kind == "feature":
                     feats.append(aggregate.feature(store, units, o).assign(outcome=i))
                     dfeats.append(aggregate.feature(store, units, o, level="dataset").assign(outcome=i))
-            for name, parts in (("composition", comps), ("features", feats),
-                                ("dataset_composition", dcomps), ("dataset_features", dfeats)):
+                else:
+                    u, dtab = aggregate.spatial(store, units, o, seed=spec.seed)
+                    spat.append(u.assign(outcome=i))
+                    dspat.append(dtab.assign(outcome=i))
+            for name, parts in (("composition", comps), ("features", feats), ("spatial", spat),
+                                ("dataset_composition", dcomps), ("dataset_features", dfeats),
+                                ("dataset_spatial", dspat)):
                 if parts:
                     pd.concat(parts, ignore_index=True).to_csv(out / f"{name}.csv", index=False)
             summary[v.id] = {"values": v.values, "datasets": len(units), "units": int(units["unit"].nunique()) if len(units) else 0,
@@ -207,6 +214,12 @@ class Experiments:
                   "executor": executor, "warnings": plan.warnings, "estimate": plan.estimate,
                   "seed": spec.seed, "environment": environment(), "metaatlas": __version__,
                   "started": started, "finished": _now(), "folder": str(folder)}
+        if analyse and spec.design.contrasts:
+            from ..stats import analyse as fit_models
+            try:
+                record["statistics"] = fit_models(folder, spec)
+            except ImportError as e:   # an optional model (e.g. Bayesian) whose package is missing
+                record["statistics"] = {"error": str(e)}
         (folder / "run.json").write_text(json.dumps(record, indent=1, default=str) + "\n", encoding="utf-8", newline="\n")
         return record
 

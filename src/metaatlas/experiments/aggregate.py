@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from .spec import Composition, Feature
+from .spec import Composition, Feature, Spatial
 
 UNASSIGNED = "(unassigned)"
 
@@ -68,3 +68,23 @@ def feature(objects_store, units: pd.DataFrame, feat: Feature, level="unit") -> 
         out = out[out["cell_type"].isin(feat.types)]
     out.insert(0, "feature", feat.name)
     return out.reset_index(drop=True)
+
+
+def spatial(objects_store, units: pd.DataFrame, sp: Spatial, seed=0) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Per dataset: neighbourhood enrichment z (stats.spatial); per unit: the mean z of its
+    datasets weighted by their number of `from` cells. Returns (unit table, dataset table)."""
+    from ..stats.spatial import dataset_table
+    rows = []
+    for i, (ds, unit) in enumerate(sorted(zip(units["dataset_id"], units["unit"], strict=True))):
+        frame = objects_store.read(ds)
+        r = dataset_table(frame, sp.from_, sp.to, sp.radius_um, sp.permutations, seed + i, sp.level)
+        rows.append({"unit": ds, "parent_unit": unit, "from": sp.from_, "to": sp.to, "radius_um": sp.radius_um, **r})
+    d = pd.DataFrame(rows)
+    ok = d.dropna(subset=["z"])
+    u = (ok.assign(w=ok["n_from"], wz=ok["z"] * ok["n_from"]).groupby("parent_unit")
+         .agg(z=("wz", "sum"), w=("w", "sum"), n_datasets=("unit", "count")).reset_index())
+    u["z"] = u["z"] / u["w"]
+    u = u.rename(columns={"parent_unit": "unit", "w": "n_from"})
+    u.insert(1, "from", sp.from_)
+    u.insert(2, "to", sp.to)
+    return u, d
