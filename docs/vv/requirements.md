@@ -4,7 +4,7 @@ Generated from `src/metaatlas/vv/requirements.py` (`metaatlas-vv requirements > 
 
 *Verification* compares the tool with an independent calculation of the same thing; *validation* compares it with the synthetic truth or a real-world reference. Risk classes are defined in [VV_PLAN.md](../VV_PLAN.md#1-organisation).
 
-Current milestone: **M5**. Requirements of later milestones are *planned*: listed for traceability, checked when their milestone is built.
+Current milestone: **M6**. Requirements of later milestones are *planned*: listed for traceability, checked when their milestone is built.
 
 | ID | Area | Requirement | Kind | Risk | Gate | Goals | Status |
 |---|---|---|---|---|---|---|---|
@@ -49,10 +49,10 @@ Current milestone: **M5**. Requirements of later milestones are *planned*: liste
 | VV-STAT-08 | Statistics | Model problems are reported | verification | B | M5 | G4 | checked |
 | VV-STAT-09 | Statistics | The composition models are compared correctly | verification | B | M5 | G4 | checked |
 | VV-PIPE-03 | Pipelines | The full chain recovers the truth | validation | A | M5 | G3, G4 | checked |
-| VV-INT-01 | Integration | Cell type mapping is applied exactly | verification | A | M6 | G5 | planned |
-| VV-INT-02 | Integration | The donor × modality table is correct | verification | A | M6 | G5 | planned |
-| VV-INT-03 | Integration | Concordance recovers planted agreement and bias | validation | A | M6 | G5 | planned |
-| VV-INT-04 | Integration | Hierarchy coarsening is consistent | verification | A | M6 | G5 | planned |
+| VV-INT-01 | Integration | Cell type mapping is applied exactly | verification | A | M6 | G5 | checked |
+| VV-INT-02 | Integration | The donor × modality table is correct | verification | A | M6 | G5 | checked |
+| VV-INT-03 | Integration | Concordance recovers planted agreement and bias | validation | A | M6 | G5 | checked |
+| VV-INT-04 | Integration | Hierarchy coarsening is consistent | verification | A | M6 | G5 | checked |
 | VV-GUI-01 | GUI | Each GUI section calls the same API as the CLI | verification | B | M7 | G2 | planned |
 | VV-GUI-02 | GUI | Drill-down opens the right data | verification | A | M7 | G2 | planned |
 | VV-GUI-03 | GUI | Journeys J1 to J7 work end to end | validation | B | M7 | G2 | planned |
@@ -671,7 +671,7 @@ Current milestone: **M5**. Requirements of later milestones are *planned*: liste
 **Acceptance criteria.**
 
 - propeller agrees with limma (lmFit, eBayes): estimates, p-values and the variance prior
-- the mixed model agrees with lme4 (REML): fixed effect and Wald p-value
+- the mixed model agrees with lme4 (REML): fixed effect and its standard error
 - the Dirichlet-multinomial fit agrees with dirmult (α, log-likelihood)
 - Bayesian posterior means from independent chains agree within 2 Monte Carlo SE
 
@@ -720,3 +720,68 @@ Current milestone: **M5**. Requirements of later milestones are *planned*: liste
 - every cell type's proportion within 0.05 of the truth
 
 *kind: validation; risk class A; gate M5; goals G3, G4*
+
+## VV-INT-01: Cell type mapping is applied exactly
+
+**Requirement.** Every object's label shall be mapped to the atlas hierarchy exactly as the mapping table says, and every unmapped label shall be listed with its reason.
+
+**Feature.** integrate.hierarchy (Hierarchy, build_mappings, apply); labels.csv
+
+**Method.** Test: tier S3 of the synthetic atlas (snRNA-seq subtype, coarse and artefact labels; imaging phenotypes); each object's label read from the raw files and mapped with a plain dictionary.
+
+**Acceptance criteria.**
+
+- every object's atlas type equals the mapping table (100%)
+- labels.csv counts every (source, label) of every dataset exactly
+- unmapped labels are listed with their reasons
+- a coarse label maps to the parent node, and subtypes to one atlas type
+- a node without a valid CL term, and an unmapped label without a reason, are refused
+
+*kind: verification; risk class A; gate M6; goals G5*
+
+## VV-INT-02: The donor × modality table is correct
+
+**Requirement.** Every value of the donor × modality table shall equal an independent calculation, and a missing modality shall be NA, never 0.
+
+**Feature.** integrate.run (Integrations.tables): donor_table.csv, missingness.csv
+
+**Method.** Test: the table recomputed from the raw object files (csv module, anndata) and the truth's dataset list.
+
+**Acceptance criteria.**
+
+- every cell equals the independent calculation
+- a missing modality is NA, never 0
+- missingness.csv says why: no dataset, or excluded (QC)
+
+*kind: verification; risk class A; gate M6; goals G5*
+
+## VV-INT-03: Concordance recovers planted agreement and bias
+
+**Requirement.** Cross-modal concordance shall recover the planted dissociation bias and the expected agreement.
+
+**Feature.** integrate.concordance (Lin's CCC, Bland–Altman)
+
+**Method.** Test: tier S3 with planted per-type dissociation efficiencies; the planted bias per node from the truth's expected proportions; the expected CCC from the truth with each donor's sampling variance, checked against the mean CCC over replicate draws.
+
+**Acceptance criteria.**
+
+- estimated Bland–Altman bias within 0.02 of the planted dissociation bias, every node
+- the direction of every planted bias of at least 0.01 is recovered
+- CCC within 0.05 of its expected value (mean over replicate draws), every node
+
+*kind: validation; risk class A; gate M6; goals G5*
+
+## VV-INT-04: Hierarchy coarsening is consistent
+
+**Requirement.** Proportions at a parent node shall equal the sum of its children's, for every donor and modality.
+
+**Feature.** integrate.run (proportions at every depth)
+
+**Method.** Test: proportions.csv summed over children at every depth; the truth's expected proportions likewise.
+
+**Acceptance criteria.**
+
+- proportions (and counts) at a parent equal the sums of its children's, for every donor and modality
+- the truth's expected snRNA-seq proportions coarsen the same way
+
+*kind: verification; risk class A; gate M6; goals G5*

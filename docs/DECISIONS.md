@@ -294,3 +294,33 @@ liberal at α = 0.05. With the smaller PR-sized runs this was hidden in the wide
   (30 r) give the same bias. A slab scale per type reduced the bias (mean 0.37) in a small trial
   of 60 fits, with more divergences. Changing the prior, or accepting a shrinkage criterion, is
   for the project to decide; the check is left failing until then.
+
+## D14: How modalities are put together
+
+**Decision.**
+- **Totals:** unmapped objects (labels mapped to nothing, or with no mapping) are left out of a
+  donor's totals, and are counted in `labels.csv`.
+- **Unresolved labels:** an object mapped to an inner node (a coarse label such as "Immune") stays
+  at that node at deeper levels, marked unresolved. It is never split among the children.
+- **Missing and zero:** a modality a donor lacks is NA. A cell type a donor's measured modality
+  has no cells of is 0. `missingness.csv` gives the reason for each NA (no dataset, excluded by
+  QC, no mapped objects).
+- **The source:** for AnnData and SpatialData, `cell_type_source` names the obs column
+  (`anndata:cell_type`), so two annotations of one dataset map separately. The adapters' version
+  is 2.
+- **VV-INT-03's expected CCC:** this is Lin's CCC computed from the truth's expected proportions,
+  with each donor's multinomial sampling variance added. It is checked against the mean CCC over
+  replicate draws, since a single atlas's CCC has a sampling error larger than 0.05 for rare
+  types.
+
+**Why.**
+- **Unmapped objects:** a doublet is not a cell type; counting it would bias every proportion.
+- **No splitting:** splitting coarse labels by the other children's shares would invent
+  information. Unresolved nodes keep parent-level comparisons exact.
+- **Missing is not zero:** a 0 for "not measured" is the commonest error in merged atlas tables.
+
+**Consequences.**
+- **Leaf comparisons:** for a modality with coarse labels they are biased, by design, and the
+  report shows it (the "Immune" row at depth 2). Compare such types at the parent level.
+- **Old object tables:** AnnData tables ingested before this change are read again on the next
+  ingest.

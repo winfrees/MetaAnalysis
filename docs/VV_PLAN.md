@@ -196,7 +196,7 @@ calibration workflow runs the full numbers.
 |---|---|---|---|---|
 | VV-INT-01 | Cell type mapping is applied exactly | verification | A | Mapped labels equal the mapping table (100%); unmapped labels listed with reasons |
 | VV-INT-02 | The donor × modality table is correct | verification | A | Every cell equals the independent calculation; missing modality is NA, never 0 |
-| VV-INT-03 | Concordance recovers planted agreement and bias | validation | A | On S3: estimated Bland–Altman bias within 0.02 of the planted dissociation bias; CCC within 0.05 of its expected value |
+| VV-INT-03 | Concordance recovers planted agreement and bias | validation | A | On S3: estimated Bland–Altman bias within 0.02 of the planted dissociation bias; CCC within 0.05 of its expected value (the CCC of the truth's expected proportions with each donor's sampling variance; the mean CCC over replicate draws is compared, decision D14) |
 | VV-INT-04 | Hierarchy coarsening is consistent | verification | A | Proportions at a parent equal the sum of its children's, for every donor |
 
 ### GUI and usability (VV-GUI, VV-UX)

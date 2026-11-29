@@ -1,6 +1,7 @@
 """`metaatlas-vv`: the verification and validation suite.
 
-    metaatlas-vv generate vv/truth [--quick] [--seed N]   the synthetic atlas (truth)
+    metaatlas-vv generate vv/truth [--quick] [--seed N] [--omics]   the synthetic atlas (truth);
+                                                       --omics adds tier S3 (snRNA-seq AnnData)
     metaatlas-vv run vv/truth vv/results [--only ID ...] [--limits FILE] [--db URL] [--strict]
     metaatlas-vv report vv/results                         report.html + report.md
     metaatlas-vv all vv [--quick] [--strict] [--db URL]    generate + run + report
@@ -30,6 +31,7 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("generate")
     g.add_argument("truth")
+    g.add_argument("--omics", action="store_true", help="add tier S3: snRNA-seq AnnData files (needs anndata)")
     r = sub.add_parser("run")
     r.add_argument("truth")
     r.add_argument("results")
@@ -75,6 +77,10 @@ def main(argv=None):
     if args.cmd == "generate":
         info = generate(args.truth, spec())
         print(f"synthetic atlas written to {args.truth}: {info['counts']}")
+        if args.omics:
+            from .synth import omics
+            s3 = omics.add(args.truth)
+            print(f"tier S3: {s3['datasets']} snRNA-seq dataset(s), {s3['nuclei']} nuclei")
         return 0
     truth = Path(args.truth) if args.cmd == "run" else Path(args.folder) / "truth"
     results = Path(args.results) if args.cmd == "run" else Path(args.folder) / "results"

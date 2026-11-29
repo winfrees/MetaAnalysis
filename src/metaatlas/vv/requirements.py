@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-CURRENT_MILESTONE = "M5"
+CURRENT_MILESTONE = "M6"
 MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8")
 
 # Acceptance limits. Names are stable: they are what --limits overrides.
@@ -28,6 +28,7 @@ LIMITS = {
     "bayes_warmup": 300,         # NUTS warm-up and samples per Bayesian fit in calibration
     "bayes_samples": 600,
     "pipe03_donors": 6,          # donors per group in the rendered atlas of VV-PIPE-03
+    "int03_reps": 500,           # replicate snRNA-seq and imaging draws for the expected CCC (VV-INT-03)
 }
 
 
@@ -422,14 +423,47 @@ REQUIREMENTS += [
       "cells, measurements and phenotype rules.",
       ("objects found per dataset within 10% of the truth", "every cell type's proportion within 0.05 of the truth"),
       "validation", "A", "M5", ("G3", "G4"), "pipe03_chain", needs=("ibif-napari", "vtea-core")),
+    R("VV-INT-01", "Integration", "Cell type mapping is applied exactly",
+      "Every object's label shall be mapped to the atlas hierarchy exactly as the mapping table says, and every "
+      "unmapped label shall be listed with its reason.",
+      "integrate.hierarchy (Hierarchy, build_mappings, apply); labels.csv",
+      "Test: tier S3 of the synthetic atlas (snRNA-seq subtype, coarse and artefact labels; imaging phenotypes); "
+      "each object's label read from the raw files and mapped with a plain dictionary.",
+      ("every object's atlas type equals the mapping table (100%)",
+       "labels.csv counts every (source, label) of every dataset exactly",
+       "unmapped labels are listed with their reasons",
+       "a coarse label maps to the parent node, and subtypes to one atlas type",
+       "a node without a valid CL term, and an unmapped label without a reason, are refused"),
+      "verification", "A", "M6", ("G5",), "int01_mapping", needs=("anndata",)),
+    R("VV-INT-02", "Integration", "The donor × modality table is correct",
+      "Every value of the donor × modality table shall equal an independent calculation, and a missing modality "
+      "shall be NA, never 0.",
+      "integrate.run (Integrations.tables): donor_table.csv, missingness.csv",
+      "Test: the table recomputed from the raw object files (csv module, anndata) and the truth's dataset list.",
+      ("every cell equals the independent calculation", "a missing modality is NA, never 0",
+       "missingness.csv says why: no dataset, or excluded (QC)"),
+      "verification", "A", "M6", ("G5",), "int02_donor_table", needs=("anndata",)),
+    R("VV-INT-03", "Integration", "Concordance recovers planted agreement and bias",
+      "Cross-modal concordance shall recover the planted dissociation bias and the expected agreement.",
+      "integrate.concordance (Lin's CCC, Bland–Altman)",
+      "Test: tier S3 with planted per-type dissociation efficiencies; the planted bias per node from the truth's "
+      "expected proportions; the expected CCC from the truth with each donor's sampling variance, checked against "
+      "the mean CCC over replicate draws.",
+      ("estimated Bland–Altman bias within 0.02 of the planted dissociation bias, every node",
+       "the direction of every planted bias of at least 0.01 is recovered",
+       "CCC within 0.05 of its expected value (mean over replicate draws), every node"),
+      "validation", "A", "M6", ("G5",), "int03_concordance", needs=("anndata",)),
+    R("VV-INT-04", "Integration", "Hierarchy coarsening is consistent",
+      "Proportions at a parent node shall equal the sum of its children's, for every donor and modality.",
+      "integrate.run (proportions at every depth)",
+      "Test: proportions.csv summed over children at every depth; the truth's expected proportions likewise.",
+      ("proportions (and counts) at a parent equal the sums of its children's, for every donor and modality",
+       "the truth's expected snRNA-seq proportions coarsen the same way"),
+      "verification", "A", "M6", ("G5",), "int04_coarsening", needs=("anndata",)),
 ]
 
 # Planned requirements of later milestones (VV_PLAN §3): listed for traceability.
 _PLANNED = [
-    ("VV-INT-01", "Integration", "Cell type mapping is applied exactly", "verification", "A", "M6", ("G5",)),
-    ("VV-INT-02", "Integration", "The donor × modality table is correct", "verification", "A", "M6", ("G5",)),
-    ("VV-INT-03", "Integration", "Concordance recovers planted agreement and bias", "validation", "A", "M6", ("G5",)),
-    ("VV-INT-04", "Integration", "Hierarchy coarsening is consistent", "verification", "A", "M6", ("G5",)),
     ("VV-GUI-01", "GUI", "Each GUI section calls the same API as the CLI", "verification", "B", "M7", ("G2",)),
     ("VV-GUI-02", "GUI", "Drill-down opens the right data", "verification", "A", "M7", ("G2",)),
     ("VV-GUI-03", "GUI", "Journeys J1 to J7 work end to end", "validation", "B", "M7", ("G2",)),
