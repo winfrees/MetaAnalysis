@@ -41,7 +41,8 @@ def sha256(path):
 
 
 def parse_obo(path, prefix):
-    """Terms with the ontology's own prefix: (id, label, obsolete, replaced_by, parents)."""
+    """Terms with the ontology's own prefix: (id, label, obsolete, replaced_by, is_a parents,
+    part_of parents). Anatomy needs part_of: the glomerulus is part of the renal cortex."""
     version = ""
     terms, term = [], None
     with open(path, encoding="utf-8") as f:
@@ -52,7 +53,7 @@ def parse_obo(path, prefix):
             if line.startswith("["):
                 if term:
                     terms.append(term)
-                term = {"parents": []} if line == "[Term]" else None
+                term = {"parents": [], "part_of": []} if line == "[Term]" else None
                 continue
             if term is None or ": " not in line:
                 continue
@@ -69,14 +70,18 @@ def parse_obo(path, prefix):
                 parent = value.split(" ! ")[0].split(" {")[0].strip()
                 if parent.startswith(prefix + ":"):
                     term["parents"].append(parent)
+            elif key == "relationship" and value.startswith("part_of "):
+                parent = value[len("part_of "):].split(" ! ")[0].split(" {")[0].strip()
+                if parent.startswith(prefix + ":"):
+                    term["part_of"].append(parent)
     if term:
         terms.append(term)
     rows = [
         (t["id"], t.get("label", ""), "1" if t.get("obsolete") else "0", t.get("replaced_by", ""),
-         "|".join(sorted(t["parents"])))
+         "|".join(sorted(t["parents"])), "|".join(sorted(set(t["part_of"]))))
         for t in terms if t.get("id", "").startswith(prefix + ":")
     ]
-    return version, sorted(rows), ("id", "label", "obsolete", "replaced_by", "parents")
+    return version, sorted(rows), ("id", "label", "obsolete", "replaced_by", "parents", "part_of")
 
 
 def parse_hgnc(path):

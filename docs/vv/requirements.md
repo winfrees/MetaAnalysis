@@ -4,7 +4,7 @@ Generated from `src/metaatlas/vv/requirements.py` (`metaatlas-vv requirements > 
 
 *Verification* compares the tool with an independent calculation of the same thing; *validation* compares it with the synthetic truth or a real-world reference. Risk classes are defined in [VV_PLAN.md](../VV_PLAN.md#1-organisation).
 
-Current milestone: **M3**. Requirements of later milestones are *planned*: listed for traceability, checked when their milestone is built.
+Current milestone: **M4**. Requirements of later milestones are *planned*: listed for traceability, checked when their milestone is built.
 
 | ID | Area | Requirement | Kind | Risk | Gate | Goals | Status |
 |---|---|---|---|---|---|---|---|
@@ -32,14 +32,14 @@ Current milestone: **M3**. Requirements of later milestones are *planned*: liste
 | VV-EXEC-03 | Execution | Executors give the same results | verification | A | M3 | G3 | checked |
 | VV-EXEC-04 | Execution | Runs are reproducible | verification | A | M3 | G6 | checked |
 | VV-EXEC-05 | Execution | Provenance is complete | verification | A | M3 | G6 | checked |
+| VV-EXP-01 | Experiments | The plan selects exactly the right datasets | verification | A | M4 | G3 | checked |
+| VV-EXP-02 | Experiments | Sweeps expand correctly | verification | B | M4 | G3 | checked |
+| VV-EXP-03 | Experiments | Batch confounding is detected | verification | A | M4 | G4 | checked |
+| VV-AGG-01 | Aggregation | Donor-level aggregation is exact | verification | A | M4 | G4 | checked |
+| VV-AGG-02 | Aggregation | Each object is attributed to the right donor, specimen and region | verification | A | M4 | G2, G4 | checked |
+| VV-AGG-03 | Aggregation | Aggregation recovers the truth | validation | A | M4 | G4 | checked |
 | VV-H-02 | Harness | The suite's statistical metrics are correct | verification | A | M5 | G7 | planned |
 | VV-PIPE-03 | Pipelines | The full chain recovers the truth | validation | A | M5 | G3, G4 | planned |
-| VV-EXP-01 | Experiments | The plan selects exactly the right datasets | verification | A | M4 | G3 | planned |
-| VV-EXP-02 | Experiments | Sweeps expand correctly | verification | B | M4 | G3 | planned |
-| VV-EXP-03 | Experiments | Batch confounding is detected | verification | A | M4 | G4 | planned |
-| VV-AGG-01 | Aggregation | Donor-level aggregation is exact | verification | A | M4 | G4 | planned |
-| VV-AGG-02 | Aggregation | Each object is attributed to the right donor, specimen and region | verification | A | M4 | G2, G4 | planned |
-| VV-AGG-03 | Aggregation | Aggregation recovers the truth (oracle back-end) | validation | A | M4 | G4 | planned |
 | VV-STAT-01 | Statistics | Type I error is controlled under the null | validation | A | M5 | G4 | planned |
 | VV-STAT-02 | Statistics | No pseudo-replication | validation | A | M5 | G4 | planned |
 | VV-STAT-03 | Statistics | Confidence and credible intervals have nominal coverage | validation | A | M5 | G4 | planned |
@@ -70,8 +70,8 @@ Current milestone: **M3**. Requirements of later milestones are *planned*: liste
 |---|---|
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-PERF-01 |
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-UX-01 |
-| G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-PIPE-03, VV-EXP-01, VV-EXP-02, VV-PERF-03 |
-| G4 Sound comparisons | VV-PIPE-03, VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PERF-02 |
+| G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
+| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-PIPE-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PERF-02 |
 | G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02 |
@@ -400,13 +400,13 @@ Current milestone: **M3**. Requirements of later milestones are *planned*: liste
 
 **Feature.** Atomic cache entries; resume
 
-**Method.** Test: exec02_trials runs on a local process pool, each killed (SIGKILL, whole process group) once a random number of its steps were cached, plus a random pause of up to 50 ms; then resumed.
+**Method.** Test: runs on a local process pool, each killed (SIGKILL, whole process group) once a random number of its steps were cached, plus a random pause of up to 20 ms, then resumed; trials continue until exec02_trials kills have landed part-way through a run (at most three times as many trials).
 
 **Acceptance criteria.**
 
 - resumed runs give results identical to an uninterrupted run
 - no partial cache entry is ever read (every entry matches its checksums)
-- at least 80% of the trials were killed part-way through the run
+- enough trials were killed part-way through the run
 
 *kind: verification; risk class B; gate M3; goals G3*
 
@@ -455,3 +455,100 @@ Current milestone: **M3**. Requirements of later milestones are *planned*: liste
 - every result is re-created exactly from its provenance record alone
 
 *kind: verification; risk class A; gate M3; goals G6*
+
+## VV-EXP-01: The plan selects exactly the right datasets
+
+**Requirement.** An experiment shall use exactly the datasets its selection describes (cohorts, modality, region with everything under it, QC, condition), and leave out donors in several groups and datasets without an object table, with the reason.
+
+**Feature.** Experiment selection (experiments/select.py)
+
+**Method.** Test: exp01_selections random selections over the synthetic atlas compared with an independent evaluation from the manifest, the generator's truth and the UBERON snapshot file.
+
+**Acceptance criteria.**
+
+- every selection gives exactly the independently computed datasets
+- datasets of a donor in two of the groups are left out, with the reason
+- datasets without an object table are left out of an ingested-objects experiment, with the reason
+
+*kind: verification; risk class A; gate M4; goals G3*
+
+## VV-EXP-02: Sweeps expand correctly
+
+**Requirement.** A sweep shall give one pipeline variant per combination of its values, differing from the pipeline exactly there; shared steps shall be computed once.
+
+**Feature.** Experiment sweeps
+
+**Method.** Test: 3 expansion distances × 2 minimum sizes on the pipeline atlas; invalid sweep paths.
+
+**Acceptance criteria.**
+
+- one variant per combination of the swept values
+- each variant differs from the pipeline exactly at the swept values, with its own hash
+- sweep paths that do not exist or are not computational are refused
+- steps the variants share are computed once (segmentation: datasets × min_size values)
+- the plan counts a shared step once
+- every variant ran, and larger expansions give larger cells
+
+*kind: verification; risk class B; gate M4; goals G3*
+
+## VV-EXP-03: Batch confounding is detected
+
+**Requirement.** The plan shall warn when a batch variable is confounded with the groups (Cramér's V ≥ 0.5) and not when it is not (V ≤ 0.1).
+
+**Feature.** Confounding check (experiments/select.py)
+
+**Method.** Test: Cramér's V against an independent calculation; planted designs with V = 1, 0.5, 0.1 and 0; a synthetic atlas with every cohort at its own site.
+
+**Acceptance criteria.**
+
+- Cramér's V equals an independent calculation (100 random designs)
+- confounding is flagged at V ≥ 0.5 and not at V ≤ 0.1
+- an atlas with every cohort at its own site gets a confounding warning in the plan
+
+*kind: verification; risk class A; gate M4; goals G4*
+
+## VV-AGG-01: Donor-level aggregation is exact
+
+**Requirement.** Counts, proportions and feature statistics per donor and type shall equal an independent calculation from the object tables.
+
+**Feature.** Aggregation (experiments/aggregate.py, DuckDB)
+
+**Method.** Test: the synthetic atlas's 23 000 objects read with the csv module and summed in plain Python.
+
+**Acceptance criteria.**
+
+- composition: every value equals the independent calculation (counts exact, rel. 1e-12)
+- feature by type: every value equals the independent calculation (counts exact, rel. 1e-12)
+- feature, all cells: every value equals the independent calculation (counts exact, rel. 1e-12)
+- one design row per donor, with its group
+
+*kind: verification; risk class A; gate M4; goals G4*
+
+## VV-AGG-02: Each object is attributed to the right donor, specimen and region
+
+**Requirement.** Every object shall be counted once, in its own donor, specimen, region and dataset.
+
+**Feature.** Aggregation units
+
+**Method.** Test: totals per unit at each level against the generator's dataset → donor / specimen / region mapping; object IDs repeat across datasets.
+
+**Acceptance criteria.**
+
+- every object is counted in the right donor, specimen, region and dataset
+- each object is counted exactly once at every level
+
+*kind: verification; risk class A; gate M4; goals G2, G4*
+
+## VV-AGG-03: Aggregation recovers the truth
+
+**Requirement.** Donor-level proportions shall agree with the donors' true proportions within sampling error.
+
+**Feature.** Aggregation; the synthetic atlas's planted composition
+
+**Method.** Test: each donor × type proportion against the true (Dirichlet-drawn) proportion and its 99% binomial sampling interval; the number outside is compared with the 1% expected by chance (exact binomial tail; a fixed share such as 98% would fail by chance on some seeds).
+
+**Acceptance criteria.**
+
+- no more donor × type proportions outside their 99% sampling interval than chance allows
+
+*kind: validation; risk class A; gate M4; goals G4*

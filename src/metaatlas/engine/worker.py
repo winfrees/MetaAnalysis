@@ -23,7 +23,7 @@ import numpy as np
 from ..objects import ObjectStore
 from ..pipelines.adapters import StepContext
 from ..pipelines.adapters import adapter as get_adapter
-from ..pipelines.spec import PipelineSpec
+from ..pipelines.spec import PipelineSpec, digest
 from .cache import Cache
 from .plan import DatasetTask, environment
 
@@ -67,7 +67,8 @@ def run_step(task: DatasetTask, step, cache: Cache, executor: str) -> dict:
     record = {
         "key": step.key, "run_id": task.run_id, "executor": executor,
         "pipeline": {"name": spec.name, "version": spec.version, "hash": spec.hash(), "spec": task.spec},
-        "step": {"index": step.index, "name": step.name, "spec": spec.steps[step.index]},
+        "step": {"index": step.index, "name": step.name, "spec": spec.steps[step.index],
+                 "digest": digest({"adapter": spec.adapter, "step": spec.steps[step.index]})},
         "adapter": {"name": spec.adapter, "versions": adapter.versions()},
         "dataset": task.dataset, "channels": task.channels, "roles": task.roles,
         "inputs": {"image": {"path": task.image_path, "axes": task.image_axes,
@@ -114,14 +115,19 @@ def reproduce(cache_root, key) -> dict:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def run_task(task: DatasetTask, executor="serial") -> dict:
-    """Run a dataset's steps (skipping cached ones) and write its object table."""
+def run_task(task: DatasetTask, executor="serial", cancel: Path | None = None) -> dict:
+    """Run a dataset's steps (skipping cached ones) and write its object table. If the file
+    `cancel` appears, the task stops before its next step (status "cancelled")."""
     cache = Cache(task.cache_root)
     spec = PipelineSpec(**task.spec)
     out = {"dataset": task.dataset["id"], "run_id": task.run_id, "executor": executor, "steps": [],
            "started": _now(), "status": "ok", "error": None, "rows": None, "host": socket.gethostname()}
     try:
         for step in task.steps:
+            if cancel is not None and cancel.exists():
+                out["status"] = "cancelled"
+                out["finished"] = _now()
+                return out
             if cache.has(step.key):
                 out["steps"].append({"name": step.name, "key": step.key, "status": "cached"})
                 continue
@@ -148,8 +154,9 @@ def run_task(task: DatasetTask, executor="serial") -> dict:
 
 def run_task_file(path, executor="local") -> dict:
     task = DatasetTask.from_json(Path(path).read_text(encoding="utf-8"))
-    result = run_task(task, executor)
-    write_result(Path(path).parent.parent / "results", task.dataset["id"], result)
+    run_dir = Path(path).parent.parent
+    result = run_task(task, executor, cancel=run_dir / "CANCEL")
+    write_result(run_dir / "results", task.dataset["id"], result)
     return result
 
 

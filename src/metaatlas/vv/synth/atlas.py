@@ -78,6 +78,9 @@ class AtlasSpec:
     concentration: float = 60.0   # Dirichlet concentration of donor proportions
     max_specimens: int = 2
     file_bytes: int = 2048
+    cells_per_dataset: tuple[int, int] = (120, 360)   # objects per imaging dataset (M4)
+    cell_sigma: float = 0.25                          # log-normal spread of a cell's marker intensity
+    donor_sigma: float = 0.10                         # log-normal donor effect on each marker
 
     def to_json(self):
         d = asdict(self)
@@ -108,8 +111,11 @@ def generate(folder, spec: AtlasSpec | None = None) -> dict:
     (man / "data").mkdir(parents=True, exist_ok=True)
     truth.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(spec.seed)
+    # object tables draw from their own stream, so adding them leaves the catalogue unchanged
+    orng = np.random.default_rng([spec.seed, 1])
     onto = Ontologies()
     types = list(CELL_TYPES)
+    feature_truth, dataset_truth, n_objects = [], [], 0
 
     donors, specimens, regions, datasets, files, channels, true_props = [], [], [], [], [], [], []
     n_sites = len(spec.sites)
@@ -126,6 +132,7 @@ def generate(folder, spec: AtlasSpec | None = None) -> dict:
             band = "90+" if age >= 90 else AGE_BANDS[(age - 20) // 10]
             egfr = float(np.clip(rng.normal({"REF": 95, "AKI": 50, "CKD": 35}.get(c.id, 70), 15), 5, 140))
             p = rng.dirichlet(spec.concentration * mean)
+            donor_effect = {m: float(np.exp(orng.normal(0, spec.donor_sigma))) for m in BASE}
             donors.append((did, site, sex, band, c.diagnosis, c.id, round(egfr, 1)))
             true_props.append((did, c.id, *[float(x) for x in p]))
             for s in range(int(rng.integers(1, spec.max_specimens + 1))):
@@ -143,12 +150,23 @@ def generate(folder, spec: AtlasSpec | None = None) -> dict:
                         datasets.append((dsid, spid, rid, mod, qc, vz, vxy, vxy, site, f"run-{int(rng.integers(1, 5))}"))
                         fname = f"data/{dsid}.bin"
                         (man / fname).write_bytes(rng.bytes(spec.file_bytes))
-                        files.append((dsid, fname, "raw"))
+                        files.append((dsid, fname, "raw", ""))
+                        dataset_truth.append((dsid, did, spid, rid, REGIONS[rname], c.id, mod, qc, site))
                         if imaging:
+                            names = []
                             for idx, reagent in enumerate(_panel_for(rng)):
                                 gene = reagent[3]
                                 hgnc = onto.gene_symbol(gene) if gene else None
                                 channels.append((dsid, idx, gene or reagent[0], reagent[0], hgnc))
+                                names.append(gene or reagent[0])
+                            table = _objects(orng, spec, p, names, donor_effect, site, c.id, vz is not None)
+                            tname = f"data/{dsid}.objects.csv"
+                            table.to_csv(man / tname, index=False, lineterminator="\n", float_format="%.6g")
+                            files.append((dsid, tname, "table", "ibif-table"))
+                            n_objects += len(table)
+            for t_ in types:
+                for m in BASE:
+                    feature_truth.append((did, c.id, site, t_, m, expected_mean(t_, m, donor_effect[m], site, c.id, spec)))
 
     cohort_rows = [(c.id, c.name, "", "") for c in spec.cohorts]
     cohort_rows.append(("LOW-EGFR", "eGFR below 45", "", "cov.egfr < 45"))
@@ -160,7 +178,7 @@ def generate(folder, spec: AtlasSpec | None = None) -> dict:
     _write_csv(man / "regions.csv", ["id", "specimen", "uberon", "defined_by"], regions)
     _write_csv(man / "datasets.csv", ["id", "specimen", "region", "modality", "qc", "voxel_z_um",
                                       "voxel_y_um", "voxel_x_um", "batch.site", "batch.run"], datasets)
-    _write_csv(man / "files.csv", ["dataset", "path", "role"], files)
+    _write_csv(man / "files.csv", ["dataset", "path", "role", "format"], files)
     _write_csv(man / "reagents.csv", ["id", "type", "name", "clone", "rrid", "chebi"],
                [(r[0], r[1], r[2], r[4], r[5] if r[5] and r[5].startswith("RRID") else None,
                  r[5] if r[5] and r[5].startswith("CHEBI") else None) for r in PANEL])
@@ -168,12 +186,68 @@ def generate(folder, spec: AtlasSpec | None = None) -> dict:
     with open(folder / "rrid_cache.tsv", "w", encoding="utf-8", newline="\n") as f:
         f.write("rrid\tname\n" + "".join(f"{r[5]}\t{r[2]}\n" for r in PANEL if r[5].startswith("RRID")))
     _write_csv(truth / "donors.csv", ["donor", "cohort", *types], true_props)
+    _write_csv(truth / "features.csv", ["donor", "cohort", "site", "cell_type", "marker", "expected_mean"], feature_truth)
+    _write_csv(truth / "datasets.csv", ["dataset", "donor", "specimen", "region", "uberon", "cohort", "modality", "qc", "site"],
+               dataset_truth)
     info = {"spec": spec.to_json(), "cell_types": CELL_TYPES, "regions": REGIONS,
             "counts": {"donors": len(donors), "specimens": len(specimens), "regions": len(regions),
                        "datasets": len(datasets), "files": len(files), "channels": len(channels),
-                       "reagents": len(PANEL), "cohorts": len(cohort_rows)}}
+                       "reagents": len(PANEL), "cohorts": len(cohort_rows), "objects": n_objects},
+            "planted": {"composition": "AKI: macrophages x1.5 vs reference (cohort means)",
+                        "feature": f"AKI macrophages: CD68 x{AKI_CD68}", "batch": f"{BATCH_SITE}: CD68 x{BATCH_CD68}"}}
     (truth / "atlas.json").write_text(json.dumps(info, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     return info
+
+
+# Marker intensity of each cell type (a.u.); other types get the marker's background
+BASE = {"DAPI": {"*": 1000.0}, "LRP2": {"PT": 900.0, "*": 120.0}, "NPHS1": {"Podocyte": 850.0, "*": 100.0},
+        "CD68": {"Macrophage": 800.0, "*": 110.0}, "CD3E": {"T cell": 750.0, "*": 100.0},
+        "PECAM1": {"Endothelial": 700.0, "*": 120.0}}
+AKI_CD68 = 1.2      # planted cohort effect: AKI macrophages express 20% more CD68
+BATCH_SITE, BATCH_CD68 = "SITE-B", 1.1   # planted batch effect: CD68 10% brighter at SITE-B
+
+
+def _multiplier(cell_type, marker, donor_effect, site, cohort):
+    m = donor_effect
+    if marker == "CD68":
+        if site == BATCH_SITE:
+            m *= BATCH_CD68
+        if cohort == "AKI" and cell_type == "Macrophage":
+            m *= AKI_CD68
+    return m
+
+
+def expected_mean(cell_type, marker, donor_effect, site, cohort, spec):
+    """The expected mean intensity of a marker in a donor's cells of one type (log-normal)."""
+    base = BASE[marker].get(cell_type, BASE[marker]["*"])
+    return base * _multiplier(cell_type, marker, donor_effect, site, cohort) * float(np.exp(spec.cell_sigma ** 2 / 2))
+
+
+def _objects(rng, spec, p, channel_names, donor_effect, site, cohort, three_d):
+    """A typed object table in IBIF napari's format: cells drawn from the donor's proportions."""
+    import pandas as pd
+    types = list(CELL_TYPES)
+    n = int(rng.integers(spec.cells_per_dataset[0], spec.cells_per_dataset[1] + 1))
+    counts = rng.multinomial(n, p)
+    labels = np.repeat(np.arange(len(types)), counts)
+    rng.shuffle(labels)
+    cell_types = [types[i] for i in labels]
+    cols = {"label": np.arange(1, n + 1)}
+    size = rng.lognormal(np.log(600.0 if three_d else 90.0), 0.3, n)
+    cols["volume (µm³)" if three_d else "area (µm²)"] = size
+    if three_d:
+        cols["centroid Z (µm)"] = rng.uniform(0, 20, n)
+    cols["centroid Y (µm)"] = rng.uniform(0, 500, n)
+    cols["centroid X (µm)"] = rng.uniform(0, 500, n)
+    for name in channel_names:
+        marker = "CD3E" if name.startswith("CD3") else name
+        if marker not in BASE:
+            continue
+        base = np.array([BASE[marker].get(t, BASE[marker]["*"]) * _multiplier(t, marker, donor_effect[marker], site, cohort)
+                         for t in cell_types])
+        cols[f"{name} mean"] = base * np.exp(rng.normal(0, spec.cell_sigma, n))
+    cols["phenotype"] = cell_types
+    return pd.DataFrame(cols)
 
 
 def _panel_for(rng):

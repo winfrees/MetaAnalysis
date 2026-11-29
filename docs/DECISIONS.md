@@ -1,7 +1,7 @@
 # Decisions
 
 Decisions D1 to D7 from [PLAN.md §11](PLAN.md#11-decisions), accepted on 2026-11-28. D8 and D9
-were made while building M1, D10 while building M2, D11 while building M3.
+were made while building M1, D10 while building M2, D11 while building M3, D12 while building M4.
 A decision is changed only by adding a new entry that replaces it, never by editing an
 accepted one.
 
@@ -18,6 +18,7 @@ accepted one.
 | D9 | Which ontologies are bundled | CL, UBERON and HGNC snapshots; other identifiers format-checked unless a snapshot is loaded |
 | D10 | The object table format | Fixed core columns in µm, then features named `<objects>: <marker> <stat>`, with a data dictionary; one Parquet file per dataset |
 | D11 | How pipelines run | IBIF napari's own functions, headless; a cache entry per step; one worker for every executor; SLURM through a shared file system |
+| D12 | How experiments group and summarise | A frozen release; groups are the selected cohorts, one per donor; summaries per unit with the cell as the weight, plus per-dataset tables |
 
 ---
 
@@ -199,3 +200,31 @@ voxels) stays in px, labelled, rather than being converted wrongly.
 - **Reproduction:** a result can be re-created from its provenance record alone (VV-EXEC-05).
 - **SLURM:** needs a shared file system. Submitting over SSH from a laptop, and the IBIF GPU
   server, are later work.
+
+## D12: How experiments group and summarise
+
+**Decision.**
+- **Releases:** an experiment always reads a frozen release.
+- **Groups:** the groups are the selected cohorts, and a donor in none or in more than one is left
+  out, with the reason.
+- **Units:** objects are summarised per unit (donor by default; specimen, region or dataset).
+  Compositions have explicit zero counts. Feature statistics are over all of a unit's cells, so a
+  dataset with more cells counts for more. Each summary is also kept per dataset.
+- **Confounding:** checked with Cramér's V between the groups and each batch variable, flagged at
+  0.5 by default.
+- **Regions:** selected with everything within them, by `is_a` or `part_of`.
+
+**Why.**
+- **Releases:** results can be traced to the catalogue as it was, and re-runs compare like with like.
+- **Groups:** a donor in two groups would be counted twice, or fall between two contrasts, so it is
+  excluded with a clear reason rather than assigned silently.
+- **The donor as the unit:** this guards against pseudo-replication (PLAN §6). The per-dataset
+  tables keep what the mixed models of M5 need for datasets nested in donors.
+- **`part_of` for regions:** anatomy is mostly `part_of`; following only `is_a` would miss the
+  glomeruli of a cortex selection.
+
+**Consequences.**
+- **Fixed with the design:** the summaries are fixed by the design, so statistics in M5 read files
+  rather than re-running aggregation.
+- **VV-AGG-03's criterion:** this is an exact binomial test rather than a fixed share. A fixed 98%
+  would fail by chance on some seeds, as VV_PLAN now records.

@@ -14,9 +14,11 @@ MODULES = {"vtea-core": "vtea_core", "ibif-napari": "ibif_napari", "anndata": "a
 
 
 def _missing(req):
-    """The optional tools a requirement needs that are not installed here."""
+    """The optional tools (or the POSIX platform) a requirement needs that are not here."""
     import importlib.util
-    return [n for n in req.needs if importlib.util.find_spec(MODULES.get(n, n)) is None]
+    import os
+    return [n for n in req.needs if (os.name != "posix" if n == "posix"
+                                     else importlib.util.find_spec(MODULES.get(n, n)) is None)]
 
 
 @pytest.mark.req(*[r.id for r in gated() if not r.planned])

@@ -73,6 +73,17 @@ time. The truth is computed from the scene's labels and image with NumPy
 (`vv/synth/objects.py`). VV-IO-03 needs anndata (`pip install -e ".[omics]"`) and is NOT RUN
 without it.
 
+## The experiment checks (M4)
+
+The synthetic atlas's imaging datasets carry typed object tables, in IBIF napari's format, about
+23 000 objects in all. Cells are drawn from each donor's true proportions (`truth/donors.csv`), and
+marker intensities from per-type levels with donor and site effects (`truth/features.csv`).
+- **VV-EXP-01 and VV-AGG-01 to 03:** check selection and aggregation against the CSV files read
+  with the `csv` module, `truth/datasets.csv` and the UBERON snapshot file.
+- **VV-EXP-02:** sweeps the pipeline atlas of M3.
+- **VV-EXP-03:** plants designs with a known Cramér's V, and generates a second, fully confounded
+  atlas.
+
 ## The pipeline checks (M3)
 
 VV-PIPE-* and VV-EXEC-* run on a small atlas made at run time: six imaging datasets (the
@@ -83,7 +94,7 @@ requirements are NOT RUN, which `--strict` counts as a failure. The V&V workflow
 at pinned commits.
 
 - **VV-EXEC-02 (kill and resume):** kills a local run once a random number of its steps are
-  cached. It needs POSIX process groups.
+  cached, and keeps trying until enough kills land part-way. It needs POSIX process groups.
 - **VV-EXEC-03 (executors):** runs SLURM through a stand-in `sbatch` / `squeue`
   (`metaatlas.vv.fake_slurm`), which needs bash.
 

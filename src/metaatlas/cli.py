@@ -26,7 +26,12 @@
     metaatlas pipeline try STORE NAME[@V] DATASET ...            run a few datasets here, now
     metaatlas pipeline runs STORE
     metaatlas pipeline reproduce STORE KEY                       re-run a step from its provenance
+    metaatlas pipeline cancel STORE RUN_ID
     metaatlas cache verify STORE | cache gc STORE
+    metaatlas experiment plan STORE EXPERIMENT.yaml [--csv FILE]       selection, groups, confounding, cost
+    metaatlas experiment run STORE EXPERIMENT.yaml [--executor …] [--workers N] [--retries N]
+    metaatlas experiment status STORE [NAME]
+    metaatlas experiment diff STORE NAME RUN_A RUN_B [--variant V]
 
 STORE is a folder (the database is catalog.sqlite inside it) or a database URL such as
 postgresql+psycopg://user@host/atlas; with a URL, --store-dir names the folder for object
@@ -156,11 +161,31 @@ def main(argv=None):
     store(psub.add_parser("runs"))
     sp = store(psub.add_parser("reproduce"))
     sp.add_argument("key")
+    sp = store(psub.add_parser("cancel", help="stop a running run before each dataset's next step"))
+    sp.add_argument("run_id")
     cache = sub.add_parser("cache", help="the pipeline result cache")
     csub = cache.add_subparsers(dest="ccmd", required=True)
     store(csub.add_parser("verify"))
     store(csub.add_parser("gc", help="remove entries no run record refers to"))
-    for sp in list(psub.choices.values()) + list(csub.choices.values()):
+    exp = sub.add_parser("experiment", help="comparison experiments across cohorts (M4)")
+    esub = exp.add_subparsers(dest="ecmd", required=True)
+    sp = store(esub.add_parser("plan"))
+    sp.add_argument("spec")
+    sp.add_argument("--csv", help="write every dataset with why it is or is not used")
+    sp = store(esub.add_parser("run"))
+    sp.add_argument("spec")
+    sp.add_argument("--executor", choices=["serial", "local", "slurm"])
+    sp.add_argument("--workers", type=int)
+    sp.add_argument("--slurm-config")
+    sp.add_argument("--retries", type=int, default=0)
+    sp = store(esub.add_parser("status"))
+    sp.add_argument("name", nargs="?")
+    sp = store(esub.add_parser("diff"))
+    sp.add_argument("name")
+    sp.add_argument("a")
+    sp.add_argument("b")
+    sp.add_argument("--variant", default="base")
+    for sp in list(psub.choices.values()) + list(csub.choices.values()) + list(esub.choices.values()):
         sp.add_argument("--store-dir", help="folder for the cache and results when STORE is a database URL")
 
     a = p.parse_args(argv)
@@ -180,6 +205,8 @@ def _run(a):
             return _run_objects(a, cat)
         if a.cmd in ("pipeline", "cache"):
             return _run_pipeline(a, cat)
+        if a.cmd == "experiment":
+            return _run_experiment(a, cat)
         return _run_catalog(a, cat)
 
 
@@ -222,6 +249,10 @@ def _run_pipeline(a, cat):
                 print(f"{r['run_id']}  {r['pipeline']:28s} {r['executor']:7s} ok {r['summary']['ok']:4d} "
                       f"failed {r['summary']['failed']:3d}  excluded {len(r['excluded'])}")
             return 0
+        if a.pcmd == "cancel":
+            eng.cancel(a.run_id)
+            print(f"asked run {a.run_id} to stop")
+            return 0
         if a.pcmd == "reproduce":
             r = reproduce(eng.cache.root, a.key)
             print(f"{a.key[:16]}: {'reproduced exactly' if r['match'] else 'DIFFERENT outputs'}")
@@ -253,6 +284,39 @@ def _run_pipeline(a, cat):
     except (StepError, FileNotFoundError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+
+
+def _run_experiment(a, cat):
+    from .experiments import Experiments, load
+    ex = Experiments(cat)
+    if a.ecmd in ("plan", "run"):
+        plan = ex.plan(load(a.spec))
+        print(plan.summary())
+        if a.ecmd == "plan":
+            if a.csv:
+                plan.selection.datasets.to_csv(a.csv, index=False)
+                print(f"datasets written to {a.csv}")
+            _out(plan.selection.confounding.drop(columns=["table"]))
+            return 0
+        run = ex.run(plan, a.executor, a.workers, a.slurm_config, a.retries)
+        for vid, s in run["variants"].items():
+            print(f"{vid}: {s['datasets']} dataset(s), {s['units']} unit(s), {s['failed']} failed {s['values'] or ''}")
+        print(f"results in {run['folder']}")
+        return 1 if any(s["failed"] for s in run["variants"].values()) else 0
+    if a.ecmd == "status":
+        for r in ex.runs(a.name):
+            v = ", ".join(f"{k}: {s['units']} units" for k, s in r["variants"].items())
+            print(f"{r['experiment']:28s} {r['run_id']}  release {r['release']:16s} {v}"
+                  + (f"  ({len(r['warnings'])} warning(s))" if r["warnings"] else ""))
+        return 0
+    if a.ecmd == "diff":
+        d = ex.diff(ex.folder(a.name, a.a), ex.folder(a.name, a.b), a.variant)
+        for name, table in d.items():
+            print(f"== {name}: {len(table)} change(s)")
+            if len(table):
+                _out(table)
+        return 0
+    return 1
 
 
 def _option(text):

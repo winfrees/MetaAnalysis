@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-CURRENT_MILESTONE = "M3"
+CURRENT_MILESTONE = "M4"
 MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8")
 
 # Acceptance limits. Names are stable: they are what --limits overrides.
@@ -19,6 +19,8 @@ LIMITS = {
     "cat03_changed_rows": 3,     # rows changed for the versioning check
     "cat04_files": 10,           # files corrupted one at a time
     "exec02_trials": 5,          # runs killed at a random moment and resumed
+    "exp01_selections": 50,      # random experiment selections compared with the independent evaluation
+    "agg03_tail": 0.001,         # VV-AGG-03 fails if that many pairs outside their 99% interval is this unlikely
 }
 
 
@@ -243,19 +245,20 @@ REQUIREMENTS += [
       "A run killed at any moment shall resume to results identical to an uninterrupted run, and no "
       "partial result shall ever be used.",
       "Atomic cache entries; resume",
-      "Test: exec02_trials runs on a local process pool, each killed (SIGKILL, whole process group) once "
-      "a random number of its steps were cached, plus a random pause of up to 50 ms; then resumed.",
+      "Test: runs on a local process pool, each killed (SIGKILL, whole process group) once a random "
+      "number of its steps were cached, plus a random pause of up to 20 ms, then resumed; trials continue "
+      "until exec02_trials kills have landed part-way through a run (at most three times as many trials).",
       ("resumed runs give results identical to an uninterrupted run",
        "no partial cache entry is ever read (every entry matches its checksums)",
-       "at least 80% of the trials were killed part-way through the run"),
-      "verification", "B", "M3", ("G3",), "exec02_resume", needs=("ibif-napari",)),
+       "enough trials were killed part-way through the run"),
+      "verification", "B", "M3", ("G3",), "exec02_resume", needs=("ibif-napari", "posix")),
     R("VV-EXEC-03", "Execution", "Executors give the same results",
       "Serial, local-pool and SLURM execution shall give identical results.",
       "Executors (engine/executors.py)",
       "Test: the same run in three fresh stores, serial, on a 2-worker pool, and as a SLURM array job "
       "through a stand-in sbatch / squeue.",
       ("every executor runs every dataset", "serial, local and SLURM (fake) give identical outputs"),
-      "verification", "A", "M3", ("G3",), "exec03_executors", needs=("ibif-napari",)),
+      "verification", "A", "M3", ("G3",), "exec03_executors", needs=("ibif-napari", "posix")),
     R("VV-EXEC-04", "Execution", "Runs are reproducible",
       "The same pipeline on the same data shall give byte-identical outputs.",
       "Engine; deterministic output files",
@@ -274,16 +277,72 @@ REQUIREMENTS += [
       "verification", "A", "M3", ("G6",), "exec05_provenance", needs=("ibif-napari",)),
 ]
 
+REQUIREMENTS += [
+    R("VV-EXP-01", "Experiments", "The plan selects exactly the right datasets",
+      "An experiment shall use exactly the datasets its selection describes (cohorts, modality, region "
+      "with everything under it, QC, condition), and leave out donors in several groups and datasets "
+      "without an object table, with the reason.",
+      "Experiment selection (experiments/select.py)",
+      "Test: exp01_selections random selections over the synthetic atlas compared with an independent "
+      "evaluation from the manifest, the generator's truth and the UBERON snapshot file.",
+      ("every selection gives exactly the independently computed datasets",
+       "datasets of a donor in two of the groups are left out, with the reason",
+       "datasets without an object table are left out of an ingested-objects experiment, with the reason"),
+      "verification", "A", "M4", ("G3",), "exp01_selection"),
+    R("VV-EXP-02", "Experiments", "Sweeps expand correctly",
+      "A sweep shall give one pipeline variant per combination of its values, differing from the pipeline "
+      "exactly there; shared steps shall be computed once.",
+      "Experiment sweeps",
+      "Test: 3 expansion distances × 2 minimum sizes on the pipeline atlas; invalid sweep paths.",
+      ("one variant per combination of the swept values",
+       "each variant differs from the pipeline exactly at the swept values, with its own hash",
+       "sweep paths that do not exist or are not computational are refused",
+       "steps the variants share are computed once (segmentation: datasets × min_size values)",
+       "the plan counts a shared step once",
+       "every variant ran, and larger expansions give larger cells"),
+      "verification", "B", "M4", ("G3",), "exp02_sweeps", needs=("ibif-napari",)),
+    R("VV-EXP-03", "Experiments", "Batch confounding is detected",
+      "The plan shall warn when a batch variable is confounded with the groups (Cramér's V ≥ 0.5) and not "
+      "when it is not (V ≤ 0.1).",
+      "Confounding check (experiments/select.py)",
+      "Test: Cramér's V against an independent calculation; planted designs with V = 1, 0.5, 0.1 and 0; "
+      "a synthetic atlas with every cohort at its own site.",
+      ("Cramér's V equals an independent calculation (100 random designs)",
+       "confounding is flagged at V ≥ 0.5 and not at V ≤ 0.1",
+       "an atlas with every cohort at its own site gets a confounding warning in the plan"),
+      "verification", "A", "M4", ("G4",), "exp03_confounding"),
+    R("VV-AGG-01", "Aggregation", "Donor-level aggregation is exact",
+      "Counts, proportions and feature statistics per donor and type shall equal an independent "
+      "calculation from the object tables.",
+      "Aggregation (experiments/aggregate.py, DuckDB)",
+      "Test: the synthetic atlas's 23 000 objects read with the csv module and summed in plain Python.",
+      ("composition: every value equals the independent calculation (counts exact, rel. 1e-12)",
+       "feature by type: every value equals the independent calculation (counts exact, rel. 1e-12)",
+       "feature, all cells: every value equals the independent calculation (counts exact, rel. 1e-12)",
+       "one design row per donor, with its group"),
+      "verification", "A", "M4", ("G4",), "agg01_exact"),
+    R("VV-AGG-02", "Aggregation", "Each object is attributed to the right donor, specimen and region",
+      "Every object shall be counted once, in its own donor, specimen, region and dataset.",
+      "Aggregation units",
+      "Test: totals per unit at each level against the generator's dataset → donor / specimen / region "
+      "mapping; object IDs repeat across datasets.",
+      ("every object is counted in the right donor, specimen, region and dataset",
+       "each object is counted exactly once at every level"),
+      "verification", "A", "M4", ("G2", "G4"), "agg02_attribution"),
+    R("VV-AGG-03", "Aggregation", "Aggregation recovers the truth",
+      "Donor-level proportions shall agree with the donors' true proportions within sampling error.",
+      "Aggregation; the synthetic atlas's planted composition",
+      "Test: each donor × type proportion against the true (Dirichlet-drawn) proportion and its 99% "
+      "binomial sampling interval; the number outside is compared with the 1% expected by chance (exact "
+      "binomial tail; a fixed share such as 98% would fail by chance on some seeds).",
+      ("no more donor × type proportions outside their 99% sampling interval than chance allows",),
+      "validation", "A", "M4", ("G4",), "agg03_truth"),
+]
+
 # Planned requirements of later milestones (VV_PLAN §3): listed for traceability.
 _PLANNED = [
     ("VV-H-02", "Harness", "The suite's statistical metrics are correct", "verification", "A", "M5", ("G7",)),
     ("VV-PIPE-03", "Pipelines", "The full chain recovers the truth", "validation", "A", "M5", ("G3", "G4")),
-    ("VV-EXP-01", "Experiments", "The plan selects exactly the right datasets", "verification", "A", "M4", ("G3",)),
-    ("VV-EXP-02", "Experiments", "Sweeps expand correctly", "verification", "B", "M4", ("G3",)),
-    ("VV-EXP-03", "Experiments", "Batch confounding is detected", "verification", "A", "M4", ("G4",)),
-    ("VV-AGG-01", "Aggregation", "Donor-level aggregation is exact", "verification", "A", "M4", ("G4",)),
-    ("VV-AGG-02", "Aggregation", "Each object is attributed to the right donor, specimen and region", "verification", "A", "M4", ("G2", "G4")),
-    ("VV-AGG-03", "Aggregation", "Aggregation recovers the truth (oracle back-end)", "validation", "A", "M4", ("G4",)),
     *[(f"VV-STAT-0{i}", "Statistics", t, k, "A" if i != 8 else "B", "M5", ("G4",)) for i, t, k in (
         (1, "Type I error is controlled under the null", "validation"),
         (2, "No pseudo-replication", "validation"),

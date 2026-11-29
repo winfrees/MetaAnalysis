@@ -502,6 +502,17 @@ gives the same tables as running it in napari, within the stated tolerances.
 
 **Exit:** J4 runs end to end from the CLI on the synthetic atlas and on the pilot cohorts.
 
+**Status (2026-11-29):** M4.1 to M4.7 done; the V&V gate passes on SQLite and PostgreSQL
+(`docs/experiments.md`).
+- **J4 on the synthetic atlas:** runs end to end from the CLI. Its imaging datasets now carry typed
+  object tables drawn from each donor's true composition, with a planted cohort effect and a
+  planted batch effect on CD68 for M5.
+- **Region selection:** follows UBERON `part_of` as well as `is_a`. The bundled snapshots were
+  rebuilt from the same release files to include it.
+- **M4.3:** priority, retries with backoff, cancellation and resume are built.
+- **Spatial outcomes:** these come with M5 (they need U4).
+- **Still open:** the pilot-cohort part of the exit waits on M0.3.
+
 ### M5: Statistics and reporting (0.5, ~6 weeks)
 
 | Task | Description |

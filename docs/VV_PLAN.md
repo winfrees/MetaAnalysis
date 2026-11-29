@@ -168,7 +168,7 @@ is repeated over R independently simulated atlases.
 | VV-EXP-03 | Batch confounding is detected | verification | A | Warning given when Cramér's V(site, cohort) ≥ 0.5 in planted designs, and not given when it is ≤ 0.1 |
 | VV-AGG-01 | Donor-level aggregation is exact | verification | A | Counts, proportions and weighted means per donor equal an independent NumPy calculation (to 1e-12) |
 | VV-AGG-02 | Each object is attributed to the right donor, specimen and region | verification | A | 100% on S1 with deliberately interleaved dataset IDs |
-| VV-AGG-03 | Aggregation recovers the truth (oracle back-end) | validation | A | Donor proportions within the multinomial sampling 99% interval for ≥ 98% of donor × type pairs |
+| VV-AGG-03 | Aggregation recovers the truth (oracle back-end) | validation | A | Donor proportions within their 99% sampling interval, with no more outside than chance allows: the exact binomial probability of that many outside (each with probability 1%) is ≥ 0.001. *Changed in M4 from "≥ 98% of pairs", which fails by chance on about 6% of seeds with 270 pairs and 12% with 120.* |
 
 ### Statistics (VV-STAT)
 
