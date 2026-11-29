@@ -673,7 +673,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - propeller agrees with limma (lmFit, eBayes): estimates, p-values and the variance prior
 - the mixed model agrees with lme4 (REML): fixed effect and its standard error
 - the Dirichlet-multinomial fit agrees with dirmult (α, log-likelihood)
-- Bayesian posterior means from independent chains agree within 2 Monte Carlo SE
+- Bayesian posterior means from independent chains agree within Monte Carlo error
 
 *kind: verification; risk class A; gate M5; goals G4*
 

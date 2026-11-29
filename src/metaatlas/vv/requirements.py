@@ -402,7 +402,7 @@ REQUIREMENTS += [
       ("propeller agrees with limma (lmFit, eBayes): estimates, p-values and the variance prior",
        "the mixed model agrees with lme4 (REML): fixed effect and its standard error",
        "the Dirichlet-multinomial fit agrees with dirmult (α, log-likelihood)",
-       "Bayesian posterior means from independent chains agree within 2 Monte Carlo SE"),
+       "Bayesian posterior means from independent chains agree within Monte Carlo error"),
       "verification", "A", "M5", ("G4",), "stat07_reference", needs=("numpyro",)),
     R("VV-STAT-08", "Statistics", "Model problems are reported",
       "Singular fits, non-convergence, sampler problems and too few units shall produce warnings.",

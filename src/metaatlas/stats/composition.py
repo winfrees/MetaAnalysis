@@ -308,10 +308,12 @@ def bayesian(counts: pd.DataFrame, design: Design, a: str, b: str, reference: st
                 "proportion_ratio": float(pa[t] / pb[t]) if pb[t] > 0 else np.nan, "model": "bayesian",
                 "scale": f"log ratio of Dirichlet α relative to {reference}", "warnings": "; ".join(warn)}
         if k == ref:
-            rows.append({**base, "estimate": 0.0, "ci_low": 0.0, "ci_high": 0.0, "inclusion_probability": np.nan,
+            rows.append({**base, "estimate": 0.0, "posterior_sd": 0.0, "ci_low": 0.0, "ci_high": 0.0,
+                         "inclusion_probability": np.nan,
                          "credible": False, "reference": True, "r_hat": np.nan, "ess": np.nan})
             continue
-        rows.append({**base, "estimate": float(flat[:, j].mean()), "ci_low": float(lo[j]), "ci_high": float(hi[j]),
+        rows.append({**base, "estimate": float(flat[:, j].mean()), "posterior_sd": float(flat[:, j].std(ddof=1)),
+                     "ci_low": float(lo[j]), "ci_high": float(hi[j]),
                      "inclusion_probability": float(incl[j]), "credible": bool(credible[j]), "reference": False,
                      "r_hat": float(rhat[j]), "ess": float(ess[j])})
         j += 1

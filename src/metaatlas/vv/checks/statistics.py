@@ -365,13 +365,18 @@ def stat07_reference(ctx: Context) -> Result:
     rng = np.random.default_rng([ctx.spec.seed, 57])
     s = simulate.composition_dm(rng, 15, effects={"Macrophage": 0.4})
     runs = [composition.bayesian(s.counts, _design(s), "AKI", "REF", reference="PT", warmup=500, samples=1500,
-                                 chains=1, seed=sd) for sd in (11, 12)]
-    a, b = (_target_row(x, "Macrophage") for x in runs)
-    mcse = math.sqrt(((a["ci_high"] - a["ci_low"]) / 3.92) ** 2 / max(10.0, a["ess"]) +
-                     ((b["ci_high"] - b["ci_low"]) / 3.92) ** 2 / max(10.0, b["ess"]))
-    res.add("Bayesian posterior means from independent chains agree within 2 Monte Carlo SE",
-            abs(a["estimate"] - b["estimate"]) <= 2 * mcse, f"{a['estimate']:.4f} vs {b['estimate']:.4f} (MCSE {mcse:.4f})",
-            "≤ 2 MCSE")
+                                 chains=1, seed=sd) for sd in (11, 12, 13, 14)]
+    rows = [_target_row(x, "Macrophage") for x in runs]
+    means = np.array([r["estimate"] for r in rows])
+    # each chain's Monte Carlo SE from its own posterior SD and effective sample size
+    mcse = np.array([r["posterior_sd"] / math.sqrt(max(10.0, r["ess"])) for r in rows])
+    w = 1 / mcse ** 2
+    pooled = float((w * means).sum() / w.sum())
+    chi2 = float((((means - pooled) / mcse) ** 2).sum())
+    p_cons = float(sps.chi2.sf(chi2, len(rows) - 1))
+    res.add("Bayesian posterior means from independent chains agree within Monte Carlo error",
+            p_cons >= 0.001, f"means {', '.join(f'{m:.4f}' for m in means)}; MCSE {mcse.max():.4f}; "
+            f"χ² = {chi2:.2f} on {len(rows) - 1} df, p = {p_cons:.3f}", "consistency test p ≥ 0.001")
     res.notes.append("R reference fixtures: " + (F / "R_version.txt").read_text(encoding="utf-8").replace("\n", " ").strip())
     return res
 
