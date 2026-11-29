@@ -47,6 +47,8 @@ proposed as extension **E3**, after E2 (Visium import and deconvolution) and E1.
 | Is a 10 µm slab the right match for thick 3D cytometry volumes? | **Selectable; volumes are usually about 50 µm thick** | Slab thickness is a setting per dataset. The default is the whole volume (usually about 50 µm). A Visium-matched slab (10 µm), or a stack of slabs each its own window, are options (§2A). Thickness is recorded with every window, and windows of different thickness are not compared without saying so |
 | Are any Visium sections adjacent to imaged or Xenium sections? | **They may be; make it selectable** | A selectable **adjacent-section mode** (E3.11): where the curator links a Visium section to an adjacent imaging or Xenium section, they are registered and compared spot by spot, beside the per-donor comparison |
 | Should metaatlas run deconvolution itself, and with which reference? | **As part of a workflow / pipeline** | Deconvolution is a **pipeline step** (E2.5). Its method, settings and single-cell **reference** are inputs of the pipeline spec, so they are versioned and hashed with it. Results made elsewhere can still be imported (E3.2). The default reference is the atlas's snRNA-seq at the deepest level of the hierarchy (E2, §0) |
+| Gene programmes in the niche features? | **Yes** (2026-11-29) | Niches are described by composition **and** gene-programme scores where a modality measures RNA (§2B). Transfer to imaging, which has no transcriptome, uses composition alone, and says which niches it cannot tell apart |
+| Past what section distance is spot-by-spot comparison refused? | **User-definable** (2026-11-29) | The adjacent-section mode (E3.11) has two user-set limits, recorded with every result: a **flag** distance and a **refuse** distance |
 
 ## 1. What a user does (journey J11)
 
@@ -105,9 +107,25 @@ proposed as extension **E3**, after E2 (Visium import and deconvolution) and E1.
 
 ### 2B. The niche definition
 
-- **Features:** the composition vector at a chosen hierarchy depth. This is the one currency
-  all modalities share; marker genes and protein panels differ between them. Optionally, for
-  Visium, a few expression programmes too.
+- **Features (§0):** two parts.
+  - **The composition vector** at a chosen hierarchy depth. This is the one currency all
+    modalities share.
+  - **Gene-programme scores**, where a modality measures RNA: Visium spots, and Xenium windows
+    when the programme's genes are on the panel (E1.13; a programme with too few of its genes
+    on a panel is NA there, not 0). Programmes are gene sets with weights:
+    - **found:** learnt from the atlas's snRNA-seq (for example NMF on pseudobulk per donor and
+      type);
+    - **curated:** for example injury or fibrosis signatures;
+    - **imported.**
+
+    Each programme is a versioned record, like the hierarchy.
+- **Clustering with both parts:** composition and the programme scores together, each part
+  scaled so neither dominates. The weight of the programmes is a setting, recorded with the
+  niche version.
+- **Transfer to imaging,** which has no transcriptome, uses composition alone. Niches that
+  differ only in their programmes (the same cells, a different state, such as injured or not)
+  cannot be told apart there. They are merged into a **composition-equivalent group** for
+  imaging, and the group is reported as such, never silently split.
 - **Clustering:** k-means or a Gaussian mixture on Visium spot compositions. A centred
   log-ratio transform is used, with a pseudocount. The number of types is chosen by stability
   across resamples and by the curator.
@@ -149,7 +167,7 @@ proposed as extension **E3**, after E2 (Visium import and deconvolution) and E1.
 |---|---|
 | E3.1 | Window engine (`metaatlas.integrate.neighbourhoods`): spot-matched discs, cylinders and slabs on a lattice or around cells. Composition at any hierarchy depth, with edge handling. DuckDB over object tables, so millions of cells are windowed in chunks |
 | E3.2 | Visium spots as neighbourhoods: composition from deconvolution, run as a pipeline step (E2.5) or imported, per method and reference; spot transcriptomes from the expression store |
-| E3.3 | Niche definition: features and transform; clustering with stability-based choice of k; naming; versioned niche records in the catalogue; optional joint definition |
+| E3.3 | Niche definition: composition and gene-programme scores (programmes as versioned records: found from the atlas snRNA-seq, curated, or imported), with their transform and weighting; clustering with stability-based choice of k; naming; versioned niche records in the catalogue; optional joint definition |
 | E3.4 | Niche transfer to imaging and Xenium windows (nearest centroid with confidence, unassigned windows), and mapping of imported IBIF napari neighbourhood types to atlas niches (a mapping table, as for labels) |
 | E3.5 | Optional deconvolution-bias correction from M6 concordance, reported with and without |
 | E3.6 | Niche abundance in the donor × modality table; niche concordance between modality pairs |
@@ -157,7 +175,7 @@ proposed as extension **E3**, after E2 (Visium import and deconvolution) and E1.
 | E3.8 | GUI, in Integration → Neighbourhoods:<ul><li>niche composition heatmap and marker genes;</li><li>niche maps on the Visium H&E and on imaging / Xenium cells;</li><li>niche proportions per donor, with drill-down to spots and windows;</li><li>concordance views.</li></ul>Each view is a plot specification with an endpoint and a contract case |
 | E3.9 | Synthetic truth: planted niches (§4) |
 | E3.10 | V&V VV-NBH-* (§4); user guide section; web-readiness note |
-| E3.11 | **Adjacent sections (selectable).**<ul><li>**Linking:** the curator links a Visium section to an adjacent imaging or Xenium section of the same specimen (manifest field: the adjacent dataset and the distance between sections).</li><li>**Registration:** H&E or DAPI, affine then optional non-rigid, using IBIF napari's registration, or a transform imported from it.</li><li>**Per spot:** each spot gets the composition of the cells under its footprint in the adjacent section. Spot-by-spot comparisons then come beside the per-donor ones: per-spot concordance, and the agreement of niche types.</li><li>**Uncertainty:** registration error and section distance are recorded; spots near an edge or a large residual are flagged.</li></ul> |
+| E3.11 | **Adjacent sections (selectable).**<ul><li>**Linking:** the curator links a Visium section to an adjacent imaging or Xenium section of the same specimen (manifest field: the adjacent dataset and the distance between sections).</li><li>**Registration:** H&E or DAPI, affine then optional non-rigid, using IBIF napari's registration, or a transform imported from it.</li><li>**Per spot:** each spot gets the composition of the cells under its footprint in the adjacent section. Spot-by-spot comparisons then come beside the per-donor ones: per-spot concordance, and the agreement of niche types.</li><li>**Uncertainty:** registration error and section distance are recorded; spots near an edge or a large residual are flagged.</li><li>**User-definable limits (§0):** a *flag* distance, beyond which the comparison is shown with a warning, and a *refuse* distance, beyond which no spot-by-spot comparison is made and only the per-donor comparison remains. They are set per study (with defaults to be agreed from the first data), stored with the adjacent-section link, and recorded with every result.</li></ul> |
 
 ## 4. Verification & validation
 
@@ -188,6 +206,8 @@ layouts:
 | VV-NBH-09 | verification | The GUI views keep their web path | As VV-GUI-04 |
 | VV-NBH-10 | validation | Adjacent-section mode | Synthetic adjacent sections (the same layout, a known shift and warp, and a known change between sections): registration residual ≤ 1 spot radius / 4; per-spot composition recovered within sampling error; niche agreement per spot ≥ 85 % away from niche borders |
 | VV-NBH-11 | validation | Slab thickness | For synthetic 50 µm volumes, niche abundance from the whole volume and from 10 µm slabs both recover the truth; the reported difference matches the expected effect of thickness on rare types |
+| VV-NBH-12 | validation | Gene programmes in niches | Synthetic niches that share a composition but differ in a planted programme (injured against healthy PT): found as two niches in Visium and Xenium, merged into one composition-equivalent group in imaging and reported as such; a programme with too few of its genes on a panel is NA there |
+| VV-NBH-13 | verification | User-defined distance limits | Adjacent pairs below the flag distance are compared; between flag and refuse, compared with a warning; beyond refuse, not compared spot by spot; the limits used are recorded with each result |
 
 ## 5. Dependencies and order
 
@@ -203,13 +223,13 @@ layouts:
 
 ## 6. Open questions
 
-- **Expression programmes in the niche features:** should Visium niches use gene programmes
-  (beyond composition), with the transfer to imaging relying on composition alone?
-- **Adjacent-section distance:** past what distance between sections should spot-by-spot
-  comparison be refused, rather than flagged?
+- **Default distance limits:** the flag and refuse distances for adjacent sections are
+  user-defined (§0). What should the shipped defaults be, until the first real data suggest
+  values?
 
 (Answered on 2026-11-29 and recorded in §0: the joint definition as default; slab thickness;
-adjacent sections; deconvolution as a pipeline step.)
+adjacent sections and their user-defined distance limits; deconvolution as a pipeline step;
+gene programmes in the niche features.)
 
 ## References
 

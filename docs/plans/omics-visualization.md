@@ -24,6 +24,7 @@ It is proposed as extension **E2**, after M7, and shares the expression store wi
 |---|---|---|
 | Which deconvolution methods first? | **ENIGMA, cell2location and RCTD** (confirmed 2026-11-29) | These three come first (§4, E2.5) |
 | The default deconvolution reference | **The atlas's snRNA-seq, at the deepest level of the hierarchy** (2026-11-29) | The default pipelines build their reference from the atlas's snRNA-seq datasets of the experiment's release, annotated at the hierarchy's leaves (E2.10). Proportions at coarser levels are sums over the hierarchy, so they stay consistent with every other modality (VV-INT-04) |
+| A scRNA-seq reference where the atlas has one? | **Yes** (2026-11-29) | Where the atlas has scRNA-seq for the hierarchy's types, a **scRNA-seq reference** is offered beside the default snRNA-seq one (E2.10). It captures whole-cell RNA, as Visium spots do. A pipeline can run with both, and the agreement view shows where they differ |
 | Should metaatlas run deconvolution, and with which reference? | **As part of a workflow / pipeline** (2026-11-29) | Deconvolution is a **pipeline step** (E2.5). The method, its settings and the single-cell reference are inputs of the pipeline spec, so they are versioned and hashed, and an experiment can sweep over methods or references. Results made elsewhere can still be imported |
 | Integration with spot-based data | **Neighbourhood-based integration with Visium** (2026-11-29) | A plan of its own, E3 (`neighbourhood-integration.md`); E2 provides the Visium import and deconvolution it builds on |
 
@@ -107,8 +108,9 @@ endpoint, contract case and web-readiness note, as for every M7 view.
     hierarchy depth to deconvolve into, plus any reference-building settings (genes, minimum
     cells per type). **The default is the atlas's snRNA-seq at the deepest level of the
     hierarchy** (§0): the snRNA-seq datasets of the experiment's release that passed QC, with
-    their labels mapped through the atlas hierarchy to its leaves. Another selection or depth
-    is a setting of the pipeline;
+    their labels mapped through the atlas hierarchy to its leaves. **A scRNA-seq reference** is
+    offered where the atlas has scRNA-seq (§0). Another selection or depth is a setting of the
+    pipeline;
   - **the environment:** cell2location is Python and wants a GPU; RCTD (spacexr) and ENIGMA
     are R packages. They run through the `external-command` adapter, in a pinned container or
     conda environment, on the local machine, the facility server or SLURM.
@@ -153,7 +155,7 @@ endpoint, contract case and web-readiness note, as for every M7 view.
 | E2.3 | Single-cell QC views per dataset, with the curator's thresholds |
 | E2.4 | Visium geometry and image in the catalogue and adapter (positions in µm, scale factors, in-tissue); image tiles endpoint; the spot map |
 | E2.5 | **Deconvolution as pipeline steps:** ENIGMA, cell2location and RCTD as `external-command` steps with pinned environments. The reference is defined in the pipeline spec (catalogue selection, annotation, depth, settings) and hashed into the cache key. Runs locally, on the server or on SLURM. Import of external results with declared method and reference. Mapping to the hierarchy; composition maps; spot-based and bulk proportions in M6 integration |
-| E2.10 | **Reference building:** a pipeline step that builds a deconvolution reference from catalogue single-cell datasets: cell types at a hierarchy depth, gene selection, per-type signatures. It is registered as a versioned artefact that deconvolution steps name.<ul><li>**The default:** the atlas's snRNA-seq at the deepest level of the hierarchy (§0).</li><li>**Too few nuclei:** a leaf type with fewer reference nuclei than a set minimum (from enough donors) is coarsened to its parent in this reference. The reference reports which types were coarsened and why, and deconvolved proportions keep the hierarchy, so coarser levels remain exact sums.</li><li>**Unresolved nuclei:** those mapped only to an inner node ("unresolved", M6) are left out of the leaf signatures, and counted in the report.</li><li>**Shared genes:** the gene set is restricted to genes measured in both the reference and the spots.</li></ul> |
+| E2.10 | **Reference building:** a pipeline step that builds a deconvolution reference from catalogue single-cell datasets: cell types at a hierarchy depth, gene selection, per-type signatures. It is registered as a versioned artefact that deconvolution steps name.<ul><li>**The default:** the atlas's snRNA-seq at the deepest level of the hierarchy (§0).</li><li>**Too few nuclei:** a leaf type with fewer reference nuclei than a set minimum (from enough donors) is coarsened to its parent in this reference. The reference reports which types were coarsened and why, and deconvolved proportions keep the hierarchy, so coarser levels remain exact sums.</li><li>**Unresolved nuclei:** those mapped only to an inner node ("unresolved", M6) are left out of the leaf signatures, and counted in the report.</li><li>**Shared genes:** the gene set is restricted to genes measured in both the reference and the spots.</li><li>**scRNA-seq (§0):** where the atlas has scRNA-seq, the same step builds a scRNA-seq reference by the same rules. The two references are separate artefacts.</li><li>**Coverage:** each artefact records which leaf types it covers, since a scRNA-seq set may lack fragile types.</li><li>**Comparing them:** a deconvolution pipeline names one reference, or sweeps over both; their agreement per type shows the nuclear against whole-cell bias directly.</li></ul> |
 | E2.6 | Spatial statistics for spots (Moran's I, enrichment of deconvolved types) as a spatial outcome |
 | E2.7 | Synthetic tier S3b: spot mixtures over the synthetic donors (§6), closing M6's gap |
 | E2.8 | "Open in IBIF napari" for Visium: H&E with spots as a Points layer at their true size |
@@ -179,16 +181,16 @@ endpoint, contract case and web-readiness note, as for every M7 view.
 | VV-VIZ-05 | validation | Spot-based proportions recover the truth | With the perfect table: exact; with the noisy one, the known bias is recovered by concordance within 0.02 (as VV-INT-03) |
 | VV-VIZ-08 | validation | ENIGMA, cell2location and RCTD on the synthetic spot mixtures (and ENIGMA on synthetic bulk samples), compared with the true composition, before any is offered for spots | Per method: per-spot proportion error and donor-level CCC with the truth reported; a method is offered for spots when its donor-level CCC is ≥ 0.9 (draft) |
 | VV-VIZ-09 | verification | Deconvolution pipelines are reproducible and tied to their reference | The same pipeline on the same spots and reference gives identical tables (cached on re-run); changing the reference (a dataset, its release, the depth or a setting) changes the cache key and produces a new result; the result records method, version and reference hash |
+| VV-VIZ-10 | validation | snRNA-seq and scRNA-seq references | On synthetic spots whose cell types differ in nuclear against whole-cell RNA (known per type), the snRNA-seq reference shows the planted bias; the scRNA-seq reference removes it within sampling error; the two-reference comparison recovers the per-type difference |
 | VV-VIZ-06 | verification | Every new view keeps its web path | As VV-GUI-04: endpoints in OpenAPI with contract cases; valid specifications; notes |
 | VV-VIZ-07 | verification | Large data stay usable | Embedding of 10⁶ cells shown in under 3 s; a gene query over 10⁶ cells in under 1 s (draft) |
 
 ## 7. Open questions
 
-- **Nuclei against whole cells:** the default reference is snRNA-seq, which measures nuclear
-  RNA, while Visium spots capture RNA from whole cells. Types whose transcripts sit mostly in
-  the cytoplasm may be mis-estimated. The bias is stated with every spot-based result, and
-  measured where imaging or Xenium of the same donors allows (M6 / E3 concordance). Should a
-  scRNA-seq reference be offered where the atlas has one?
+(Answered on 2026-11-29 and recorded in §0: the deconvolution methods; deconvolution as a
+pipeline step; the default snRNA-seq reference at the deepest level; a scRNA-seq reference
+where the atlas has one.)
+
 - **Which embeddings to trust:** an atlas-wide integrated embedding (scVI / Harmony) is
   itself an analysis. Is it imported as a dataset-level result, or computed in metaatlas?
 - **Scale on the desktop:** matplotlib with binning, or a GPU scatter (vispy / napari) for
