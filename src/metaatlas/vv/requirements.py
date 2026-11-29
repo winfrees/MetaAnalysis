@@ -460,14 +460,48 @@ REQUIREMENTS += [
       ("proportions (and counts) at a parent equal the sums of its children's, for every donor and modality",
        "the truth's expected snRNA-seq proportions coarsen the same way"),
       "verification", "A", "M6", ("G5",), "int04_coarsening", needs=("anndata",)),
+    R("VV-GUI-01", "GUI", "Each GUI section calls the same API as the CLI",
+      "What each GUI section shows after an action shall be what the corresponding service call returns.",
+      "gui.sections and gui.viewmodels on service.LocalService",
+      "Test: the Qt widgets offscreen on the demo store (metaatlas-vv demo); each action's displayed data compared "
+      "with a direct service call.",
+      ("every GUI action shows what the corresponding service call returns", "every section was exercised"),
+      "verification", "B", "M7", ("G2",), "gui01_same_api", needs=("qt", "anndata")),
+    R("VV-GUI-02", "GUI", "Drill-down opens the right data",
+      "Clicking a donor point shall open exactly that donor's datasets; Open in IBIF napari shows the dataset with "
+      "its objects and cell types at the right voxel size.",
+      "gui.widgets.PlotView picks; ResultsVM.drill_down; gui.napari_bridge",
+      "Test: every bar of the composition plot clicked; a dataset opened from the drill-down; the napari bridge on a "
+      "recording viewer; the coverage grid clicked.",
+      ("clicking a donor's point lists exactly that donor's datasets in the run",
+       "double-clicking a dataset opens it in Datasets",
+       "Open in IBIF napari shows the dataset's objects with their cell types, at the right voxel size",
+       "clicking a donor on the coverage grid shows that donor's datasets in the tree"),
+      "verification", "A", "M7", ("G2",), "gui02_drilldown", needs=("qt", "anndata")),
+    R("VV-GUI-03", "GUI", "Journeys J1 to J7 work end to end",
+      "The user journeys of PLAN §2 shall be possible through the GUI.",
+      "the GUI sections",
+      "Test: J1 to J7 scripted through the widgets on the demo store (explore, cohort, import a pipeline, design and "
+      "run an experiment, inspect, integrate, export).",
+      ("journeys J1 to J7 complete with the expected outputs",),
+      "validation", "B", "M7", ("G2",), "gui03_journeys", needs=("qt", "anndata")),
+    R("VV-GUI-04", "GUI", "Every finished GUI section keeps its web path (D1)",
+      "Each finished section shall work through the REST API as in-process, draw its plots from plot "
+      "specifications, keep its view-models free of Qt, and have a web-readiness note.",
+      "service (endpoints, LocalService, RestService), server (FastAPI), gui.plotspec, gui/web/*.md",
+      "Test: contract cases for every endpoint (in-process vs REST); a real local server; an import check in a "
+      "fresh interpreter; every plot drawn by the GUI validated.",
+      ("view-models, plot specifications and the service import no Qt module",
+       "every endpoint is in the OpenAPI schema", "every endpoint has a contract test",
+       "each action gives identical results in-process and through the REST API",
+       "the desktop service works against a local server (metaatlas serve)",
+       "every plot is drawn from a valid plot specification (Vega-Lite subset)",
+       "every finished section has its web-readiness note"),
+      "verification", "B", "M7", ("G2",), "gui04_web_path", needs=("server", "qt", "anndata")),
 ]
 
 # Planned requirements of later milestones (VV_PLAN §3): listed for traceability.
 _PLANNED = [
-    ("VV-GUI-01", "GUI", "Each GUI section calls the same API as the CLI", "verification", "B", "M7", ("G2",)),
-    ("VV-GUI-02", "GUI", "Drill-down opens the right data", "verification", "A", "M7", ("G2",)),
-    ("VV-GUI-03", "GUI", "Journeys J1 to J7 work end to end", "validation", "B", "M7", ("G2",)),
-    ("VV-GUI-04", "GUI", "Every finished GUI section keeps its web path (D1)", "verification", "B", "M7", ("G2",)),
     ("VV-UX-01", "GUI", "Users can do the main tasks", "validation", "B", "M7", ("G2",)),
     ("VV-PERF-01", "Performance", "The catalogue is fast at atlas scale", "verification", "B", "M8", ("G1",)),
     ("VV-PERF-02", "Performance", "Aggregation scales", "verification", "B", "M8", ("G4",)),

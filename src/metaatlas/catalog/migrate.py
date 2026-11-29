@@ -1,6 +1,7 @@
 """Create or upgrade a catalogue database to the current schema with Alembic."""
 from __future__ import annotations
 
+import threading
 from importlib import resources
 
 from alembic import command
@@ -24,9 +25,17 @@ def current(engine):
         return MigrationContext.configure(conn).get_current_revision()
 
 
+# Alembic keeps its running environment in module globals, so two threads opening catalogues
+# at once (e.g. the GUI service's background jobs) would corrupt each other's upgrade.
+_LOCK = threading.Lock()
+
+
 def upgrade(engine):
     """Bring the database to the newest schema (a no-op when it is already there)."""
-    cfg = _config()
-    with engine.begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.upgrade(cfg, "head")
+    with _LOCK:
+        if current(engine) == head():
+            return
+        cfg = _config()
+        with engine.begin() as conn:
+            cfg.attributes["connection"] = conn
+            command.upgrade(cfg, "head")

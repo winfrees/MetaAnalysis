@@ -10,7 +10,8 @@ from metaatlas.vv.run import run
 ROOT = Path(__file__).resolve().parents[1]
 
 
-MODULES = {"vtea-core": "vtea_core", "ibif-napari": "ibif_napari", "anndata": "anndata", "numpyro": "numpyro"}
+MODULES = {"vtea-core": "vtea_core", "ibif-napari": "ibif_napari", "anndata": "anndata", "numpyro": "numpyro",
+           "qt": "PySide6", "server": "fastapi"}
 
 
 def _missing(req):

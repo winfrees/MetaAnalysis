@@ -586,6 +586,18 @@ gives the same tables as running it in napari, within the stated tolerances.
 
 **Exit:** J1 to J7 are done in the GUI by test users without help from the developers.
 
+**Status (2026-11-29):** M7.0 to M7.13 built (`docs/gui.md`, the user guide in
+`src/metaatlas/gui/manual/`); VV-GUI-01 to 04 pass.
+- **M7.0:** the service is declared once and serves in-process and over REST (FastAPI). Plots
+  are Vega-Lite subset specifications, drawn with matplotlib on the desktop (decision D16).
+- **M7.13:** the web-readiness notes live in `src/metaatlas/gui/web/`, so they ship with the
+  package and VV-GUI-04 can check them; `docs/web/` points there.
+- **Not yet:**
+  - pipeline "Try on…" in the GUI (it is `metaatlas pipeline try` on the command line);
+  - the run diff view (its endpoint exists).
+- **Exit:** the usability study (VV-UX-01) is still to come, so the strict V&V gate stays at M6
+  until it is done.
+
 ### M8: Hardening and release 1.0 (~6 weeks)
 
 | Task | Description |

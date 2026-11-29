@@ -1,0 +1,206 @@
+"""M7: the service and its REST twin, plot specifications, view-models, and the Qt GUI
+(offscreen) on the demo store."""
+import os
+import subprocess
+import sys
+
+import pytest
+
+pytest.importorskip("anndata")
+
+from metaatlas.gui import plotspec as ps  # noqa: E402
+from metaatlas.gui import viewmodels as vm  # noqa: E402
+from metaatlas.service import ENDPOINTS, LocalService, ServiceError, jsonable  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def demo(tmp_path_factory):
+    from metaatlas.vv.synth.demo import build
+    folder = tmp_path_factory.mktemp("demo")
+    info = build(folder)
+    svc = LocalService.open(info["store"])
+    yield svc
+    svc.close()
+
+
+def test_jsonable():
+    import numpy as np
+    import pandas as pd
+    out = jsonable({"a": np.float64("nan"), "b": np.int64(3), "c": pd.DataFrame({"x": [1.5, None]}),
+                    "d": pd.Timestamp("2026-01-02T03:04:05")})
+    assert out == {"a": None, "b": 3, "c": [{"x": 1.5}, {"x": None}], "d": "2026-01-02T03:04:05"}
+
+
+def test_plot_specs_validate():
+    rows = [{"cell_type": "A", "estimate": 0.2, "ci_low": 0.1, "ci_high": 0.3, "q": 0.01, "significant": True}]
+    s = ps.forest(rows)
+    assert ps.problems(s) == [] and s["usermeta"]["select"]["field"] == "cell_type"
+    assert ps.problems({"data": {"values": rows}, "mark": "pie", "encoding": {"x": ps.q("estimate")}})
+    assert "field 'nope' is not in the data" in "; ".join(ps.problems(
+        {"data": {"values": rows}, "mark": "point", "encoding": {"x": ps.q("nope")}}))
+    with pytest.raises(ps.SpecError):
+        ps.validate({"data": {"values": rows}, "mark": "bar"})
+
+
+def test_render_and_pick(tmp_path):
+    from matplotlib.figure import Figure
+
+    from metaatlas.gui.mplrender import draw, save
+    rows = [{"donor": "D1", "modality": "a", "state": "present", "datasets": 1, "passed": 1},
+            {"donor": "D2", "modality": "a", "state": "missing", "datasets": 0, "passed": 0}]
+    spec = ps.coverage_grid(rows)
+    d = draw(spec, Figure())
+    coll, hit_rows = d.hits[0]
+    assert d.row(coll, 1)["donor"] == "D2" and d.select["kind"] == "donor"
+    for suffix in (".svg", ".png", ".pdf"):
+        assert save(spec, tmp_path / f"f{suffix}").stat().st_size > 500
+
+
+@pytest.mark.req("VV-GUI-04")
+def test_service_contract(demo):
+    fastapi = pytest.importorskip("fastapi")  # noqa: F841
+    from fastapi.testclient import TestClient
+
+    from metaatlas.server import create_app
+    from metaatlas.service.contract import cases, check, missing
+    from metaatlas.service.rest import RestService
+    app = create_app(demo)
+    assert {e.path for e in ENDPOINTS.values()} <= set(app.openapi()["paths"])
+    cs = cases(demo)
+    assert missing(cs) == []
+    rows = check(demo, RestService(client=TestClient(app)), cs)
+    assert [r for r in rows if not r["ok"]] == []
+
+
+def test_service_errors(demo):
+    with pytest.raises(ServiceError) as e:
+        demo.dataset("nope")
+    assert e.value.status == 404
+    with pytest.raises(ServiceError):
+        demo.datasets(where="modality ==")
+
+
+@pytest.mark.req("VV-GUI-04")
+def test_viewmodels_do_not_import_qt():
+    code = ("import sys, metaatlas.gui.viewmodels, metaatlas.gui.plotspec, metaatlas.gui.mplrender, metaatlas.service; "
+            "sys.exit(any(m.split('.')[0] in ('PySide6','PyQt5','PyQt6','qtpy') for m in sys.modules))")
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def test_viewmodels(demo, tmp_path):
+    a = vm.AtlasVM(demo)
+    seen = []
+    a.subscribe(seen.append)
+    a.load("r1")
+    assert a.nodes()[0]["count"] == len(demo.datasets(release="r1")) and "tree" in seen
+    a.set_filter(modality=["snrnaseq"], qc=["passed"])
+    assert all(d["modality"] == "snrnaseq" and d["qc"] == "passed" for d in a.datasets())
+    with pytest.raises(KeyError):
+        a.set_filter(colour="red")
+    c = vm.CohortsVM(demo)
+    c.load("r1")
+    c.set_draft(id="X", donors=["D0001", "D0002"])
+    assert c.preview()["size"] == 2 and c.manifest_row() == "X,,D0001;D0002,"
+    c.set_draft(query="sex ==")
+    assert c.preview() is None and "query" in c.error
+    d = vm.DesignerVM(demo)
+    assert d.problems()                       # nothing filled in yet
+    from metaatlas.vv.synth.demo import EXPERIMENT
+    d.load_yaml(__import__("yaml").safe_dump(EXPERIMENT))
+    assert d.problems() == [] and d.make_plan()["design"]
+    p = vm.PipelinesVM(demo)
+    p.load()
+    proto = tmp_path / "my protocol.vtea.json"
+    proto.write_text('{"steps": [], "created": "now"}', encoding="utf-8")
+    rec = p.import_file(proto)
+    assert rec["new"] and rec["ref"] == "my-protocol@1" and p.import_file(proto)["new"] is False
+    i = vm.IntegrationVM(demo)
+    i.load("r1")
+    i.set_hierarchy({"nodes": [{"name": "Cell", "cl": "CL:0000000"}], "mappings": []})
+    i.add_node("Macrophage", "CL:0000235", "Cell")
+    i.map_label("anndata:cell_type", "MAC", "Macrophage")
+    i.map_label("anndata:cell_type", "Doublet", None, "artefact")
+    t = {r["label"]: r for r in i.label_table()}
+    assert t["MAC"]["status"] == "mapped" and t["Doublet"]["status"] == "unmapped (reason)" and i.check_result["ok"]
+    i.add_node("Bad", "CL:9999999")
+    assert i.check_result["ok"] is False
+    assert i.lookup("podocyte")[0]["id"] == "CL:0000653"
+
+
+@pytest.fixture
+def qt_panel(demo, qtbot):
+    pytest.importorskip("PySide6")
+    from metaatlas.gui.panel import MetaAtlasPanel
+    p = MetaAtlasPanel(demo, "r1")
+    qtbot.addWidget(p)
+    yield p
+    p.pages["runs"].timer.stop()
+
+
+@pytest.mark.req("VV-GUI-01")
+def test_panel_sections(qt_panel, demo):
+    from metaatlas.gui.panel import SECTIONS
+    for s in SECTIONS:
+        page = qt_panel.show_section(s.key)
+        assert qt_panel.current_section() == s.key and qt_panel.title.text() == s.title
+        assert qt_panel.buttons[s.key].toolTip().startswith(f"<b>{s.title}</b>")
+        assert page.status_line.styleSheet() == "" or "c0392b" not in page.status_line.styleSheet()
+    with pytest.raises(ValueError):
+        qt_panel.show_section("nope")
+    assert qt_panel.show_guide().browser.toPlainText()
+
+
+@pytest.mark.req("VV-GUI-02")
+def test_results_drill_down_to_dataset(qt_panel, demo):
+    e = demo.experiments()[0]
+    rs = qt_panel.show_section("results", experiment=e["experiment"], run=e["run_id"])
+    artist, rows = rs.comp.drawn.hits[0]
+    rs.comp._pick(type("Ev", (), {"artist": artist, "ind": [0]})())
+    assert rs.drill.rows and all(r["unit"] == rows[0]["unit"] for r in rs.drill.rows)
+    rs.drill.row_activated.emit(rs.drill.rows[0])
+    assert qt_panel.current_section() == "datasets"
+
+
+def test_export_and_designer_run(qt_panel, demo, tmp_path):
+    qt_panel.show_section("atlas")
+    ex = qt_panel.show_section("export")
+    assert "Coverage grid" in qt_panel.ctx.plots
+    ex.plots.setCurrentText("Coverage grid")
+    assert ex.save_figure(tmp_path / "cov.svg").read_text(encoding="utf-8").startswith("<?xml")
+    from metaatlas.vv.synth.demo import EXPERIMENT
+    des = qt_panel.show_section("designer")
+    des.load_spec({**EXPERIMENT, "name": "gui-run", "design": {**EXPERIMENT["design"], "outcomes": [{"composition": {}}]}})
+    des._run()
+    assert qt_panel.current_section() == "runs"
+    job = demo.wait(des.vm.job["id"], timeout=300)
+    assert job["state"] == "done", job.get("error")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="binds a local port")
+def test_local_server(demo):
+    pytest.importorskip("uvicorn")
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+
+    from metaatlas.server import create_app
+    from metaatlas.service.rest import RestService
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(create_app(demo), host="127.0.0.1", port=port, log_level="warning"))
+    th = threading.Thread(target=server.run, daemon=True)
+    th.start()
+    for _ in range(200):
+        if server.started:
+            break
+        time.sleep(0.05)
+    try:
+        r = RestService(f"http://127.0.0.1:{port}")
+        assert r.coverage(release="r1") == demo.coverage(release="r1")
+        assert r.datasets(cohort=["AKI", "CKD"]) == demo.datasets(cohort=["AKI", "CKD"])
+    finally:
+        server.should_exit = True
+        th.join(10)

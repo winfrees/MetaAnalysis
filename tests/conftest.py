@@ -5,6 +5,10 @@ import pytest
 from metaatlas.catalog import Catalog
 from metaatlas.vv.synth.atlas import generate, quick_spec
 
+# Qt widgets in tests run offscreen unless there is a display
+if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
 PG = os.environ.get("METAATLAS_TEST_PG")  # e.g. postgresql+psycopg://postgres@localhost/postgres
 
 BACKENDS = ["sqlite"] + (["postgresql"] if PG else [])

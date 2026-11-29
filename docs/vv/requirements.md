@@ -53,10 +53,10 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-INT-02 | Integration | The donor × modality table is correct | verification | A | M6 | G5 | checked |
 | VV-INT-03 | Integration | Concordance recovers planted agreement and bias | validation | A | M6 | G5 | checked |
 | VV-INT-04 | Integration | Hierarchy coarsening is consistent | verification | A | M6 | G5 | checked |
-| VV-GUI-01 | GUI | Each GUI section calls the same API as the CLI | verification | B | M7 | G2 | planned |
-| VV-GUI-02 | GUI | Drill-down opens the right data | verification | A | M7 | G2 | planned |
-| VV-GUI-03 | GUI | Journeys J1 to J7 work end to end | validation | B | M7 | G2 | planned |
-| VV-GUI-04 | GUI | Every finished GUI section keeps its web path (D1) | verification | B | M7 | G2 | planned |
+| VV-GUI-01 | GUI | Each GUI section calls the same API as the CLI | verification | B | M7 | G2 | checked |
+| VV-GUI-02 | GUI | Drill-down opens the right data | verification | A | M7 | G2 | checked |
+| VV-GUI-03 | GUI | Journeys J1 to J7 work end to end | validation | B | M7 | G2 | checked |
+| VV-GUI-04 | GUI | Every finished GUI section keeps its web path (D1) | verification | B | M7 | G2 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
 | VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
 | VV-PERF-02 | Performance | Aggregation scales | verification | B | M8 | G4 | planned |
@@ -785,3 +785,69 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the truth's expected snRNA-seq proportions coarsen the same way
 
 *kind: verification; risk class A; gate M6; goals G5*
+
+## VV-GUI-01: Each GUI section calls the same API as the CLI
+
+**Requirement.** What each GUI section shows after an action shall be what the corresponding service call returns.
+
+**Feature.** gui.sections and gui.viewmodels on service.LocalService
+
+**Method.** Test: the Qt widgets offscreen on the demo store (metaatlas-vv demo); each action's displayed data compared with a direct service call.
+
+**Acceptance criteria.**
+
+- every GUI action shows what the corresponding service call returns
+- every section was exercised
+
+*kind: verification; risk class B; gate M7; goals G2*
+
+## VV-GUI-02: Drill-down opens the right data
+
+**Requirement.** Clicking a donor point shall open exactly that donor's datasets; Open in IBIF napari shows the dataset with its objects and cell types at the right voxel size.
+
+**Feature.** gui.widgets.PlotView picks; ResultsVM.drill_down; gui.napari_bridge
+
+**Method.** Test: every bar of the composition plot clicked; a dataset opened from the drill-down; the napari bridge on a recording viewer; the coverage grid clicked.
+
+**Acceptance criteria.**
+
+- clicking a donor's point lists exactly that donor's datasets in the run
+- double-clicking a dataset opens it in Datasets
+- Open in IBIF napari shows the dataset's objects with their cell types, at the right voxel size
+- clicking a donor on the coverage grid shows that donor's datasets in the tree
+
+*kind: verification; risk class A; gate M7; goals G2*
+
+## VV-GUI-03: Journeys J1 to J7 work end to end
+
+**Requirement.** The user journeys of PLAN §2 shall be possible through the GUI.
+
+**Feature.** the GUI sections
+
+**Method.** Test: J1 to J7 scripted through the widgets on the demo store (explore, cohort, import a pipeline, design and run an experiment, inspect, integrate, export).
+
+**Acceptance criteria.**
+
+- journeys J1 to J7 complete with the expected outputs
+
+*kind: validation; risk class B; gate M7; goals G2*
+
+## VV-GUI-04: Every finished GUI section keeps its web path (D1)
+
+**Requirement.** Each finished section shall work through the REST API as in-process, draw its plots from plot specifications, keep its view-models free of Qt, and have a web-readiness note.
+
+**Feature.** service (endpoints, LocalService, RestService), server (FastAPI), gui.plotspec, gui/web/*.md
+
+**Method.** Test: contract cases for every endpoint (in-process vs REST); a real local server; an import check in a fresh interpreter; every plot drawn by the GUI validated.
+
+**Acceptance criteria.**
+
+- view-models, plot specifications and the service import no Qt module
+- every endpoint is in the OpenAPI schema
+- every endpoint has a contract test
+- each action gives identical results in-process and through the REST API
+- the desktop service works against a local server (metaatlas serve)
+- every plot is drawn from a valid plot specification (Vega-Lite subset)
+- every finished section has its web-readiness note
+
+*kind: verification; risk class B; gate M7; goals G2*

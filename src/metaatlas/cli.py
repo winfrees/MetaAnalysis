@@ -37,6 +37,8 @@
     metaatlas integrate plan STORE INTEGRATION.yaml [--csv FILE]
     metaatlas integrate run STORE INTEGRATION.yaml                donor table, concordance, plug-ins
     metaatlas integrate runs STORE [NAME] | integrate plugins
+    metaatlas gui [STORE] [--server URL] [--release TAG]        the desktop application (M7)
+    metaatlas serve STORE [--host H] [--port P]                 the REST server for the GUI and web (M7)
     metaatlas power feature|composition --n 8 15 30 --effect 0.2 --sd 0.15 [--reps 500] [--model M]
 
 STORE is a folder (the database is catalog.sqlite inside it) or a database URL such as
@@ -71,6 +73,21 @@ def _drop_internal(df):
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["gui"]:                 # the GUI has its own arguments (and needs Qt)
+        from .gui.app import main as gui_main
+        return gui_main(argv[1:])
+    if argv[:1] == ["serve"]:
+        import argparse as _ap
+        sp = _ap.ArgumentParser(prog="metaatlas serve", description="the metaatlas REST server (M7.0, D1)")
+        sp.add_argument("store")
+        sp.add_argument("--store-dir")
+        sp.add_argument("--host", default="127.0.0.1")
+        sp.add_argument("--port", type=int, default=8765)
+        a = sp.parse_args(argv[1:])
+        from .server import serve
+        serve(a.store, a.host, a.port, a.store_dir)
+        return 0
     p = argparse.ArgumentParser(prog="metaatlas", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=f"metaatlas {__version__}")
