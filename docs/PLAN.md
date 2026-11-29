@@ -619,6 +619,19 @@ sections using their endpoints, plot specifications and web-readiness notes (D1)
 browser image viewer for OME-Zarr in place of the napari drill-down; a public read-only
 atlas browser; more integration plug-ins; and federated queries across institutions.
 
+### Extensions (planned, 2026-11-29)
+
+Planned after M7, before or alongside M8. Each has its own plan with tasks and V&V
+requirements; the requirements join the registry when the work starts.
+
+| # | Extension | Plan | Summary |
+|---|---|---|---|
+| E1 | Xenium (processed output) as an atlas modality | [`plans/xenium.md`](plans/xenium.md) | A native bundle adapter, an expression store for counts, Xenium QC, a pseudobulk model for counts, Xenium in integration, and synthetic tier S4. Designed with IBIF napari's Xenium plan (viewing, re-segmentation, post-Xenium stains) |
+| E2 | Visualising single-cell and spot-based transcriptomics | [`plans/omics-visualization.md`](plans/omics-visualization.md) | Embeddings, dot plots, donor-aware violins, QC; Visium spot maps over H&E; deconvolution import and composition maps; synthetic tier S3b (spot mixtures) |
+
+IBIF napari's related plans are kept in its own repository: RNAscope-like dots
+(`docs/rnascope-plan.md`) and Xenium (`docs/xenium-plan.md`).
+
 ### Order and overlap
 
 ```

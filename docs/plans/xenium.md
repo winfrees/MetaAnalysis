@@ -1,0 +1,137 @@
+# Plan: Xenium (processed output) as an atlas modality
+
+Xenium sections give single-cell, in-place counts for hundreds to thousands of genes, with
+the cells' positions. In the atlas they are a modality like 3D cytometry or snRNA-seq. A
+Xenium dataset has:
+- **a catalogue record**, with its panel, versions and checksums;
+- **an object table**, one row per cell, with position, area, cell type and QC;
+- **an expression store** for the counts;
+- **and results**: composition, features and spatial statistics per donor, and concordance
+  with the other modalities.
+
+The catalogue already lists `xenium` as a modality, and SpatialData stores are read by the
+`spatialdata` adapter. What is missing:
+- **a reader** for the native output bundle;
+- **a place for the counts:** the matrix of all genes does not belong in the object table;
+- **Xenium-specific QC:** controls, unassigned transcripts, `qv`;
+- **a synthetic Xenium tier** to verify all of it.
+
+IBIF napari opens the same bundles for viewing, re-segmentation and post-Xenium stains
+(Napari_Cellpose `docs/xenium-plan.md`). The two are designed together:
+- **metaatlas reads:** the native bundle, *or* IBIF napari's AnnData / SpatialData export
+  (re-segmented cells, phenotypes);
+- **shared test data:** both use the same synthetic bundle writer.
+
+**Status:** a plan for review. It is proposed as extension **E1**, after M7 and before or
+alongside M8.
+
+## 1. What a user does (journey J8)
+
+1. A curator lists the Xenium runs in the manifest: one dataset per region (output bundle),
+   with specimen, region (UBERON) and modality `xenium`. The file is the bundle folder or its
+   `experiment.xenium`.
+2. `metaatlas import` checks the bundle:
+   - its files and checksums;
+   - the panel's genes against HGNC;
+   - the pixel size and the XOA version;
+   - whether the cells were re-segmented (and by what).
+3. `metaatlas objects ingest` makes the object table:
+   - one row per cell, with centroid, cell area, nucleus area and the QC columns;
+   - a cell type from the chosen annotation: Xenium's clusters, an AnnData annotation, or
+     IBIF napari phenotypes;
+   - the counts in the expression store.
+4. Experiments use Xenium datasets like any other:
+   - composition of cell types;
+   - features: a gene's counts per cell type (`rna: <gene> counts`), or a gene set's score;
+   - spatial neighbourhood enrichment.
+
+   For counts, the feature model is a pseudobulk model (§4).
+5. Integration puts Xenium next to imaging and snRNA-seq:
+   - its labels map onto the atlas hierarchy;
+   - its proportions enter the donor × modality table and concordance;
+   - RNA (Xenium) and protein (imaging) of the same gene are compared per donor.
+
+## 2. Tasks
+
+| Task | Description |
+|---|---|
+| E1.0 | Formats pinned: format notes per XOA version (1.x CSV / gzip, ≥ 2 parquet and `morphology_focus/`, Xenium Ranger outputs); small public fixtures pinned by checksum. Shared with IBIF napari X0 |
+| E1.1 | `xenium` adapter (`metaatlas.io.xenium`). It reads `experiment.xenium`, `cells.parquet` and `cell_feature_matrix.h5`, and the clustering under `analysis/`. The object table has `centroid_x_um` and `centroid_y_um` (Xenium is in µm already), `area_um2`, a nucleus-area feature, and QC features (transcripts, control probes, control codewords, unassigned codewords). `cell_type` comes from the option `cell_type` (`graphclust`, `kmeans_k`, or a CSV / AnnData of `cell_id → label`), with `cell_type_source` = `xenium:<annotation>` |
+| E1.2 | Catalogue checks for Xenium datasets: the required files are present; the panel genes are valid HGNC symbols, with a list of those that are not; the pixel size and versions are recorded as dataset metadata; the morphology stains map to reagents where IF is used. PHI checks on free-text run names |
+| E1.3 | **Expression store** (also for snRNA-seq and Visium; §3). Counts are kept per dataset as a sparse matrix (CSC in Zarr, one chunk per gene block), with the gene index (symbol, Ensembl id, HGNC id, feature type). It is queried by gene, by cells, or as pseudobulk per unit × cell type. Object tables keep only chosen genes as features |
+| E1.4 | Dataset QC report for Xenium:<ul><li>median transcripts and genes per cell;</li><li>assigned fraction;</li><li>negative-control probe and codeword rates, with the estimated false discovery rate per gene;</li><li>the `qv` distribution;</li><li>cell area.</li></ul>Each has limits that set QC `passed` / `failed` with reasons. Shown in the GUI's Datasets section |
+| E1.5 | Reading IBIF napari's AnnData / SpatialData export (re-segmented cells, phenotypes) as a `xenium` dataset, with provenance: segmentation source and software versions |
+| E1.6 | Pseudobulk feature model for counts (§4), shared with snRNA-seq, in `stats` |
+| E1.7 | Integration: Xenium labels in the mapping editor; Xenium in concordance (proportions); RNA versus protein per gene (donor level). The known biases to state:<ul><li>panel coverage;</li><li>segmentation: transcripts from neighbouring cells;</li><li>section thickness compared with 3D cytometry.</li></ul> |
+| E1.8 | GUI: Xenium datasets in the atlas and coverage grid; a QC tab; spatial plots of cells coloured by type or gene, with drill-down (from the visualisation plan, `docs/plans/omics-visualization.md`); "Open in IBIF napari" opens the bundle with its reader |
+| E1.9 | Synthetic tier S4: Xenium bundles for the synthetic donors (§5) |
+| E1.10 | V&V: VV-XEN-* (§5) |
+
+## 3. The expression store
+
+The object table is for per-object values a model or plot uses. A full count matrix of 5,000
+genes for 10⁶ cells does not belong there. So:
+
+- **Where:** `<store>/expression/<dataset>/counts.zarr` holds sparse CSC (genes as columns, so
+  reading a few genes is cheap), the cell order of the object table, and `genes.parquet`
+  (symbol, Ensembl, HGNC, feature type).
+- **Writing:** the adapters for Xenium, AnnData (snRNA-seq) and Visium write it at ingest,
+  under the same idempotence rule as object tables: rewritten only when the sources or the
+  options change.
+- **Queries:**
+  - `expression.genes(dataset, [genes])` gives cells × genes;
+  - `expression.pseudobulk(units, cell_type_column, genes=None)` gives unit × cell type × gene
+    sums and cell counts, computed with DuckDB / Zarr in chunks.
+- **Experiments:** the outcome `{feature: {name: "rna: <gene> counts", ...}}` reads the store
+  rather than the object table.
+
+## 4. Statistics for counts (pseudobulk)
+
+Testing counts per cell treats cells as replicates. VV-STAT-02 shows how badly that fails, as
+it does for intensities. The model for gene counts is **pseudobulk**: sum the counts per unit
+(donor) × cell type, then model the sums across units. Two options:
+- a negative-binomial GLM with quasi-likelihood dispersion moderation (edgeR's QL style);
+- voom-weighted limma.
+
+Both use library sizes and the same design, covariates and batch as the other models.
+
+The model is checked:
+- against R's edgeR / limma results on fixtures, as VV-STAT-07 does;
+- for calibration under the null by simulation, as VV-STAT-01 does.
+
+The same model serves snRNA-seq and Visium (aggregated by spot type). It goes into `stats`
+as a fourth feature model, `pseudobulk`.
+
+## 5. Verification & validation
+
+**Synthetic tier S4 (Xenium).** For the synthetic donors (their true cell type proportions),
+each Xenium dataset gets a bundle:
+- **cells:** drawn from the donor's proportions, with positions from the S1 spatial process;
+- **counts:** from a known mean expression per cell type × gene over a 100-gene panel
+  (negative binomial with known dispersion);
+- **planted effects:** a known log fold change of a gene in a cell type between cohorts,
+  and a known donor effect;
+- **controls:** negative-control probes and codewords at known rates;
+- **files:** transcripts and polygons when IBIF napari's writer is installed, else the cell
+  table and matrix only.
+
+| ID | Kind | Requirement | Acceptance (draft) |
+|---|---|---|---|
+| VV-XEN-01 | verification | The Xenium adapter reads both layouts and the public fixtures exactly | Object table and counts equal an independent read (pyarrow / h5py); every cell once |
+| VV-XEN-02 | verification | The expression store answers exactly | Gene queries and pseudobulk sums equal NumPy sums of the source matrix (exact integers) |
+| VV-XEN-03 | verification | Catalogue checks catch planted errors | A missing file, an invalid gene symbol, a wrong pixel size and a version mismatch are each reported, as errors or warnings by kind |
+| VV-XEN-04 | validation | Xenium QC flags poor sections | Planted low-quality sections (high negative-control rate, low assigned fraction) fail QC; clean ones pass |
+| VV-XEN-05 | validation | The pseudobulk model is calibrated and finds planted effects | Type I error within VV-STAT-01's band at R = 1000; power for the planted log fold change within the analytic expectation; agrees with edgeR / limma on fixtures (estimates 1e-6 relative, p-values 1e-4) |
+| VV-XEN-06 | validation | Xenium composition and concordance recover the truth | Donor proportions within sampling error of the truth; Xenium vs imaging concordance as for VV-INT-03 |
+| VV-XEN-07 | verification | IBIF napari's export is read with its provenance | Cells, counts and cell types equal the export; segmentation source recorded |
+
+## 6. Open questions
+
+- **Granularity:** one dataset per Xenium region (bundle), or per slide with regions as
+  catalogue regions? The proposal is per region.
+- **Default annotation:** Xenium's graph clusters, or a curated label transfer? The proposal
+  is the curator's choice per release, recorded in the catalogue.
+- **Transcript-level features:** for example nuclear fraction per gene, or subcellular
+  patterns. Later, from IBIF napari's re-assignment.
+- **Visium HD and CosMx:** the expression store and pseudobulk model are platform-neutral;
+  their readers would follow the same pattern.
