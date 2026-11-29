@@ -324,3 +324,29 @@ liberal at α = 0.05. With the smaller PR-sized runs this was hidden in the wide
   report shows it (the "Immune" row at depth 2). Compare such types at the parent level.
 - **Old object tables:** AnnData tables ingested before this change are read again on the next
   ingest.
+
+## D16: How the GUI keeps its web path
+
+**Decision.**
+- **One service:** the GUI talks only to a service whose methods are declared once
+  (`@endpoint`). The FastAPI server, the HTTP client (`RestService`) and the contract cases
+  come from those declarations.
+- **No Qt below the views:** view-models, plot specifications and the service import no Qt.
+- **Plots:** every plot is a Vega-Lite v5 subset specification; the desktop draws it with
+  matplotlib. Click targets are named in `usermeta.select`.
+- **Qt:** through qtpy, as IBIF napari does; PySide6 is the default binding.
+- **Long tasks:** experiment and integration runs are background jobs with ids. Each job opens
+  its own catalogue connection.
+
+**Why.**
+- **D1:** the web application should reuse the GUI's logic and plots, not rebuild them.
+- **Drift:** generating the server and client from one declaration means the in-process and
+  HTTP paths cannot drift. VV-GUI-04 checks it with 40 contract cases.
+- **Vega-Lite:** it is what a browser would use anyway, and a subset keeps the matplotlib
+  renderer small.
+
+**Consequences.**
+- **A new endpoint:** adding one to the service adds it to the server and the client.
+  VV-GUI-04 fails until it has a contract case.
+- **Migrations:** catalogue migrations now take a lock. Alembic's environment is a module
+  global, and two jobs opening catalogues at once corrupted each other's upgrade.

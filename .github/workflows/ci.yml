@@ -34,7 +34,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -e ".[dev,postgres,omics,pipelines,bayes,report]"
+      - run: pip install -e ".[dev,postgres,omics,pipelines,bayes,report,gui,server]"
+      # Qt's offscreen platform still needs EGL, OpenGL and xkbcommon on Linux (the GUI tests, M7)
+      - name: Qt libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
       # IBIF napari's processing code only (not napari), at the commit the fixtures were written with
       - run: pip install --no-deps "ibif-napari @ git+https://github.com/CU-IBIF/Napari_Cellpose@c3bde203b66f8aabf362fe9f552a82fe3fe6325d"
       - name: Start PostgreSQL (Linux)
@@ -44,6 +48,10 @@ jobs:
           sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'postgres'"
           echo "METAATLAS_TEST_PG=postgresql+psycopg://postgres:postgres@localhost/postgres" >> "$GITHUB_ENV"
       - run: pytest -q --cov=metaatlas --cov-report=term
+      # M7.11: every screenshot of the user guide can still be made
+      - name: User guide screenshots
+        if: runner.os == 'Linux' && matrix.python == '3.12'
+        run: python scripts/make_manual_screenshots.py "$RUNNER_TEMP/shots"
 
   generator-determinism:
     # VV-H-01: the same seed must give byte-identical truth on every operating system

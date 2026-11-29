@@ -6,6 +6,8 @@
     metaatlas-vv report vv/results                         report.html + report.md
     metaatlas-vv all vv [--quick] [--strict] [--db URL]    generate + run + report
     metaatlas-vv hash vv/truth                             SHA-256 of the generated truth
+    metaatlas-vv demo demo/                                a demo store for the GUI (atlas + S3, ingested,
+                                                           one experiment and one integration run)
     metaatlas-vv requirements [--out docs/vv/requirements.md]   the requirements document
 
 --db runs the catalogue checks on PostgreSQL (one temporary database per check), e.g.
@@ -41,6 +43,8 @@ def main(argv=None):
     a.add_argument("folder")
     h = sub.add_parser("hash")
     h.add_argument("truth")
+    dm = sub.add_parser("demo")
+    dm.add_argument("folder")
     rq = sub.add_parser("requirements")
     rq.add_argument("--out", help="write to this file (UTF-8) instead of standard output")
     for sp in (g, a):
@@ -60,6 +64,11 @@ def main(argv=None):
         else:
             sys.stdout.reconfigure(encoding="utf-8")
             sys.stdout.write(markdown())
+        return 0
+    if args.cmd == "demo":
+        from .synth.demo import build
+        info = build(args.folder)
+        print(f"demo store: {info['store']}  (metaatlas gui {info['store']})")
         return 0
     if args.cmd == "hash":
         print(folder_hash(args.truth))

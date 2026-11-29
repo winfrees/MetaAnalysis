@@ -323,5 +323,5 @@ issue to fix it, and sign-off. Class A requirements cannot be waived for 1.0.
 | M4 | VV-EXP-01 to 03; VV-AGG-01 to 03 | Synthetic atlas S1 complete with planted effects |
 | M5 | VV-H-02; VV-STAT-01 to 09; VV-PIPE-03 | Calibration runs on a cluster (all three composition models); R and pertpy reference fixtures |
 | M6 | VV-INT-01 to 04 | S3 tier (omics) |
-| M7 | VV-GUI-01 to 04; VV-UX-01 | GUI journeys; web-path checks; usability study |
+| M7 | VV-GUI-01 to 04; VV-UX-01 | GUI journeys; web-path checks; usability study. *VV-GUI-01 to 04 are automated (offscreen Qt on the demo store); VV-UX-01 needs people, so the strict gate stays at M6 until the study is done. The web-readiness notes are in `src/metaatlas/gui/web/` (shipped with the package).* |
 | M8 | VV-PERF-01 to 03; VV-SEC-02; VV-PUB-01; all with `--strict` | Scale data; real-data validation (§5); final report |

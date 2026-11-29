@@ -1,6 +1,6 @@
 # MetaAnalysis: a multimodal tissue atlas workbench
 
-**Status: milestones M1 (catalogue) to M6 (multimodal integration) built; M7 (GUI) next.** See [Status](#status).
+**Status: milestones M1 (catalogue) to M6 (multimodal integration) built; M7 (GUI) built, waiting for its usability study.** See [Status](#status).
 
 MetaAnalysis is a desktop and server tool for meta-analysis across many tissue datasets,
 in the style of a multimodal tissue atlas. Its levels are:
@@ -40,7 +40,8 @@ donor, not the cell, as the unit of replication.
 | M4 Experiments | Built: experiment specs on frozen releases, selection by cohort / modality / region / QC / condition, groups and design tables, batch-confounding check, sweeps, donor- / specimen- / region- / dataset-level composition and feature summaries (DuckDB), run records and diffs; retries, priority, cancellation and cost estimates in the engine. V&V gate M4 passes on SQLite and PostgreSQL (30 of 30 requirements) |
 | M5 Statistics | Built: propeller-style, Dirichlet-multinomial and Bayesian (scCODA-style) composition models with an agreement view; mixed and donor-mean feature models; spatial neighbourhood enrichment; multiple testing; power by simulation; per-run statistics report. Checked against R (limma, lme4, dirmult) and calibrated by simulation. V&V gate M5 (41 requirements) |
 | M6 Integration | Built: atlas cell type hierarchy with CL terms and label mappings per source (1:1, subtypes, coarsening, unmapped with reasons); donor × modality table with explicit missingness; Lin's CCC and Bland–Altman concordance with hierarchical bias tests; integration plug-ins (built-in PCA); tier S3 of the synthetic atlas (snRNA-seq with planted dissociation bias). V&V gate M6 (45 requirements) |
-| M7 to M8 | Not started |
+| M7 GUI | Built: the desktop application (`metaatlas gui`) with nine sections (atlas, cohorts, datasets, pipelines, experiment designer, runs, results, integration, export), drill-down from plots to donors and datasets, Open in IBIF napari; the REST server (`metaatlas serve`) with the same service, contract-tested; plots as Vega-Lite specifications; user guide with generated screenshots. VV-GUI-01 to 04 pass; the usability study (VV-UX-01) is to come |
+| M8 | Not started |
 
 ## Quick start
 

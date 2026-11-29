@@ -1,0 +1,235 @@
+"""Plot specifications (task M7.0, decision D1): every GUI plot is built as data first.
+
+A plot specification is a subset of Vega-Lite v5 (JSON). The desktop app draws it with
+matplotlib (`metaatlas.gui.mplrender`); the web app will hand the same JSON to Vega-Lite.
+`validate` checks that a specification stays inside the subset both can draw:
+
+- top level: `data.values` (rows), `mark` + `encoding`, or `layer` (each with its own mark
+  and encoding, sharing the data unless a layer has its own `data.values`), `title`, `width`,
+  `height`;
+- marks: point, circle, bar, rect, rule, tick, line, text;
+- channels: x, y, x2, y2, color, size, shape, tooltip, text, opacity; each a `field` (with
+  `type` quantitative / nominal / ordinal, optional `title`, `sort`, `scale`) or a `value`
+  (or `datum` for a constant position, e.g. a reference line);
+- `usermeta.select`: which field of a clicked row says what was clicked (e.g. the donor),
+  and its kind; the GUI uses it for drill-down (VV-GUI-02).
+
+The builders below make the plots of the GUI sections: coverage grid, covariate balance,
+forest plot, composition bars, volcano, strip plot, concordance and Bland–Altman.
+"""
+from __future__ import annotations
+
+import math
+from copy import deepcopy
+
+SCHEMA = "https://vega.github.io/schema/vega-lite/v5.json"
+MARKS = {"point", "circle", "bar", "rect", "rule", "tick", "line", "text"}
+CHANNELS = {"x", "y", "x2", "y2", "color", "size", "shape", "tooltip", "text", "opacity"}
+TYPES = {"quantitative", "nominal", "ordinal"}
+TOP = {"$schema", "data", "mark", "encoding", "layer", "title", "width", "height", "usermeta", "description"}
+STATE_COLORS = {"present": "#3b7dd8", "qc-failed": "#e0a030", "missing": "#e6e6e6"}
+GROUP_COLORS = ["#3b7dd8", "#d8603b", "#3ba55c", "#9b59b6", "#e0a030", "#16a2b8", "#7f7f7f", "#c0392b"]
+
+
+class SpecError(ValueError):
+    pass
+
+
+def _mark_type(m):
+    return m if isinstance(m, str) else (m or {}).get("type")
+
+
+def problems(spec: dict) -> list[str]:
+    """Why a specification is outside the subset (empty: it is valid)."""
+    out = []
+    if not isinstance(spec, dict):
+        return ["a specification is a JSON object"]
+    extra = set(spec) - TOP
+    if extra:
+        out.append(f"unknown top-level keys: {sorted(extra)}")
+    data = spec.get("data", {})
+    rows = data.get("values") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        out.append("data.values must be a list of objects")
+        rows = []
+    fields = set().union(*(r.keys() for r in rows)) if rows else set()
+    layers = spec.get("layer") or [spec]
+    if "layer" in spec and ("mark" in spec or "encoding" in spec):
+        out.append("use either mark/encoding or layer, not both")
+    top_fields = fields
+    for i, layer in enumerate(layers):
+        where = f"layer {i}: " if "layer" in spec else ""
+        fields = top_fields
+        if layer is not spec and "data" in layer:
+            lrows = (layer.get("data") or {}).get("values")
+            if not isinstance(lrows, list) or not all(isinstance(r, dict) for r in lrows):
+                out.append(f"{where}data.values must be a list of objects")
+                lrows = []
+            fields = set().union(*(r.keys() for r in lrows)) if lrows else set()
+        extra_l = set(layer) - {"mark", "encoding", "data"} if layer is not spec else set()
+        if extra_l:
+            out.append(f"{where}unknown keys {sorted(extra_l)}")
+        mt = _mark_type(layer.get("mark"))
+        if mt not in MARKS:
+            out.append(f"{where}mark {mt!r} is not one of {sorted(MARKS)}")
+        enc = layer.get("encoding") or {}
+        bad = set(enc) - CHANNELS
+        if bad:
+            out.append(f"{where}unknown channels {sorted(bad)}")
+        for ch, e in enc.items():
+            for item in (e if ch == "tooltip" and isinstance(e, list) else [e]):
+                if not isinstance(item, dict):
+                    out.append(f"{where}{ch}: a channel is an object")
+                    continue
+                if "field" in item:
+                    if fields and item["field"] not in fields:
+                        out.append(f"{where}{ch}: field {item['field']!r} is not in the data")
+                    if ch not in ("tooltip", "text", "x2", "y2") and item.get("type") not in TYPES:
+                        out.append(f"{where}{ch}: type must be one of {sorted(TYPES)}")
+                elif not ({"value", "datum"} & set(item)):
+                    out.append(f"{where}{ch}: needs field, value or datum")
+        if mt in ("point", "circle", "bar", "rect", "tick", "line", "text") and not ({"x", "y"} & set(enc)):
+            out.append(f"{where}{mt} needs x or y")
+    sel = (spec.get("usermeta") or {}).get("select")
+    if sel is not None:
+        if not isinstance(sel, dict) or "field" not in sel:
+            out.append("usermeta.select needs a field")
+        elif rows and sel["field"] not in top_fields:
+            out.append(f"usermeta.select: field {sel['field']!r} is not in the data")
+    return out
+
+
+def validate(spec: dict) -> dict:
+    p = problems(spec)
+    if p:
+        raise SpecError("; ".join(p))
+    return spec
+
+
+def _clean(v):
+    if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+        return None
+    if hasattr(v, "item") and not isinstance(v, (str, bytes)):
+        try:
+            return _clean(v.item())
+        except (ValueError, AttributeError):
+            return v
+    return v
+
+
+def rows_of(data) -> list[dict]:
+    """Rows from a list of dicts or a DataFrame, as plain JSON values."""
+    if hasattr(data, "to_dict"):
+        data = data.to_dict(orient="records")
+    return [{str(k): _clean(v) for k, v in r.items()} for r in (data or [])]
+
+
+def spec(rows, title="", select=None, **body) -> dict:
+    s = {"$schema": SCHEMA, "title": title, "data": {"values": rows_of(rows)}, **deepcopy(body)}
+    if select:
+        s["usermeta"] = {"select": select}
+    return validate(s)
+
+
+def q(field, title=None, **kw):
+    return {"field": field, "type": "quantitative", **({"title": title} if title else {}), **kw}
+
+
+def n(field, title=None, **kw):
+    return {"field": field, "type": "nominal", **({"title": title} if title else {}), **kw}
+
+
+# ---- builders -----------------------------------------------------------------------------
+
+
+def coverage_grid(rows) -> dict:
+    """Donor × modality: present, QC failed or missing (atlas browser)."""
+    states = list(STATE_COLORS)
+    return spec(rows, "Coverage: donors × modalities", select={"field": "donor", "kind": "donor"},
+                mark={"type": "rect"},
+                encoding={"x": n("modality", "Modality"), "y": n("donor", "Donor"),
+                          "color": n("state", "State", scale={"domain": states, "range": [STATE_COLORS[s] for s in states]}),
+                          "tooltip": [{"field": "donor"}, {"field": "modality"}, {"field": "datasets"}, {"field": "passed"}]})
+
+
+def balance_bars(balance: dict, covariate: str) -> dict:
+    """Counts of one categorical covariate per cohort (cohort builder)."""
+    rows = [{"cohort": c, "level": k, "donors": v} for c, b in balance.items() for k, v in (b.get(covariate) or {}).items()]
+    return spec(rows, f"Balance: {covariate.replace('_', ' ')}", mark={"type": "bar"},
+                encoding={"x": n("level", covariate.replace("_", " ")), "y": q("donors", "Donors"),
+                          "color": n("cohort", "Cohort", scale={"range": GROUP_COLORS}),
+                          "tooltip": [{"field": "cohort"}, {"field": "level"}, {"field": "donors"}]})
+
+
+def forest(rows, label="cell_type", title="Effects", estimate="estimate", low="ci_low", high="ci_high",
+           xtitle="Estimate (95% CI)", select="cell_type") -> dict:
+    """Estimates with intervals, one row per label; a reference line at 0."""
+    rows = rows_of(rows)
+    return spec(rows, title, select={"field": select, "kind": "cell_type"},
+                layer=[{"mark": {"type": "rule"}, "encoding": {"x": q(low, xtitle), "x2": {"field": high},
+                                                                 "y": n(label, label.replace("_", " "))}},
+                       {"mark": {"type": "point", "filled": True},
+                        "encoding": {"x": q(estimate, xtitle), "y": n(label),
+                                     "color": n("significant", "Significant",
+                                                scale={"domain": [True, False], "range": ["#d8603b", "#3b7dd8"]})
+                                     if rows and "significant" in rows[0] else {"value": "#3b7dd8"},
+                                     "tooltip": [{"field": label}, {"field": estimate}, {"field": low}, {"field": high}]
+                                     + ([{"field": "q"}] if rows and "q" in rows[0] else [])}},
+                       {"mark": {"type": "rule", "strokeDash": [4, 4]}, "encoding": {"x": {"datum": 0}}}])
+
+
+def composition_bars(rows, title="Composition per donor") -> dict:
+    """Stacked proportions per unit (donor), coloured by cell type (results)."""
+    return spec(rows, title, select={"field": "unit", "kind": "donor"}, mark={"type": "bar"},
+                encoding={"x": n("unit", "Donor"), "y": q("proportion", "Proportion", scale={"domain": [0, 1]}),
+                          "color": n("cell_type", "Cell type", scale={"range": GROUP_COLORS}),
+                          "tooltip": [{"field": "unit"}, {"field": "cell_type"}, {"field": "count"}, {"field": "proportion"}]})
+
+
+def volcano(rows, title="Volcano") -> dict:
+    """Estimate against −log10 p (results)."""
+    rows = rows_of(rows)
+    for r in rows:
+        p = r.get("p")
+        r["neg_log10_p"] = -math.log10(p) if isinstance(p, (int, float)) and p and p > 0 else None
+    return spec(rows, title, select={"field": "cell_type", "kind": "cell_type"}, mark={"type": "point", "filled": True},
+                encoding={"x": q("estimate", "Estimate"), "y": q("neg_log10_p", "−log10 p"),
+                          "color": n("model", "Model", scale={"range": GROUP_COLORS}),
+                          "tooltip": [{"field": "cell_type"}, {"field": "feature"}, {"field": "model"}, {"field": "p"}, {"field": "q"}]})
+
+
+def strip(rows, value="mean", group="group", color=None, title="Donor values") -> dict:
+    """One point per donor, by group; coloured by a covariate (results)."""
+    enc = {"x": n(group, group.replace("_", " ")), "y": q(value, value.replace("_", " ")),
+           "tooltip": [{"field": "unit"}, {"field": group}, {"field": value}]}
+    if color:
+        enc["color"] = n(color, color.replace("_", " "), scale={"range": GROUP_COLORS})
+    return spec(rows, title, select={"field": "unit", "kind": "donor"}, mark={"type": "point", "filled": True}, encoding=enc)
+
+
+def concordance(rows, a, b, node, title=None) -> dict:
+    """Donor proportions in two modalities, with the identity line (integration)."""
+    rows = rows_of(rows)
+    hi = max([max(r.get(a) or 0, r.get(b) or 0) for r in rows] + [0.0])
+    return spec(rows, title or f"{node}: {a} vs {b}", select={"field": "donor", "kind": "donor"},
+                layer=[{"mark": {"type": "point", "filled": True},
+                        "encoding": {"x": q(a, a), "y": q(b, b), "tooltip": [{"field": "donor"}, {"field": a}, {"field": b}]}},
+                       {"data": {"values": [{"ref": 0.0}, {"ref": hi}]}, "mark": {"type": "line", "strokeDash": [4, 4]},
+                        "encoding": {"x": q("ref"), "y": q("ref")}}])
+
+
+def bland_altman(rows, a, b, bias, low, high, node) -> dict:
+    """Mean against difference, with bias and limits of agreement (integration)."""
+    rows = rows_of(rows)
+    for r in rows:
+        if r.get(a) is not None and r.get(b) is not None:
+            r["mean_ab"] = (r[a] + r[b]) / 2
+            r["diff_ba"] = r[b] - r[a]
+    rows = [r for r in rows if "mean_ab" in r]
+    return spec(rows, f"{node}: Bland–Altman ({b} − {a})", select={"field": "donor", "kind": "donor"},
+                layer=[{"mark": {"type": "point", "filled": True},
+                        "encoding": {"x": q("mean_ab", "Mean of the two"), "y": q("diff_ba", f"{b} − {a}"),
+                                     "tooltip": [{"field": "donor"}, {"field": "diff_ba"}]}},
+                       {"mark": {"type": "rule"}, "encoding": {"y": {"datum": bias}}},
+                       {"mark": {"type": "rule", "strokeDash": [4, 4]}, "encoding": {"y": {"datum": low}}},
+                       {"mark": {"type": "rule", "strokeDash": [4, 4]}, "encoding": {"y": {"datum": high}}}])

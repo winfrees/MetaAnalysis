@@ -16,6 +16,7 @@ from ..ontology import Ontologies
 from .checks import Context
 from .checks.catalog import CHECKS as _CATALOG
 from .checks.experiments import CHECKS as _EXP
+from .checks.gui import CHECKS as _GUI
 from .checks.integration import CHECKS as _INT
 from .checks.io import CHECKS as _IO
 from .checks.pipelines import CHECKS as _PIPE
@@ -23,7 +24,7 @@ from .checks.statistics import CHECKS as _STAT
 from .requirements import CURRENT_MILESTONE, LIMITS, REQUIREMENTS, gated
 from .synth.atlas import AtlasSpec, CohortSpec
 
-CHECKS = {**_CATALOG, **_IO, **_PIPE, **_EXP, **_STAT, **_INT}
+CHECKS = {**_CATALOG, **_IO, **_PIPE, **_EXP, **_STAT, **_INT, **_GUI}
 
 
 def load_spec(truth: Path) -> AtlasSpec:

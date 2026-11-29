@@ -1,0 +1,235 @@
+"""Draw a plot specification (`plotspec`) with matplotlib, without Qt (task M7.0).
+
+    fig = matplotlib.figure.Figure()
+    drawn = draw(spec, fig)
+    drawn.row(artist, index)        # the data row of a clicked mark (for drill-down)
+
+The Qt widget (`metaatlas.gui.plotview`) wraps this; exports (SVG / PNG / PDF) and the
+screenshot generator use it directly. Bars that share a category and have a colour field are
+stacked, as in Vega-Lite.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .plotspec import GROUP_COLORS, validate
+
+CMAP = "viridis"
+
+
+@dataclass
+class Drawn:
+    ax: object
+    hits: list = field(default_factory=list)       # (artist, rows aligned with the artist's items)
+    select: dict | None = None
+
+    def row(self, artist, index):
+        for a, rows in self.hits:
+            if a is artist and 0 <= index < len(rows):
+                return rows[index]
+        return None
+
+
+def _enc_list(layer):
+    return layer.get("encoding") or {}
+
+
+def _categories(rows_list, enc_list, ch):
+    """The order of a nominal axis: its `sort` list, else the order of first appearance."""
+    order = []
+    for rows, enc in zip(rows_list, enc_list, strict=True):
+        e = enc.get(ch)
+        if not e or "field" not in e or e.get("type") == "quantitative":
+            continue
+        if isinstance(e.get("sort"), list):
+            for v in e["sort"]:
+                if v not in order:
+                    order.append(v)
+        for r in rows:
+            v = r.get(e["field"])
+            if v is not None and v not in order:
+                order.append(v)
+    return order
+
+
+def _title(enc_list, ch):
+    for enc in enc_list:
+        e = enc.get(ch)
+        if e and "field" in e:
+            return e.get("title", e["field"])
+    return ""
+
+
+class _Colors:
+    def __init__(self, e, rows):
+        self.e = e or {}
+        self.field = self.e.get("field")
+        self.const = self.e.get("value", "#3b7dd8")
+        scale = self.e.get("scale") or {}
+        self.quant = self.e.get("type") == "quantitative"
+        if self.field and not self.quant:
+            dom = scale.get("domain") or []
+            for r in rows:
+                v = r.get(self.field)
+                if v not in dom:
+                    dom = [*dom, v]
+            rng = scale.get("range") or GROUP_COLORS
+            self.map = {v: rng[i % len(rng)] for i, v in enumerate(dom)}
+        elif self.field:
+            import matplotlib
+            vals = np.array([r.get(self.field) for r in rows], dtype=float)
+            lo, hi = (np.nanmin(vals), np.nanmax(vals)) if np.isfinite(vals).any() else (0.0, 1.0)
+            self.norm = matplotlib.colors.Normalize(lo, hi if hi > lo else lo + 1)
+            self.cmap = matplotlib.colormaps[CMAP]
+
+    def of(self, r):
+        if not self.field:
+            return self.const
+        v = r.get(self.field)
+        if self.quant:
+            return self.cmap(self.norm(v)) if v is not None else "#cccccc"
+        return self.map.get(v, "#cccccc")
+
+    def legend(self):
+        if self.field and not self.quant:
+            return [(str(k), c) for k, c in self.map.items()]
+        return []
+
+
+def draw(spec: dict, fig) -> Drawn:
+    validate(spec)
+    fig.clear()
+    ax = fig.add_subplot(111)
+    top = spec.get("data", {}).get("values", [])
+    layers = spec.get("layer") or [spec]
+    rows_list = [(lay.get("data") or {}).get("values", top) if lay is not spec else top for lay in layers]
+    enc_list = [_enc_list(lay) for lay in layers]
+    xcats = _categories(rows_list, enc_list, "x")
+    ycats = _categories(rows_list, enc_list, "y")
+    drawn = Drawn(ax, select=(spec.get("usermeta") or {}).get("select"))
+    legend = {}
+
+    def pos(e, r, cats):
+        if e is None:
+            return None
+        if "datum" in e:
+            return e["datum"]
+        v = r.get(e["field"])
+        if e.get("type") in ("nominal", "ordinal"):
+            return cats.index(v) if v in cats else None
+        return v
+
+    for layer, rows, enc in zip(layers, rows_list, enc_list, strict=True):
+        mark = layer.get("mark")
+        mt = mark if isinstance(mark, str) else mark.get("type")
+        mopt = {} if isinstance(mark, str) else mark
+        dash = (0, tuple(mopt["strokeDash"])) if mopt.get("strokeDash") else "solid"
+        ex, ey = enc.get("x"), enc.get("y")
+        colors = _Colors(enc.get("color"), rows)
+        for k, c in colors.legend():
+            legend.setdefault(k, c)
+        if mt in ("point", "circle", "tick", "text", "line"):
+            pts = [(pos(ex, r, xcats) if ex else 0, pos(ey, r, ycats) if ey else 0, r) for r in rows]
+            pts = [p for p in pts if p[0] is not None and p[1] is not None]
+            if not pts:
+                continue
+            xs, ys = np.array([p[0] for p in pts], float), np.array([p[1] for p in pts], float)
+            prow = [p[2] for p in pts]
+            if mt == "line":
+                order = np.argsort(xs)
+                ax.plot(xs[order], ys[order], color=colors.of(prow[0]) if colors.field else colors.const,
+                        linestyle=dash, linewidth=1)
+                continue
+            if mt == "text":
+                tf = (enc.get("text") or {}).get("field")
+                for x, y, r in pts:
+                    ax.annotate(str(r.get(tf, "")), (x, y), fontsize=8)
+                continue
+            marker = "|" if mt == "tick" else "o"
+            art = ax.scatter(xs, ys, c=[colors.of(r) for r in prow], s=36 if mt != "tick" else 120, marker=marker,
+                             picker=True, pickradius=5, zorder=3, edgecolors="none" if mt != "tick" else None)
+            drawn.hits.append((art, prow))
+        elif mt == "bar":
+            vertical = not (ey and ey.get("type") in ("nominal", "ordinal") and ex and ex.get("type") == "quantitative")
+            cat_e, val_e, cats = (ex, ey, xcats) if vertical else (ey, ex, ycats)
+            base = {}
+            for r in rows:
+                c = pos(cat_e, r, cats)
+                v = r.get(val_e["field"]) if val_e and "field" in val_e else None
+                if c is None or v is None:
+                    continue
+                b0 = base.get(c, 0.0) if colors.field else 0.0
+                if vertical:
+                    art = ax.bar(c, v, bottom=b0, color=colors.of(r), width=0.8, picker=True)
+                else:
+                    art = ax.barh(c, v, left=b0, color=colors.of(r), height=0.8, picker=True)
+                base[c] = b0 + v
+                drawn.hits.append((art.patches[0], [r]))
+        elif mt == "rect":
+            from matplotlib.collections import PatchCollection
+            from matplotlib.patches import Rectangle
+            patches, prow, fc = [], [], []
+            for r in rows:
+                x, y = pos(ex, r, xcats), pos(ey, r, ycats)
+                if x is None or y is None:
+                    continue
+                patches.append(Rectangle((x - 0.5, y - 0.5), 1, 1))
+                prow.append(r)
+                fc.append(colors.of(r))
+            if patches:
+                coll = PatchCollection(patches, facecolors=fc, edgecolors="white", linewidths=0.5, picker=True)
+                ax.add_collection(coll)
+                drawn.hits.append((coll, prow))
+                ax.set_xlim(-0.5, max(len(xcats), 1) - 0.5)
+                ax.set_ylim(max(len(ycats), 1) - 0.5, -0.5)
+        elif mt == "rule":
+            ex2, ey2 = enc.get("x2"), enc.get("y2")
+            col = colors.const
+            if ex and "datum" in ex and not ey:
+                ax.axvline(ex["datum"], color="#888888", linestyle=dash, linewidth=1)
+            elif ey and "datum" in ey and not ex:
+                ax.axhline(ey["datum"], color="#888888", linestyle=dash, linewidth=1)
+            elif ex2 and ey:
+                for r in rows:
+                    y, x1, x2 = pos(ey, r, ycats), r.get(ex.get("field")), r.get(ex2.get("field"))
+                    if None not in (y, x1, x2):
+                        ax.plot([x1, x2], [y, y], color=col, linestyle=dash, linewidth=1.2, zorder=2)
+            elif ey2 and ex:
+                for r in rows:
+                    x, y1, y2 = pos(ex, r, xcats), r.get(ey.get("field")), r.get(ey2.get("field"))
+                    if None not in (x, y1, y2):
+                        ax.plot([x, x], [y1, y2], color=col, linestyle=dash, linewidth=1.2, zorder=2)
+    if xcats:
+        ax.set_xticks(range(len(xcats)), [str(c) for c in xcats], rotation=45 if len(xcats) > 4 else 0,
+                      ha="right" if len(xcats) > 4 else "center", fontsize=8)
+    if ycats:
+        ax.set_yticks(range(len(ycats)), [str(c) for c in ycats], fontsize=8)
+        if not any((lay.get("mark") if isinstance(lay.get("mark"), str) else lay.get("mark", {}).get("type")) == "rect"
+                   for lay in layers):
+            ax.set_ylim(len(ycats) - 0.5, -0.5)
+    ax.set_xlabel(_title(enc_list, "x"))
+    ax.set_ylabel(_title(enc_list, "y"))
+    if spec.get("title"):
+        ax.set_title(spec["title"], fontsize=10)
+    if legend:
+        from matplotlib.patches import Patch
+        ax.legend(handles=[Patch(color=c, label=k) for k, c in legend.items()], fontsize=7, loc="upper left",
+                  bbox_to_anchor=(1.01, 1.0), borderaxespad=0, frameon=False, title=_title(enc_list, "color") or None,
+                  title_fontsize=7)
+    for sc in ("x", "y"):
+        e = next((enc.get(sc) for enc in enc_list if enc.get(sc) and enc.get(sc).get("type") == "quantitative"), None)
+        if e and (e.get("scale") or {}).get("domain"):
+            getattr(ax, f"set_{sc}lim")(*e["scale"]["domain"])
+    fig.tight_layout()
+    return drawn
+
+
+def save(spec: dict, path, size=(7, 4.5), dpi=150):
+    """Write a specification as SVG, PNG or PDF (by the file's suffix)."""
+    from matplotlib.figure import Figure
+    fig = Figure(figsize=size)
+    draw(spec, fig)
+    fig.savefig(path, dpi=dpi)
+    return path
