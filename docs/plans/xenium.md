@@ -36,8 +36,11 @@ requester's first answers are recorded in §0 (2026-11-29).
 
 Usage is in [`../xenium.md`](../xenium.md). Formats stay provisional until E1.0.
 
+**Step 2 is built** (2026-11-30): E1.6, the pseudobulk model and expression outcomes, with
+VV-XEN-05. It provides voom and nb-ql, matched to limma and edgeR, with TMM normalisation
+(decision D18).
+
 **Next:**
-- E1.6 with VV-XEN-05;
 - E1.11's release diff (VV-XEN-08);
 - E1.12;
 - E1.7 and the batch key of E1.13;

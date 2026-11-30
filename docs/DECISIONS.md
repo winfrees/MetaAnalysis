@@ -381,3 +381,35 @@ liberal at α = 0.05. With the smaller PR-sized runs this was hidden in the wide
 - **AnnData and SpatialData readers** now also write counts (adapter version 3), so those
   datasets are read again at their next ingest.
 - **The bundle formats are provisional** until E1.0 checks them against the atlas's bundles.
+
+## D18: The model for counts (E1.6)
+
+**Decision.**
+- **Pseudobulk:** counts are summed per unit × cell type, and the unit is the replicate, as for
+  every other model (PLAN §6). Each cell type is fitted on its own, over all its genes.
+- **Two methods, each matched to R:**
+  - `voom` (default): limma's voom → lmFit → eBayes;
+  - `nb-ql`: edgeR's quasi-likelihood test in its legacy form (`glmQLFit(legacy = TRUE)`, the
+    default of edgeR 4.0), with a common Cox–Reid dispersion and no abundance trend.
+- **TMM by default:** library sizes are scaled by edgeR's TMM factors.
+- **Estimates:** natural-log fold changes. nb-ql reports the unshrunk coefficient.
+
+**Why.**
+- **The two methods:** voom and edgeR's QL test are the two methods recommended for
+  pseudobulk, and both are standard in single-cell and spatial studies.
+- **Matched to R:** an exact match lets VV-XEN-05 check every number against R, as VV-STAT-07
+  does for the other models.
+- **The simplified nb-ql:** the trended dispersion and edgeR 4's newer QL method use internal
+  C++ code, which could only be approximated. A common dispersion with QL moderation is still
+  calibrated (VV-XEN-05) and matches edgeR exactly.
+- **TMM:** without it, a planted increase of a highly expressed marker on tier S4 made two null
+  genes significant.
+
+**Consequences.**
+- **Not yet available:** edgeR's trended or tagwise dispersions and its abundance trend.
+- **TMM's limit:** when many genes all move the same way, TMM under-corrects and type I error
+  rises a little (6–7% at 10% of genes up more than two-fold). VV-XEN-05 reports this.
+- **Infinite fold changes:** a gene with no counts in one group gets an infinite estimate and a
+  warning. Its test is still valid.
+- **Refreshing the fixtures:** `scripts/make_pseudobulk_fixtures.py` needs R with limma and
+  edgeR. The outputs are committed.

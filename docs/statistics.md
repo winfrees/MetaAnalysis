@@ -23,6 +23,7 @@ design:
   models:
     composition: [propeller, dirichlet-multinomial, bayesian]   # default [propeller]
     feature: auto                      # auto (default), mixed or donor-mean
+    pseudobulk: voom                   # expression outcomes: voom (default) or nb-ql
     transform: logit                   # propeller: logit (default) or asin
     moderate: false                    # propeller: limma-style variance moderation (default off, D15)
     multiple_testing: bh               # bh (default), holm or none
@@ -81,6 +82,46 @@ Responses are on the log scale; the estimate is a log fold change (`fold_change`
 A random-effect variance at 0 is reported as a **singular fit**. A test on pooled cells (cells as
 replicates) is not offered. Under the null it rejects far more often than its level, which
 VV-STAT-02 shows.
+
+## Expression outcomes: pseudobulk (E1)
+
+Gene counts are summed per unit × cell type. The unit, not the cell, is the replicate. Each cell
+type is fitted on its own, over all its genes at once, so the variance prior and the trend use
+them all. Each method is matched to its standard R implementation (VV-XEN-05).
+
+| Model | What it is | Matches |
+|---|---|---|
+| `voom` (default) | log-CPM with a lowess mean-variance trend as weights, a weighted linear model per gene, empirical Bayes moderation | limma's `voom` → `lmFit` → `eBayes` (robust = FALSE, trend = FALSE), to 1e-8 |
+| `nb-ql` | a negative binomial GLM per gene with a common Cox–Reid dispersion, quasi-likelihood F tests with moderated QL dispersions and the Poisson bound | edgeR's `estimateGLMCommonDisp` → `glmQLFit` (legacy = TRUE, abundance.trend = FALSE) → `glmQLFTest`, p-values to 1e-6 |
+
+**Estimates.**
+- **Scale:** natural-log fold changes, with `fold_change` = exp.
+- **nb-ql:** the unshrunk GLM coefficient, not edgeR's `prior.count`-shrunk `logFC`. Its
+  standard error is |estimate| / √F.
+- **Infinite fold changes:** a gene with no counts in every unit of one group gets an infinite
+  estimate and a warning. Its test is still valid.
+
+**Normalisation.** Library sizes are scaled by edgeR's TMM factors (`calcNormFactors`) unless
+`normalize: none`. Without them, a large increase in a highly expressed gene in its own cell type
+makes every other gene of that type look lower. On tier S4, the planted HAVCR1 increase made two
+null PT genes "significant" without TMM.
+
+**Limits of TMM.** TMM assumes that most genes do not change, or that changes are balanced. When
+10% of genes all rise more than two-fold, the null genes' type I error is 6–7% instead of 5%
+(VV-XEN-05 reports this, but does not gate on it).
+
+**Mixed panels (decision D17).** A gene missing from a unit is fitted on the units that measure
+it. Its row gives `n_measured` and says how many units it left out. When units measure
+different gene sets, each library size is the sum over the genes every unit measures.
+
+**Filters.**
+- **Units:** units with fewer than `min_cells` cells of the type are left out.
+- **Genes:** a gene needs `min_count` counts in as many units as the smaller group has. Genes
+  below that get a row with the reason and no test.
+
+**The report.** Multiple testing is within the outcome, over all its cell types and genes. The
+report shows the 30 smallest p-values in the plot and the 50 smallest in its tables;
+`results.csv` has every test.
 
 ## Spatial outcomes
 

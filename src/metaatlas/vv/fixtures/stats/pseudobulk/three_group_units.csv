@@ -1,0 +1,16 @@
+unit,donor,group,site,sex
+A-000,A-000,A,SITE-B,female
+A-001,A-001,A,SITE-B,female
+A-002,A-002,A,SITE-A,male
+A-003,A-003,A,SITE-B,female
+A-004,A-004,A,SITE-B,male
+B-000,B-000,B,SITE-A,male
+B-001,B-001,B,SITE-B,female
+B-002,B-002,B,SITE-A,male
+B-003,B-003,B,SITE-A,male
+B-004,B-004,B,SITE-B,male
+C-000,C-000,C,SITE-A,female
+C-001,C-001,C,SITE-B,female
+C-002,C-002,C,SITE-B,male
+C-003,C-003,C,SITE-B,male
+C-004,C-004,C,SITE-B,female

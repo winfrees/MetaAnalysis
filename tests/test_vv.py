@@ -30,7 +30,8 @@ def test_quick_suite_passes(atlas, tmp_path):
     # few simulated studies: the calibration bands widen with them (the V&V workflow runs more,
     # the weekly calibration workflow the full numbers)
     small = {"int03_reps": 20, "stat_reps": 80, "stat_bayes_reps": 6, "stat_spatial_reps": 20, "stat_fdr_reps": 12,
-             "bayes_warmup": 150, "bayes_samples": 300, "exp01_selections": 20, "pipe03_donors": 3}
+             "bayes_warmup": 150, "bayes_samples": 300, "exp01_selections": 20, "pipe03_donors": 3,
+             "xen05_reps": 20}
     doc = run(atlas, tmp_path / "results", limits=small)
     failed = {r["id"]: r["criteria"] or r["notes"] for r in doc["requirements"]
               if r["gated"] and r["status"] != "PASS"

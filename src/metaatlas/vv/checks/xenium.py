@@ -1,4 +1,4 @@
-"""Checks for extension E1 (Xenium): VV-XEN-01 to 04 and 10.
+"""Checks for extension E1 (Xenium): VV-XEN-01 to 05 and 10.
 
 They use the synthetic atlas with tier S4 (`vv.synth.xenium`): Xenium sections for the
 synthetic donors, with v1-sized and 5K-sized panels, in the older (CSV / MEX) and the newer
@@ -323,8 +323,197 @@ def xen10_mixed_panels(ctx: Context) -> Result:
             bad.append((cohort, ct, f"{row['n_cells']} cells, want {want_cells}"))
     res.add("pooled counts of a gene on one panel family use only the datasets that measure it, and are NA where none do",
             not bad, f"{len(pb) - len(bad)} of {len(pb)} unit × type rows" + (f"; {bad[:3]}" if bad else ""), "all")
+    xen10b_experiment_panels(ctx, res)
     return res
 
 
+
+
+# ---- VV-XEN-05 ----------------------------------------------------------------------------
+
+
+def _pb_fixtures():
+    from importlib import resources
+    return Path(str(resources.files("metaatlas.vv") / "fixtures" / "stats" / "pseudobulk"))
+
+
+def _sim_rates(rng, reps, n, method, **kw):
+    """Mean rate of p < 0.05 over the null genes (and the DE genes) of simulated studies."""
+    from ...stats import pseudobulk as pbm
+    from ...stats import simulate
+    from ...stats.design import build
+    null_hits, de_hits = [], []
+    for _ in range(reps):
+        s = simulate.pseudobulk(rng, n, genes=300, **kw)
+        d = build(s.design, ["REF", "AKI"], reference="REF")
+        Y = s.counts[d.units].to_numpy(float)
+        keep = (Y >= 10).sum(axis=1) >= n
+        Y, de = Y[keep], (s.effects != 0)[keep]
+        lib = s.lib * pbm.tmm(Y, s.lib)
+        c, X = d.contrast("AKI", "REF"), d.X.to_numpy(float)
+        r = pbm.voom_limma(Y, lib, X, c) if method == "voom" else pbm.nb_ql(Y, lib, X, c)
+        null_hits.append(float(np.mean(r["p"][~de] < 0.05)))
+        if de.any():
+            de_hits.append(float(np.mean(r["p"][de] < 0.05)))
+    return float(np.mean(null_hits)), (float(np.mean(de_hits)) if de_hits else np.nan), int(keep.sum())
+
+
+def _expression_runs(ctx):
+    """One expression experiment per method on tier S4: AKI vs REF, all genes."""
+    if "e1-expr" in ctx.memo:
+        return ctx.memo["e1-expr"]
+    from ...experiments.run import Experiments
+    from ...experiments.spec import ExperimentSpec
+    folder, cat = setup(ctx)
+    runs = {}
+    for method in ("voom", "nb-ql"):
+        spec = {"name": f"vv-xen05-{method}", "release": "r1", "source": {"objects": "ingested"},
+                "select": {"cohorts": ["REF", "AKI"], "modality": ["xenium"]},
+                "design": {"outcomes": [{"expression": {"by": "cell_type"}}], "contrasts": [["AKI", "REF"]],
+                           "models": {"pseudobulk": method}}}
+        ex = Experiments(cat)
+        run = ex.run(ex.plan(ExperimentSpec(**spec)))
+        runs[method] = Path(run["folder"])
+    ctx.memo["e1-expr"] = runs
+    return runs
+
+
+def xen05_pseudobulk(ctx: Context) -> Result:
+    from ...stats import pseudobulk as pbm
+    from .statistics import band
+    res = Result()
+    F = _pb_fixtures()
+    rows = []
+    for case in ("two_group", "three_group", "sparse"):
+        Y = pd.read_csv(F / f"{case}_counts.csv", index_col=0).to_numpy(float)
+        lib = pd.read_csv(F / f"{case}_lib.csv")["lib"].to_numpy()
+        X = pd.read_csv(F / f"{case}_design.csv").to_numpy(float)
+        c = pd.read_csv(F / f"{case}_contrast.csv")["c"].to_numpy()
+        units = pd.read_csv(F / f"{case}_units.csv").set_index("unit")
+        cols = pd.read_csv(F / f"{case}_counts.csv", index_col=0, nrows=0).columns
+        grp = units.loc[cols, "group"].to_numpy()
+        a, b = {"three_group": ("B", "C")}.get(case, ("AKI", "REF"))
+        R_ = pd.read_csv(F / f"{case}_r.csv")
+        nf = pbm.tmm(Y, lib)
+        nf_r = pd.read_csv(F / f"{case}_tmm_r.csv")["norm_factor"].to_numpy()
+        L = lib * nf
+        v = pbm.voom_limma(Y, L, X, c)
+        sides = np.where(grp == a, 1, np.where(grp == b, -1, 0))
+        q = pbm.nb_ql(Y, L, X, c, dispersion=float(R_.dispersion[0]), sides=sides)
+        own = pbm.nb_ql(Y, L, X, c, sides=sides)
+        inf_r = np.abs(R_.nbql_coef.to_numpy()) > 1e6
+        fin = ~inf_r
+        rel = lambda x, y: float(np.nanmax(np.abs(x - y) / np.abs(y)))  # noqa: E731
+        rows.append({"case": case, "genes": len(Y),
+                     "tmm_rel": float(np.max(np.abs(nf / nf_r - 1))),
+                     "voom_log2fc_rel": rel(v["estimate"] / np.log(2), R_.voom_log2fc.to_numpy()),
+                     "voom_t_rel": rel(v["statistic"], R_.voom_t.to_numpy()),
+                     "voom_p_rel": rel(v["p"], R_.voom_p.to_numpy()),
+                     "voom_df_prior_rel": (0.0 if np.isinf(v["df_prior"]) and np.isinf(R_.voom_df_prior[0])
+                                           else abs(v["df_prior"] / R_.voom_df_prior[0] - 1)),
+                     "nbql_coef_abs": float(np.max(np.abs(q["estimate"][fin] - R_.nbql_coef.to_numpy()[fin]))),
+                     "nbql_infinite_same": bool(np.array_equal(q["infinite"], inf_r)),
+                     "nbql_p_rel": rel(q["p"], R_.nbql_p.to_numpy()),
+                     "nbql_df_prior_rel": (0.0 if np.isinf(q["df_prior"]) and np.isinf(R_.nbql_df_prior[0])
+                                           else abs(q["df_prior"] / R_.nbql_df_prior[0] - 1)),
+                     "poisson_bound": q["poisson_bound"], "poisson_bound_r": int(R_.below_poisson_bound.sum()),
+                     "dispersion_rel": abs(own["dispersion"] / R_.dispersion[0] - 1)})
+    tab = pd.DataFrame(rows)
+    res.tables["xen05_reference"] = tab
+    res.add("TMM normalisation factors agree with edgeR's calcNormFactors", (tab.tmm_rel < 1e-10).all(),
+            f"max rel. {tab.tmm_rel.max():.1e}", "1e-10")
+    vmax = float(tab[["voom_log2fc_rel", "voom_t_rel", "voom_p_rel", "voom_df_prior_rel"]].to_numpy().max())
+    res.add("voom agrees with limma (voom, lmFit, eBayes): fold changes, t, p-values and the variance prior",
+            vmax < 1e-6, f"max rel. {vmax:.1e} over {int(tab.genes.sum())} genes in 3 cases", "1e-6")
+    # edgeR's glmFit stops at a relative deviance change of 1e-6, so its coefficients can sit
+    # ~1e-4 from the optimum along a flat direction; the deviances (and p-values) agree to 1e-6
+    ok = (tab.nbql_coef_abs < 1e-3).all() and (tab.nbql_p_rel < 1e-4).all() and (tab.nbql_df_prior_rel < 1e-6).all() \
+        and tab.nbql_infinite_same.all() and (tab.poisson_bound == tab.poisson_bound_r).all()
+    res.add("nb-ql agrees with edgeR (glmQLFit legacy, glmQLFTest): coefficients, p-values, prior, Poisson bound "
+            "and infinite fold changes", ok,
+            f"coef abs {tab.nbql_coef_abs.max():.1e}; p rel {tab.nbql_p_rel.max():.1e}; Poisson-bound genes "
+            f"{tab.poisson_bound.tolist()} vs {tab.poisson_bound_r.tolist()}",
+            "coef 1e-3 abs. (edgeR's fit tolerance); p 1e-4 rel.; equal")
+    res.add("the common dispersion agrees with edgeR's estimateGLMCommonDisp (Cox–Reid)",
+            (tab.dispersion_rel < 1e-3).all(), f"max rel. {tab.dispersion_rel.max():.1e}", "1e-3")
+    # calibration and power by simulation
+    reps = int(ctx.limits["xen05_reps"])
+    rng = np.random.default_rng([ctx.spec.seed, 45])
+    cal = []
+    for setting, kw in (("null", {"n_de": 0}), ("balanced effects", {"n_de": 30, "effect_sd": 1.0}),
+                        ("one-sided effects", {"n_de": 30, "effect": 1.0})):
+        for n in (4, 8):
+            for method in ("voom", "nb-ql"):
+                t1, pw, genes = _sim_rates(rng, reps, n, method, **kw)
+                cal.append({"setting": setting, "n_per_group": n, "method": method, "reps": reps,
+                            "type1": t1, "power": pw})
+    cal = pd.DataFrame(cal)
+    res.tables["xen05_calibration"] = cal
+    gated = cal[cal.setting != "one-sided effects"]
+    lo, hi = band(0.05, reps * 200, family=len(gated))
+    res.add("type I error at α = 0.05 is calibrated (null genes; no effects, or balanced effects)",
+            gated.type1.between(lo, hi).all(), ", ".join(f"{r.method} n={r.n_per_group} {r.setting}: {r.type1:.3f}"
+                                                        for r in gated.itertuples()), f"[{lo:.3f}, {hi:.3f}]")
+    one = cal[cal.setting == "one-sided effects"]
+    res.notes.append("Reported, not gated: with 10% of genes all up two-fold-plus, TMM under-corrects and the null "
+                     "genes' type I error is " + ", ".join(f"{r.method} n={r.n_per_group}: {r.type1:.3f}"
+                                                         for r in one.itertuples()))
+    pw8 = cal[(cal.setting == "one-sided effects") & (cal.n_per_group == 8)]
+    res.add("power for a log fold change of 1 with 8 units per group", (pw8.power >= 0.9).all(),
+            ", ".join(f"{r.method}: {r.power:.3f}" for r in pw8.itertuples()), "≥ 0.9")
+    # the planted effect on tier S4, through an experiment
+    folder, cat = setup(ctx)
+    t, info = _truth(folder)
+    pt = {v: k for k, v in info["cluster_labels"].items()}[sx.PLANTED["cell_type"]]
+    truth = float(np.log(sx.PLANTED["fold"]))
+    found, null_rates, n_null = [], [], 0
+    for method, run in _expression_runs(ctx).items():
+        r = pd.read_csv(run / "stats" / "results.csv", dtype={"cell_type": str})
+        r = r[r["p"].notna()]
+        hit = r[(r.cell_type == pt) & (r.feature == sx.PLANTED["gene"])].iloc[0]
+        others = r[~((r.cell_type == pt) & (r.feature == sx.PLANTED["gene"]))]
+        null_rates.append(float((others.p < 0.05).mean()))
+        n_null = len(others)
+        found.append({"method": method, "estimate": hit.estimate, "ci_low": hit.ci_low, "ci_high": hit.ci_high,
+                      "q": hit.q, "null_rate": null_rates[-1],
+                      "false_discoveries": int((others.q < 0.05).sum())})
+    ft = pd.DataFrame(found)
+    res.tables["xen05_s4"] = ft
+    res.add(f"the planted {sx.PLANTED['gene']} ×{sx.PLANTED['fold']:g} in {sx.PLANTED['cell_type']} (AKI) is found "
+            "(q < 0.05) and its 95% interval covers the truth, by both methods",
+            ((ft.q < 0.05) & (ft.ci_low <= truth) & (ft.ci_high >= truth)).all(),
+            "; ".join(f"{r.method}: {r.estimate:.3f} [{r.ci_low:.3f}, {r.ci_high:.3f}], q {r.q:.1e}" for r in ft.itertuples()),
+            f"log 3 = {truth:.3f}")
+    lo2, hi2 = band(0.05, n_null, family=2)
+    res.add("on tier S4 the other genes (all null) are rejected at the nominal rate",
+            all(lo2 <= x <= hi2 for x in null_rates),
+            ", ".join(f"{r.method}: {r.null_rate:.3f} ({r.false_discoveries} at q < 0.05)" for r in ft.itertuples()),
+            f"[{lo2:.3f}, {hi2:.3f}] of {n_null} tests")
+    res.notes.append("R reference fixtures: " + (F / "R_version.txt").read_text(encoding="utf-8").replace("\n", " ").strip())
+    return res
+
+
+def xen10b_experiment_panels(ctx: Context, res: Result):
+    """VV-XEN-10, experiment part: a gene on one panel family is tested on exactly the units
+    whose panel holds it, and the others are named."""
+    folder, cat = setup(ctx)
+    t, info = _truth(folder)
+    run = _expression_runs(ctx)["voom"]
+    r = pd.read_csv(run / "stats" / "results.csv", dtype={"cell_type": str})
+    cov = pd.read_csv(run / "base" / "expression_coverage.csv") if (run / "base" / "expression_coverage.csv").exists() \
+        else pd.DataFrame()
+    panels = {p["id"]: set(p["genes"]) for p in cat.records("panel")}
+    only5k = panels["XEN-PRIME-5K"] - panels["XEN-V1-KIDNEY"]
+    sel = t[t.cohort.isin(["REF", "AKI"])]
+    n5k = int((sel.panel == "XEN-PRIME-5K").sum())
+    part = r[r.feature.isin(only5k) & r["n_measured"].notna()]
+    ok_n = bool(len(part)) and (part["n_measured"] <= n5k).all() and (part.n_measured < part.n_units).all()
+    named = part["warnings"].fillna("").str.contains("not measured in").all() if len(part) else False
+    res.add("an experiment on a gene of one panel family uses only the units whose panel holds it, and says how "
+            "many it left out", ok_n and named,
+            f"{len(part)} tests of 5K-only genes; units measured ≤ {n5k} (the 5K sections of REF and AKI)", "all")
+    return cov
+
+
 CHECKS = {f.__name__: f for f in (xen01_adapter, xen02_expression_store, xen03_catalogue_checks, xen04_qc,
-                                  xen10_mixed_panels)}
+                                  xen05_pseudobulk, xen10_mixed_panels)}

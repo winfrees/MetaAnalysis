@@ -187,7 +187,8 @@ class Experiments:
             pd.DataFrame([{"dataset": d, "problem": e} for d, e in failed.items()],
                          columns=["dataset", "problem"]).to_csv(out / "failed.csv", index=False)
             store = ObjectStore(v.store_root)
-            comps, feats, dcomps, dfeats, spat, dspat = [], [], [], [], [], []
+            comps, feats, dcomps, dfeats, spat, dspat, pbs, covs = [], [], [], [], [], [], [], []
+            expr_notes = []
             for i, (kind, o) in enumerate(outcomes):
                 if units.empty:
                     continue
@@ -197,17 +198,24 @@ class Experiments:
                 elif kind == "feature":
                     feats.append(aggregate.feature(store, units, o).assign(outcome=i))
                     dfeats.append(aggregate.feature(store, units, o, level="dataset").assign(outcome=i))
+                elif kind == "expression":
+                    pb, cov, notes = aggregate.expression(store, units, o)
+                    pbs.append(pb.assign(outcome=i))
+                    covs.append(cov.assign(outcome=i))
+                    expr_notes += notes
                 else:
                     u, dtab = aggregate.spatial(store, units, o, seed=spec.seed)
                     spat.append(u.assign(outcome=i))
                     dspat.append(dtab.assign(outcome=i))
             for name, parts in (("composition", comps), ("features", feats), ("spatial", spat),
                                 ("dataset_composition", dcomps), ("dataset_features", dfeats),
-                                ("dataset_spatial", dspat)):
+                                ("dataset_spatial", dspat), ("pseudobulk", pbs), ("expression_coverage", covs)):
                 if parts:
                     pd.concat(parts, ignore_index=True).to_csv(out / f"{name}.csv", index=False)
             summary[v.id] = {"values": v.values, "datasets": len(units), "units": int(units["unit"].nunique()) if len(units) else 0,
                              "failed": len(failed)}
+            if expr_notes:
+                summary[v.id]["expression_notes"] = expr_notes
         record = {"experiment": spec.name, "run_id": plan.run_id, "spec_hash": spec.hash(),
                   "release": spec.release, "catalogue_hash": plan.release_hash,
                   "source": spec.source.model_dump(), "variants": summary, "engine_runs": engine_runs,

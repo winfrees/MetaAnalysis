@@ -624,7 +624,9 @@ atlas browser; more integration plug-ins; and federated queries across instituti
 Planned after M7, before or alongside M8. Each has its own plan with tasks and V&V
 requirements; the requirements join the registry when the work starts. **E1 step 1 is
 built:** the adapter, panels and releases, the expression store, QC, tier S4 and VV-XEN-01 to
-04 and 10 ([`xenium.md`](xenium.md)).
+04 and 10 ([`xenium.md`](xenium.md)). **Step 2 is built:** the pseudobulk model for counts
+(voom and nb-ql, matched to limma and edgeR) and expression outcomes in experiments, with
+VV-XEN-05.
 
 | # | Extension | Plan | Summary |
 |---|---|---|---|

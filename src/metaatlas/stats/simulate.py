@@ -10,6 +10,9 @@ group, site, …) and the responses, with the true effect known exactly.
   effect_k · group (the DM / Bayesian estimand).
 - `features`: log mean of a marker per dataset = μ + effect · group + site effect + donor effect
   + dataset effect; cells are log-normal around it. Returns donor means, dataset means and cells.
+- `pseudobulk`: counts summed per unit for one cell type (genes × units), negative binomial
+  around a gene's base mean × the unit's library × a log-normal donor effect, with a log fold
+  change for the first `n_de` genes in the second group (E1.6; the pseudobulk estimand).
 """
 from __future__ import annotations
 
@@ -28,6 +31,8 @@ class Study:
     cells: pd.DataFrame | None = None         # donor, group, value (for the pooled-cells control)
     truth: float = 0.0
     target: str = ""
+    lib: np.ndarray | None = None             # pseudobulk: library size per unit
+    effects: np.ndarray | None = None         # pseudobulk: true log fold change per gene
 
 
 TYPES = ("PT", "Endothelial", "Fibroblast", "Podocyte", "Macrophage", "T cell")
@@ -105,3 +110,29 @@ def spatial_null(rng, n_cells=600, size=500.0, types=TYPES, p=BASE):
     pts = rng.uniform(0, size, (n_cells, 2))
     lab = rng.choice(list(types), size=n_cells, p=p)
     return pts, lab
+
+
+def pseudobulk(rng, n_per_group=6, genes=400, n_de=0, effect_sd=1.0, effect=None, dispersion=0.1, donor_sd=0.2,
+               site_effect=0.0, lib=(5e4, 2e5), base_mean=3.0, base_sd=1.5, poisson_genes=0,
+               groups=("REF", "AKI")) -> Study:
+    """`counts`: genes × units (index gene ids g0000…; columns the design's units). The first
+    `n_de` genes have a log fold change (drawn N(0, effect_sd), or `effect` for all); the next
+    `poisson_genes` genes are Poisson (no extra variation)."""
+    d = _design(rng, n_per_group, groups)
+    n = len(d)
+    g2 = (d["group"] == groups[1]).to_numpy(float)
+    site = (d["site"] == "SITE-B").to_numpy(float)
+    base = np.exp(rng.normal(base_mean, base_sd, genes))
+    libs = rng.uniform(lib[0], lib[1], n).round()
+    eff = np.zeros(genes)
+    if n_de:
+        eff[:n_de] = effect if effect is not None else rng.normal(0, effect_sd, n_de)
+    mu = base[:, None] * np.exp(eff[:, None] * g2[None] + site_effect * site[None]
+                                + rng.normal(0, donor_sd, (genes, n))) * libs[None] / 1e5
+    counts = rng.negative_binomial(1 / dispersion, 1 / (1 + dispersion * mu)).astype(float)
+    if poisson_genes:
+        pg = slice(n_de, n_de + poisson_genes)
+        plain = base[pg, None] * np.exp(eff[pg, None] * g2[None]) * libs[None] / 1e5
+        counts[pg] = rng.poisson(plain)
+    frame = pd.DataFrame(counts, index=[f"g{i:04d}" for i in range(genes)], columns=list(d["unit"]))
+    return Study(d, counts=frame, truth=0.0, lib=libs, effects=eff)
