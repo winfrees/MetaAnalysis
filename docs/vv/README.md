@@ -61,6 +61,13 @@ truth/truth/donors.csv    each donor's true cell type proportions (Dirichlet dra
 The planted-error manifests used by VV-CAT-02, VV-CAT-07 and VV-SEC-01 are made from it
 (`vv/synth/errors.py`): 23 variants with one known problem each.
 
+## Synthetic Xenium (tier S4, extension E1)
+
+`metaatlas-vv generate TRUTH --xenium` adds Xenium bundles for the synthetic donors. They use v1-
+and 5K-sized panels, in both bundle layouts, with known means, controls, a planted effect and one
+poor section (`vv/synth/xenium.py`; [../xenium.md](../xenium.md)). VV-XEN-* add tier S4 to a copy of
+the truth themselves, so a plain `generate` is enough to run them. They need h5py (`.[omics]`).
+
 ## The adapter fixtures (M2)
 
 `src/metaatlas/vv/fixtures/adapters/` holds tables written by the real IBIF napari and vtea-core

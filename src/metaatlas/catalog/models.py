@@ -5,6 +5,7 @@ One manifest describes one atlas. Every entity except the atlas itself names its
 
     Atlas > Cohort (membership) > Donor > Specimen > Region > Dataset > File / Channel
                                                               Reagent < Channel
+                                                              Panel   < Dataset (gene panels, E1)
 
 Models hold what a curator states. Values the catalogue computes (file sizes, checksums) are
 added at import. Anything that could identify a person is rejected (see `phi.py`).
@@ -105,6 +106,28 @@ class Region(Entity):
         return ("specimen", self.specimen)
 
 
+PANEL_FAMILIES = ("xenium-v1", "xenium-prime-5k", "xenium-custom", "other")
+
+
+class Panel(Entity):
+    """A gene panel (extension E1): the genes a targeted spatial transcriptomics assay
+    measures, such as a Xenium v1 tissue panel or the Xenium Prime 5K panel.
+
+    `genes_file` (relative to the manifest) lists the genes: 10x's `gene_panel.json`, or a CSV /
+    TSV with a `gene` (or `symbol`, `name`) column, or one symbol per line. The import reads it
+    and stores the genes, their HGNC identifiers, the add-ons and a checksum. A gene not on a
+    dataset's panel is missing (NA) in that dataset, never 0."""
+
+    kind: Literal["panel"] = "panel"
+    id: ID
+    name: str = Field(min_length=1)
+    family: Literal[PANEL_FAMILIES]  # type: ignore[valid-type]
+    version: str | None = None
+    vendor: str | None = None
+    genes_file: str = Field(min_length=1)
+    addons_file: str | None = None      # genes added to a predesigned panel, if listed apart
+
+
 class Dataset(Entity):
     kind: Literal["dataset"] = "dataset"
     id: ID
@@ -119,12 +142,22 @@ class Dataset(Entity):
     voxel_x_um: float | None = Field(default=None, gt=0)
     qc: Literal["pending", "passed", "failed"] = "pending"
     batch: dict[str, Scalar] = {}
+    panel: ID | None = None             # gene panel (targeted spatial transcriptomics, E1)
+    source_release: str | None = None   # the data release it came from (e.g. an atlas portal's "v21")
 
     def parent(self):
         return ("specimen", self.specimen)
 
+    def data(self):
+        # fields added after M1 are stored only when set, so earlier records keep their hashes
+        d = super().data()
+        for k in ("panel", "source_release"):
+            if d.get(k) is None:
+                d.pop(k, None)
+        return d
 
-FILE_FORMATS = ("ibif-workspace", "ibif-table", "vtea-table", "anndata", "spatialdata", "table",
+
+FILE_FORMATS = ("ibif-workspace", "ibif-table", "vtea-table", "anndata", "spatialdata", "xenium", "table",
                 "image", "other")
 
 
@@ -199,10 +232,10 @@ class Channel(Entity):
 
 MODELS: dict[str, type[Entity]] = {
     m.model_fields["kind"].default: m
-    for m in (Atlas, Cohort, Donor, Specimen, Region, Dataset, File, Reagent, Channel)
+    for m in (Atlas, Cohort, Donor, Specimen, Region, Panel, Dataset, File, Reagent, Channel)
 }
 # Import order: parents before children
-ORDER = ("atlas", "reagent", "cohort", "donor", "specimen", "region", "dataset", "file", "channel")
+ORDER = ("atlas", "reagent", "panel", "cohort", "donor", "specimen", "region", "dataset", "file", "channel")
 # Manifest columns that hold lists (separated by ';') and prefixes that fill a dict
 LIST_FIELDS = {"cohort": {"donors"}, "donor": {"cohorts"}}
 DICT_PREFIX = {"donor": ("cov.", "covariates"), "dataset": ("batch.", "batch")}

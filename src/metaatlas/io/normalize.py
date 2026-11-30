@@ -224,7 +224,7 @@ def normalize(raw: RawTable, ds: dict, channels: list[dict], adapter: str) -> Ob
     core_dict = [{"column": c, "kind": "core", "objects": primary, "units": CORE_UNITS.get(c, ""),
                   "adapter": adapter} for c in CORE]
     dict_df = pd.DataFrame(core_dict + sorted(dictionary, key=lambda d: d["column"]), columns=DICTIONARY)
-    return ObjectTable(ds["id"], frame, dict_df, adapter, notes, raw.napari, dict(raw.labels))
+    return ObjectTable(ds["id"], frame, dict_df, adapter, notes, raw.napari, dict(raw.labels), raw.expression)
 
 
 def _entry(column, kind, col, units, source, adapter, stat="", marker="", ch=None, mapped=None):

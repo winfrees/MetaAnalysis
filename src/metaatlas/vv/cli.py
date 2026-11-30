@@ -1,7 +1,8 @@
 """`metaatlas-vv`: the verification and validation suite.
 
-    metaatlas-vv generate vv/truth [--quick] [--seed N] [--omics]   the synthetic atlas (truth);
-                                                       --omics adds tier S3 (snRNA-seq AnnData)
+    metaatlas-vv generate vv/truth [--quick] [--seed N] [--omics] [--xenium]   the synthetic atlas (truth);
+                                                       --omics adds tier S3 (snRNA-seq AnnData),
+                                                       --xenium tier S4 (Xenium bundles)
     metaatlas-vv run vv/truth vv/results [--only ID ...] [--limits FILE] [--db URL] [--strict]
     metaatlas-vv report vv/results                         report.html + report.md
     metaatlas-vv all vv [--quick] [--strict] [--db URL]    generate + run + report
@@ -34,6 +35,7 @@ def main(argv=None):
     g = sub.add_parser("generate")
     g.add_argument("truth")
     g.add_argument("--omics", action="store_true", help="add tier S3: snRNA-seq AnnData files (needs anndata)")
+    g.add_argument("--xenium", action="store_true", help="add tier S4: Xenium bundles, v1 and 5K panels (needs h5py)")
     r = sub.add_parser("run")
     r.add_argument("truth")
     r.add_argument("results")
@@ -90,6 +92,10 @@ def main(argv=None):
             from .synth import omics
             s3 = omics.add(args.truth)
             print(f"tier S3: {s3['datasets']} snRNA-seq dataset(s), {s3['nuclei']} nuclei")
+        if args.xenium:
+            from .synth import xenium
+            s4 = xenium.add(args.truth)
+            print(f"tier S4: {s4['datasets']} Xenium section(s), panels {s4['panels']}")
         return 0
     truth = Path(args.truth) if args.cmd == "run" else Path(args.folder) / "truth"
     results = Path(args.results) if args.cmd == "run" else Path(args.folder) / "results"

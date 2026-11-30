@@ -69,6 +69,7 @@ V&V suite in [docs/vv/README.md](docs/vv/README.md).
 | [docs/DECISIONS.md](docs/DECISIONS.md) | The accepted design decisions and their consequences |
 | [docs/catalog.md](docs/catalog.md) | The catalogue: manifest format, checks, queries, versions and releases |
 | [docs/objects.md](docs/objects.md) | Object tables: the readers, the table format, units and markers, the object store |
+| [docs/xenium.md](docs/xenium.md) | Xenium datasets (E1): gene panels, the bundle reader, the expression store, QC |
 | [docs/pipelines.md](docs/pipelines.md) | Pipelines: specs, steps, the input contract, caching, executors (local, SLURM), provenance |
 | [docs/experiments.md](docs/experiments.md) | Comparison experiments: selection, groups, design, confounding, sweeps, unit-level summaries |
 | [docs/statistics.md](docs/statistics.md) | Statistics: the composition, feature and spatial models, agreement, multiple testing, power, the report |

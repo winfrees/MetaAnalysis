@@ -11,7 +11,7 @@ reading and normalising apart means every format gets the same unit and marker r
     table.frame, table.dictionary, table.notes
 
 Built-in adapters: `ibif-workspace`, `ibif-table`, `vtea-table`, `anndata`, `spatialdata`,
-`table` (any CSV / Parquet with a column map). Others can be added as entry points in the
+`xenium` (10x Xenium output bundles, E1), `table` (any CSV / Parquet with a column map). Others can be added as entry points in the
 group `metaatlas.adapters`.
 """
 from __future__ import annotations
@@ -54,6 +54,9 @@ class RawTable:
     notes: list[str] = field(default_factory=list)
     napari: str | None = None     # what to open in IBIF napari for this dataset (M7)
     labels: dict[str, str] = field(default_factory=dict)  # object set -> labels image path
+    # counts for the expression store (E1.3): {"matrix": cells × features (scipy sparse, in
+    # the table's row order), "features": DataFrame [id, name, type], "cell_ids", "meta"}
+    expression: Any = None
 
 
 @dataclass
@@ -67,6 +70,7 @@ class ObjectTable:
     notes: list[str] = field(default_factory=list)
     napari: str | None = None
     labels: dict[str, str] = field(default_factory=dict)
+    expression: Any = None
 
 
 class AdapterError(ValueError):
@@ -85,10 +89,10 @@ class Adapter(Protocol):
 
 
 def adapters() -> dict[str, Adapter]:
-    from . import generic, ibif, omics, vtea
+    from . import generic, ibif, omics, vtea, xenium
     found: dict[str, Adapter] = {}
     for a in (ibif.WorkspaceAdapter(), ibif.TableAdapter(), vtea.TableAdapter(),
-              omics.AnnDataAdapter(), omics.SpatialDataAdapter(), generic.TableAdapter()):
+              omics.AnnDataAdapter(), omics.SpatialDataAdapter(), xenium.XeniumAdapter(), generic.TableAdapter()):
         found[a.name] = a
     for ep in entry_points(group="metaatlas.adapters"):
         a = ep.load()()
@@ -150,7 +154,33 @@ def read_dataset(catalog, dataset: str, options: dict | None = None, adapter: st
     channels = [c for c in catalog.records("channel") if c["dataset"] == dataset]
     out = normalize(raw, ds, channels, adapter=a.name)
     out.notes = raw.notes + out.notes
+    out.expression = raw.expression
+    px = (raw.expression or {}).get("meta", {}).get("pixel_size_um") if raw.expression else None
+    for axis in ("voxel_x_um", "voxel_y_um"):
+        if px is not None and ds.get(axis) is not None and abs(float(ds[axis]) - float(px)) > 1e-6:
+            raise AdapterError(f"{dataset}: the bundle's pixel size is {px} µm, the catalogue's {axis} {ds[axis]} µm")
+    if out.expression is not None and ds.get("panel"):
+        out.notes += panel_notes(catalog, ds, out.expression["features"])
     return out
+
+
+def panel_notes(catalog, ds, features) -> list[str]:
+    """Compare a dataset's measured genes with its catalogue panel (E1.2, E1.13)."""
+    panels = {p["id"]: p for p in catalog.records("panel")}
+    panel = panels.get(ds["panel"])
+    if panel is None:
+        raise AdapterError(f"{ds['id']}: panel {ds['panel']!r} is not in the catalogue")
+    measured = set(features.loc[features["type"] == "Gene Expression", "name"])
+    listed = set(panel.get("genes") or [])
+    extra, absent = sorted(measured - listed), sorted(listed - measured)
+    notes = []
+    if extra:
+        raise AdapterError(f"{ds['id']}: {len(extra)} gene(s) in the data are not on panel {panel['id']!r} "
+                           f"(e.g. {', '.join(extra[:8])}); is the panel right?")
+    if absent:
+        notes.append(f"{len(absent)} gene(s) of panel {panel['id']!r} have no counts in the data "
+                     f"(e.g. {', '.join(absent[:8])})")
+    return notes
 
 
 __all__ = ["Adapter", "AdapterError", "Column", "ObjectTable", "RawTable", "adapter_for", "adapters",

@@ -1,0 +1,207 @@
+"""The expression store (extension E1, task E1.3): count matrices kept beside the object tables.
+
+The object table is for per-object values that models and plots use. A full count matrix
+does not belong there: 5,000 genes for 10⁶ cells of a Xenium Prime 5K section, or an
+snRNA-seq matrix. So adapters that read counts (Xenium, AnnData) hand them over, and ingest
+writes them here, one folder per dataset:
+
+    <store>/expression/<dataset>/counts.zarr   sparse CSC (cells × features; columns = features), so a
+                                               few genes are read without the rest
+    <store>/expression/<dataset>/features.parquet   id, name (symbol), type ("Gene Expression", controls …)
+    <store>/expression/<dataset>/cells.parquet      the object table's row order (cell ids)
+    <store>/expression/<dataset>/meta.json          shape, totals, the bundle's metadata
+
+**A gene that a dataset does not measure is missing (NA), never 0** (E1.13). `genes()` gives
+NaN columns for such genes, and `pseudobulk()` leaves those sums missing and counts only the
+cells of datasets that measure each gene.
+
+Works with Zarr 2 and 3.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import uuid
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+GENE_TYPE = "Gene Expression"
+
+
+def _create(group, name, data, chunk=1_000_000):
+    data = np.asarray(data)
+    chunks = (max(1, min(len(data), chunk)),) if data.ndim == 1 and len(data) else None
+    for method in ("create_array", "create_dataset"):
+        f = getattr(group, method, None)
+        if f is None:
+            continue
+        try:
+            return f(name, data=data, chunks=chunks) if chunks else f(name, data=data)
+        except TypeError:
+            continue
+    group[name] = data
+    return group[name]
+
+
+def _zarr():
+    try:
+        import zarr
+    except ImportError:
+        raise ImportError("the expression store needs zarr (pip install 'metaatlas[omics]')") from None
+    return zarr
+
+
+class ExpressionStore:
+    def __init__(self, root):
+        self.root = Path(root)
+
+    @classmethod
+    def of(cls, catalog):
+        if catalog.store_dir is None:
+            raise ValueError("the catalogue has no store folder")
+        return cls(Path(catalog.store_dir) / "expression")
+
+    def folder(self, dataset):
+        return self.root / dataset
+
+    def datasets(self):
+        return sorted(p.name for p in self.root.iterdir() if (p / "meta.json").exists()) if self.root.exists() else []
+
+    def has(self, dataset):
+        return (self.folder(dataset) / "meta.json").exists()
+
+    # ---- writing ---------------------------------------------------------------------------
+
+    def write(self, dataset, matrix, features: pd.DataFrame, cell_ids, meta=None):
+        """Write one dataset's counts (cells × features, rows in the object table's order),
+        atomically (a temporary folder moved into place)."""
+        import scipy.sparse as sp
+        zarr = _zarr()
+        m = sp.csc_matrix(matrix)
+        if m.shape != (len(cell_ids), len(features)):
+            raise ValueError(f"{dataset}: matrix {m.shape} vs {len(cell_ids)} cells × {len(features)} features")
+        self.root.mkdir(parents=True, exist_ok=True)
+        tmp = self.root / f".tmp-{dataset}-{uuid.uuid4().hex[:8]}"
+        tmp.mkdir()
+        g = zarr.open_group(str(tmp / "counts.zarr"), mode="w")
+        dtype = np.int32 if np.issubdtype(m.dtype, np.integer) or np.all(np.mod(m.data, 1) == 0) else np.float32
+        _create(g, "data", m.data.astype(dtype))
+        _create(g, "indices", m.indices.astype(np.int32))
+        _create(g, "indptr", m.indptr.astype(np.int64))
+        feats = features.reset_index(drop=True)[["id", "name", "type"]].astype(str)
+        feats.to_parquet(tmp / "features.parquet", index=False)
+        pd.DataFrame({"cell_id": [str(c) for c in cell_ids]}).to_parquet(tmp / "cells.parquet", index=False)
+        is_gene = feats["type"].to_numpy() == GENE_TYPE
+        col_sums = np.asarray(m.sum(0)).ravel()
+        info = {"dataset": dataset, "shape": [int(m.shape[0]), int(m.shape[1])], "nnz": int(m.nnz),
+                "genes": int(is_gene.sum()), "gene_total": float(col_sums[is_gene].sum()),
+                "total": float(col_sums.sum()), "meta": meta or {}}
+        (tmp / "meta.json").write_text(json.dumps(info, indent=1, default=str) + "\n", encoding="utf-8")
+        target = self.folder(dataset)
+        if target.exists():
+            shutil.rmtree(target)
+        tmp.rename(target)
+        return info
+
+    def remove(self, dataset):
+        if self.folder(dataset).exists():
+            shutil.rmtree(self.folder(dataset))
+
+    # ---- reading ---------------------------------------------------------------------------
+
+    def meta(self, dataset) -> dict:
+        p = self.folder(dataset) / "meta.json"
+        if not p.exists():
+            raise KeyError(f"no counts for dataset {dataset!r} in the expression store")
+        return json.loads(p.read_text(encoding="utf-8"))
+
+    def features(self, dataset) -> pd.DataFrame:
+        self.meta(dataset)
+        return pd.read_parquet(self.folder(dataset) / "features.parquet")
+
+    def cell_ids(self, dataset) -> list[str]:
+        return pd.read_parquet(self.folder(dataset) / "cells.parquet")["cell_id"].tolist()
+
+    def _group(self, dataset):
+        return _zarr().open_group(str(self.folder(dataset) / "counts.zarr"), mode="r")
+
+    def matrix(self, dataset):
+        """The whole matrix (cells × features, CSC)."""
+        import scipy.sparse as sp
+        g = self._group(dataset)
+        shape = tuple(self.meta(dataset)["shape"])
+        return sp.csc_matrix((g["data"][:], g["indices"][:], g["indptr"][:]), shape=shape)
+
+    def genes(self, dataset, genes) -> pd.DataFrame:
+        """Cells × the given genes (by symbol), reading only those columns. A gene the dataset
+        does not measure is a column of NaN (missing), not 0."""
+        feats = self.features(dataset)
+        g = self._group(dataset)
+        n = self.meta(dataset)["shape"][0]
+        indptr = g["indptr"][:]
+        name_to_col = {nm: i for i, nm in enumerate(feats["name"]) if feats["type"].iat[i] == GENE_TYPE}
+        out = {}
+        for gene in genes:
+            j = name_to_col.get(gene)
+            if j is None:
+                out[gene] = np.full(n, np.nan)
+                continue
+            a, b = int(indptr[j]), int(indptr[j + 1])
+            col = np.zeros(n)
+            if b > a:
+                col[g["indices"][a:b]] = g["data"][a:b]
+            out[gene] = col
+        return pd.DataFrame(out)
+
+    def measured(self, dataset) -> set[str]:
+        f = self.features(dataset)
+        return set(f.loc[f["type"] == GENE_TYPE, "name"])
+
+    def pseudobulk(self, cells: pd.DataFrame, genes=None) -> pd.DataFrame:
+        """Counts summed per unit × cell type × gene (E1.6's input).
+
+        cells: rows (dataset_id, row, unit, cell_type), `row` being the cell's position in its
+        dataset's object table. Returns long rows: unit, cell_type, gene, counts, n_cells,
+        library_size, datasets. For each gene only datasets that measure it contribute.
+        `counts` is NaN when none of the unit's datasets measure the gene, so a gene off a
+        panel is missing, never 0. `library_size` is the total gene counts of those cells
+        (all measured genes)."""
+        import scipy.sparse as sp
+        parts = []
+        for ds, part in cells.groupby("dataset_id", sort=True):
+            m = self.matrix(ds).tocsr()
+            feats = self.features(ds)
+            is_gene = feats["type"].to_numpy() == GENE_TYPE
+            names = feats["name"].to_numpy()
+            keep = np.flatnonzero(is_gene if genes is None else (is_gene & np.isin(names, list(genes))))
+            rows = part["row"].to_numpy(int)
+            keys = part[["unit", "cell_type"]].astype(str).agg("\x1f".join, axis=1).to_numpy()
+            uk, inv = np.unique(keys, return_inverse=True)
+            ind = sp.csr_matrix((np.ones(len(rows)), (inv, rows)), shape=(len(uk), m.shape[0]))
+            sums = ind @ m[:, keep]
+            lib = np.asarray((ind @ m[:, np.flatnonzero(is_gene)]).sum(1)).ravel()
+            n_cells = np.bincount(inv, minlength=len(uk))
+            dense = np.asarray(sums.todense())
+            for i, k in enumerate(uk):
+                unit, ctype = k.split("\x1f")
+                parts.append(pd.DataFrame({"unit": unit, "cell_type": ctype, "gene": names[keep],
+                                           "counts": dense[i], "n_cells": n_cells[i], "library_size": lib[i],
+                                           "dataset": ds}))
+        if not parts:
+            return pd.DataFrame(columns=["unit", "cell_type", "gene", "counts", "n_cells", "library_size", "datasets"])
+        long = pd.concat(parts, ignore_index=True)
+        out = (long.groupby(["unit", "cell_type", "gene"], sort=True)
+               .agg(counts=("counts", "sum"), n_cells=("n_cells", "sum"), library_size=("library_size", "sum"),
+                    datasets=("dataset", "nunique")).reset_index())
+        # genes a unit's datasets never measure: present as missing rows when asked for
+        if genes is not None:
+            grid = pd.MultiIndex.from_product([sorted(cells["unit"].astype(str).unique()),
+                                               sorted(cells["cell_type"].astype(str).unique()), sorted(set(genes))],
+                                              names=["unit", "cell_type", "gene"])
+            present = cells.astype({"unit": str, "cell_type": str}).groupby(["unit", "cell_type"]).size()
+            out = out.set_index(["unit", "cell_type", "gene"]).reindex(grid).reset_index()
+            out = out[[(u, c) in present.index for u, c in zip(out["unit"], out["cell_type"], strict=True)]]
+            out["datasets"] = out["datasets"].fillna(0).astype(int)
+        return out.reset_index(drop=True)

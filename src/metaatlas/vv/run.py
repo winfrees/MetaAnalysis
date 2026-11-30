@@ -21,10 +21,11 @@ from .checks.integration import CHECKS as _INT
 from .checks.io import CHECKS as _IO
 from .checks.pipelines import CHECKS as _PIPE
 from .checks.statistics import CHECKS as _STAT
+from .checks.xenium import CHECKS as _XEN
 from .requirements import CURRENT_MILESTONE, LIMITS, REQUIREMENTS, gated
 from .synth.atlas import AtlasSpec, CohortSpec
 
-CHECKS = {**_CATALOG, **_IO, **_PIPE, **_EXP, **_STAT, **_INT, **_GUI}
+CHECKS = {**_CATALOG, **_IO, **_PIPE, **_EXP, **_STAT, **_INT, **_GUI, **_XEN}
 
 
 def load_spec(truth: Path) -> AtlasSpec:

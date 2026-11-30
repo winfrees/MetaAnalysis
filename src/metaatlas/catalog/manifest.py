@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -32,7 +32,7 @@ from .query import columns as query_columns
 
 SHEETS = {"atlas": "atlas", "cohorts": "cohort", "donors": "donor", "specimens": "specimen",
           "regions": "region", "datasets": "dataset", "files": "file", "reagents": "reagent",
-          "channels": "channel"}
+          "channels": "channel", "panels": "panel"}
 SHEET_OF = {v: k for k, v in SHEETS.items()}
 
 
@@ -257,6 +257,8 @@ def load(path, existing=None, ontologies=None, rrids=None, hash_files=True, work
                 m.issues.append(Issue(sheet, rowno, "region", "inconsistent_reference",
                                       f"region '{e.region}' belongs to specimen '{reg['specimen']}', "
                                       f"not '{e.specimen}'"))
+        if e.kind == "dataset" and e.panel and not exists("panel", e.panel):
+            m.issues.append(Issue(sheet, rowno, "panel", "unknown_reference", f"no panel '{e.panel}'"))
         if e.kind == "channel" and e.reagent and not exists("reagent", e.reagent):
             m.issues.append(Issue(sheet, rowno, "reagent", "unknown_reference", f"no reagent '{e.reagent}'"))
 
@@ -286,9 +288,13 @@ def load(path, existing=None, ontologies=None, rrids=None, hash_files=True, work
         if it.entity.kind == "channel" and it.entity.target_hgnc and not it.entity.marker:
             it.data["marker"] = ontologies.label("HGNC", it.entity.target_hgnc) or None
 
-    # 5. files: resolve, measure and check against an expected checksum
-    files = [it for it in m.items if it.entity.kind == "file"]
     base = path if path.is_dir() else path.parent
+    # 5. gene panels: read the gene lists, check the symbols against HGNC (E1)
+    for it in (x for x in m.items if x.entity.kind == "panel"):
+        m.issues.extend(_read_panel(it, base, ontologies))
+
+    # 6. files: resolve, measure and check against an expected checksum
+    files = [it for it in m.items if it.entity.kind == "file"]
     if hash_files and files:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             results = list(pool.map(lambda it: _measure(base, it.entity.path), files))
@@ -300,6 +306,43 @@ def load(path, existing=None, ontologies=None, rrids=None, hash_files=True, work
                 m.issues.append(Issue(it.sheet, it.row, "sha256", "checksum_mismatch",
                                       f"file has SHA-256 {digest[:12]}…, manifest says {it.entity.sha256[:12]}…"))
     return m
+
+
+def _read_panel(it, base, ontologies):
+    """Read a panel's gene list into its record: genes, HGNC ids, add-ons, checksum."""
+    from ..io.xenium import read_gene_list
+    issues = []
+    e = it.entity
+    genes, addons = [], []
+    for fname, target in (("genes_file", genes), ("addons_file", addons)):
+        rel = getattr(e, fname)
+        if not rel:
+            continue
+        p = (base / rel)
+        if not p.exists():
+            issues.append(Issue(it.sheet, it.row, fname, "file_not_found", f"{rel} does not exist"))
+            continue
+        try:
+            target.extend(read_gene_list(p))
+        except ValueError as err:
+            issues.append(Issue(it.sheet, it.row, fname, "invalid_panel", str(err)))
+            continue
+        it.data[fname.replace("_file", "_sha256")] = hashlib.sha256(p.read_bytes()).hexdigest()
+    if not genes and not issues:
+        issues.append(Issue(it.sheet, it.row, "genes_file", "invalid_panel", "the panel lists no genes"))
+    dup = sorted(g for g, n in Counter(genes).items() if n > 1)
+    if dup:
+        issues.append(Issue(it.sheet, it.row, "genes_file", "duplicate_gene",
+                            f"genes listed twice: {', '.join(dup[:10])}"))
+    allg = list(dict.fromkeys(genes + addons))
+    hgnc = {g: ontologies.gene_symbol(g) for g in allg}
+    unknown = [g for g, h in hgnc.items() if h is None]
+    if unknown:
+        issues.append(Issue(it.sheet, it.row, "genes_file", "unknown_gene_symbol",
+                            f"{len(unknown)} of {len(allg)} genes are not approved HGNC symbols "
+                            f"(e.g. {', '.join(unknown[:8])}); they are kept as given", "warning"))
+    it.data.update(genes=allg, addons=addons, n_genes=len(allg), hgnc=hgnc)
+    return issues
 
 
 def _raw_key(kind, fields):
