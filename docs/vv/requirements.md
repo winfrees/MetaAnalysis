@@ -61,6 +61,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-XEN-02 | Xenium | The expression store gives exact gene counts and pseudobulk | verification | A | E1 | G4, G5 | checked |
 | VV-XEN-03 | Xenium | Panels and releases are catalogued, and their errors caught | verification | A | E1 | G1, G7 | checked |
 | VV-XEN-04 | Xenium | Xenium QC flags poor sections | validation | B | E1 | G4, G7 | checked |
+| VV-XEN-05 | Xenium | The pseudobulk model is exact, calibrated and finds planted effects | validation | A | E1 | G4, G5 | checked |
 | VV-XEN-10 | Xenium | Mixed panels give missing values, never zeros | verification | A | E1 | G4, G5 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
 | VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
@@ -76,8 +77,8 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-PERF-01 |
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
-| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-10, VV-PERF-02 |
-| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-10 |
+| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-PERF-02 |
+| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-10 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
 
@@ -919,6 +920,27 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 *kind: validation; risk class B; gate E1; goals G4, G7*
 
+## VV-XEN-05: The pseudobulk model is exact, calibrated and finds planted effects
+
+**Requirement.** The pseudobulk models for counts (voom and nb-ql) shall agree with limma and edgeR, hold their type I error, and find a planted effect in an experiment on tier S4.
+
+**Feature.** stats.pseudobulk (tmm, voom_limma, nb_ql, fit); experiment outcome `expression`
+
+**Method.** Test: three fixtures fitted by R (scripts/make_pseudobulk_fixtures.py: two groups with a covariate, a contrast of two non-reference groups, sparse counts with zeros and Poisson genes); simulated studies (stats.simulate.pseudobulk) with no, balanced and one-sided effects at 4 and 8 units per group; an AKI vs REF experiment on tier S4 with both methods.
+
+**Acceptance criteria.**
+
+- TMM normalisation factors agree with edgeR's calcNormFactors
+- voom agrees with limma (voom, lmFit, eBayes): fold changes, t, p-values and the variance prior
+- nb-ql agrees with edgeR (glmQLFit legacy, glmQLFTest): coefficients, p-values, prior, Poisson bound and infinite fold changes
+- the common dispersion agrees with edgeR's estimateGLMCommonDisp (Cox–Reid)
+- type I error at α = 0.05 is calibrated (null genes; no effects, or balanced effects)
+- power for a log fold change of 1 with 8 units per group
+- the planted HAVCR1 ×3 in PT (AKI) is found (q < 0.05) and its 95% interval covers the truth, by both methods
+- on tier S4 the other genes (all null) are rejected at the nominal rate
+
+*kind: validation; risk class A; gate E1; goals G4, G5*
+
 ## VV-XEN-10: Mixed panels give missing values, never zeros
 
 **Requirement.** A gene that a dataset's panel does not measure shall be missing (NA), never 0, in gene queries and pooled counts, so v1 and 5K sections can be pooled.
@@ -932,5 +954,6 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the shared-gene set equals the panels' intersection
 - a gene off a dataset's panel reads as missing (NA), never 0
 - pooled counts of a gene on one panel family use only the datasets that measure it, and are NA where none do
+- an experiment on a gene of one panel family uses only the units whose panel holds it, and says how many it left out
 
 *kind: verification; risk class A; gate E1; goals G4, G5*

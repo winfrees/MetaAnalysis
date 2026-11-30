@@ -29,6 +29,7 @@ LIMITS = {
     "bayes_samples": 600,
     "pipe03_donors": 6,          # donors per group in the rendered atlas of VV-PIPE-03
     "int03_reps": 500,           # replicate snRNA-seq and imaging draws for the expected CCC (VV-INT-03)
+    "xen05_reps": 200,           # simulated pseudobulk studies per setting (VV-XEN-05)
 }
 
 
@@ -532,6 +533,24 @@ REQUIREMENTS += [
       "Test: tier S4, one section planted poor (20× controls, 5× fewer counts, low quality, 60% unassigned).",
       ("planted poor sections fail Xenium QC, with reasons", "clean sections pass"),
       "validation", "B", "E1", ("G4", "G7"), "xen04_qc", needs=("anndata",)),
+    R("VV-XEN-05", "Xenium", "The pseudobulk model is exact, calibrated and finds planted effects",
+      "The pseudobulk models for counts (voom and nb-ql) shall agree with limma and edgeR, hold their type I "
+      "error, and find a planted effect in an experiment on tier S4.",
+      "stats.pseudobulk (tmm, voom_limma, nb_ql, fit); experiment outcome `expression`",
+      "Test: three fixtures fitted by R (scripts/make_pseudobulk_fixtures.py: two groups with a covariate, a "
+      "contrast of two non-reference groups, sparse counts with zeros and Poisson genes); simulated studies "
+      "(stats.simulate.pseudobulk) with no, balanced and one-sided effects at 4 and 8 units per group; an "
+      "AKI vs REF experiment on tier S4 with both methods.",
+      ("TMM normalisation factors agree with edgeR's calcNormFactors",
+       "voom agrees with limma (voom, lmFit, eBayes): fold changes, t, p-values and the variance prior",
+       "nb-ql agrees with edgeR (glmQLFit legacy, glmQLFTest): coefficients, p-values, prior, Poisson bound and "
+       "infinite fold changes",
+       "the common dispersion agrees with edgeR's estimateGLMCommonDisp (Cox–Reid)",
+       "type I error at α = 0.05 is calibrated (null genes; no effects, or balanced effects)",
+       "power for a log fold change of 1 with 8 units per group",
+       "the planted HAVCR1 ×3 in PT (AKI) is found (q < 0.05) and its 95% interval covers the truth, by both methods",
+       "on tier S4 the other genes (all null) are rejected at the nominal rate"),
+      "validation", "A", "E1", ("G4", "G5"), "xen05_pseudobulk", needs=("anndata",)),
     R("VV-XEN-10", "Xenium", "Mixed panels give missing values, never zeros",
       "A gene that a dataset's panel does not measure shall be missing (NA), never 0, in gene queries and pooled "
       "counts, so v1 and 5K sections can be pooled.",
@@ -539,7 +558,9 @@ REQUIREMENTS += [
       "Test: tier S4 (v1 and 5K panels sharing marker genes and half of v1's other genes); cohort pseudobulk.",
       ("the shared-gene set equals the panels' intersection",
        "a gene off a dataset's panel reads as missing (NA), never 0",
-       "pooled counts of a gene on one panel family use only the datasets that measure it, and are NA where none do"),
+       "pooled counts of a gene on one panel family use only the datasets that measure it, and are NA where none do",
+       "an experiment on a gene of one panel family uses only the units whose panel holds it, and says how many it "
+       "left out"),
       "verification", "A", "E1", ("G4", "G5"), "xen10_mixed_panels", needs=("anndata",)),
 ]
 

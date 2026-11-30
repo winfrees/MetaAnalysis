@@ -16,6 +16,7 @@ selected cohorts → donor-level summaries, ready for the statistics of M5.
       outcomes:
         - composition: {types: [Macrophage, T cell]}       # proportions (all types if omitted)
         - feature: {name: "cells: CD68 mean", by: cell_type}
+        - expression: {genes: [HAVCR1], types: [PT]}       # counts (Xenium, snRNA-seq): pseudobulk
       contrasts: [[AKI, REF], [CKD, REF]]
       covariates: [sex, age_band]
       batch: [site]
@@ -78,6 +79,20 @@ class Feature(BaseModel):
     types: list[str] | None = None
 
 
+class Expression(BaseModel):
+    """Gene counts summed per unit × cell type (pseudobulk, E1.6), from the expression store.
+    `genes` limits the genes reported (default: all); every gene is fitted, for the trend and
+    the variance prior. A gene a unit's datasets do not measure is missing, never 0."""
+
+    model_config = ConfigDict(extra="forbid")
+    genes: list[str] | None = None
+    by: str = "cell_type"
+    types: list[str] | None = None
+    min_cells: int = Field(10, ge=1)          # units with fewer cells of a type are left out
+    min_count: int = Field(10, ge=0)          # a gene needs this many counts in enough units
+    normalize: Literal["TMM", "none"] = "TMM"   # library sizes scaled by edgeR's TMM factors
+
+
 class Spatial(BaseModel):
     """Neighbourhood enrichment of `to` cells around `from` cells (M5)."""
 
@@ -95,6 +110,7 @@ class Models(BaseModel):
     model_config = ConfigDict(extra="forbid")
     composition: list[Literal["propeller", "dirichlet-multinomial", "bayesian"]] = ["propeller"]
     feature: Literal["auto", "mixed", "donor-mean"] = "auto"
+    pseudobulk: Literal["voom", "nb-ql"] = "voom"   # expression outcomes (E1.6)
     transform: Literal["logit", "asin"] = "logit"
     moderate: bool = False         # limma-style moderation: anticonservative with few types (D15)
     multiple_testing: Literal["bh", "holm", "none"] = "bh"
@@ -102,7 +118,7 @@ class Models(BaseModel):
     bayesian: dict[str, Any] = {}       # warmup, samples, chains, reference, fdr
 
 
-OUTCOMES = {"composition": Composition, "feature": Feature, "spatial": Spatial}
+OUTCOMES = {"composition": Composition, "feature": Feature, "spatial": Spatial, "expression": Expression}
 
 
 class Design(BaseModel):
@@ -121,7 +137,8 @@ class Design(BaseModel):
     def _outcomes(cls, v):
         for o in v:
             if len(o) != 1 or next(iter(o)) not in OUTCOMES:
-                raise ValueError("each outcome is one of {composition: …}, {feature: …}, {spatial: …}")
+                raise ValueError("each outcome is one of {composition: …}, {feature: …}, {spatial: …}, "
+                                 "{expression: …}")
             kind, body = next(iter(o.items()))
             OUTCOMES[kind](**(body or {}))
         return v

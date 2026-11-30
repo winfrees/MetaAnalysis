@@ -31,6 +31,7 @@ design:
   outcomes:
     - composition: {types: [Macrophage, T cell]}             # proportions among these types
     - feature: {name: "cells: CD68 mean", by: cell_type}      # per type; by: null for all cells
+    - expression: {genes: [HAVCR1, LRP2], types: [PT]}       # counts (Xenium, snRNA-seq): pseudobulk
   contrasts: [[AKI, REF], [CKD, REF]]
   covariates: [sex, age_band]           # donor columns (cov.* too)
   batch: [site]                         # donor or dataset columns (batch.* too)
@@ -83,6 +84,19 @@ sweeping the expansion distance does not segment again (VV-EXP-02).
 | `<variant>/features.csv` | per unit (and type): `n_cells`, `mean`, `median`, `sd` (over all the unit's cells), `n_datasets` |
 | `<variant>/dataset_composition.csv`, `dataset_features.csv` | the same per dataset, for models with datasets nested in donors (M5) |
 | `<variant>/failed.csv` | datasets whose pipeline run failed (left out of the summaries) |
+| `<variant>/pseudobulk.csv` | expression outcomes: per unit, cell type and gene (all genes), `counts`, `n_cells`, `library_size` and `datasets`; missing where the unit's datasets do not measure the gene |
+| `<variant>/expression_coverage.csv` | expression outcomes: for each requested gene, every dataset and whether it measures it |
+
+**Expression outcomes** read counts from the expression store, so they need datasets
+ingested with counts (Xenium bundles, or AnnData with counts) and `source: {objects:
+ingested}`. A unit with several datasets has a gene only if all of them measure it. Options:
+- `genes`: the genes reported (default all; every gene is fitted);
+- `by` (default `cell_type`) and `types`;
+- `min_cells` (default 10): units with fewer cells of a type are left out;
+- `min_count` (default 10): a gene needs this many counts in as many units as the smaller group;
+- `normalize`: `TMM` (default) or `none`.
+
+The model is described in [statistics.md](statistics.md).
 
 `outcome` numbers the outcomes in the order they are listed. Objects with no cell type are left
 out of compositions unless `unassigned: keep`.

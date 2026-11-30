@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from .spec import Composition, Feature, Spatial
+from .spec import Composition, Expression, Feature, Spatial
 
 UNASSIGNED = "(unassigned)"
 
@@ -88,3 +88,50 @@ def spatial(objects_store, units: pd.DataFrame, sp: Spatial, seed=0) -> tuple[pd
     u.insert(1, "from", sp.from_)
     u.insert(2, "to", sp.to)
     return u, d
+
+
+def expression(objects_store, units: pd.DataFrame, ex: Expression) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+    """Pseudobulk counts per unit × cell type × gene (all genes), from the expression store
+    beside the object store. Returns (pseudobulk, coverage, notes).
+
+    A unit with several datasets has a gene only if all its datasets with counts measure it;
+    otherwise the gene is missing for that unit (never a sum over part of its cells).
+    `coverage` lists, for each requested gene, every dataset and whether it measures it."""
+    from pathlib import Path
+
+    from ..expression import ExpressionStore
+    es = ExpressionStore(Path(objects_store.root).parent / "expression")
+    notes, cells = [], []
+    with_counts = [d for d in sorted(units["dataset_id"]) if es.has(d)]
+    without = sorted(set(units["dataset_id"]) - set(with_counts))
+    if without:
+        notes.append(f"{len(without)} dataset(s) have no counts in the expression store and are not used: "
+                     + ", ".join(without[:10]) + (" …" if len(without) > 10 else ""))
+    unit_of = dict(zip(units["dataset_id"], units["unit"], strict=True))
+    for ds in with_counts:
+        frame = objects_store.read(ds)
+        if ex.by not in frame.columns:
+            raise ValueError(f"{ds}: the object table has no column {ex.by!r}")
+        lab = frame[ex.by]
+        keep = lab.notna().to_numpy()
+        cells.append(pd.DataFrame({"dataset_id": ds, "row": range(len(frame)), "unit": unit_of[ds],
+                                   "cell_type": lab.astype(object).to_numpy()})[keep])
+    cols = ["unit", "cell_type", "gene", "counts", "n_cells", "library_size", "datasets"]
+    if not cells:
+        return pd.DataFrame(columns=cols), pd.DataFrame(columns=["gene", "dataset", "unit", "measured"]), notes
+    cells = pd.concat(cells, ignore_index=True)
+    if ex.types:
+        cells = cells[cells["cell_type"].isin(ex.types)]
+    pb = es.pseudobulk(cells)
+    # genes measured by only some of a unit's datasets: missing for that unit
+    n_ds = cells.groupby("unit")["dataset_id"].nunique()
+    partial = pb["datasets"] < pb["unit"].map(n_ds)
+    if partial.any():
+        pb.loc[partial, ["counts", "library_size"]] = float("nan")
+        notes.append(f"{int(partial.sum())} unit × type × gene value(s) set missing: not all of the unit's "
+                     "datasets measure the gene")
+    measured = {d: es.measured(d) for d in with_counts}
+    genes = ex.genes if ex.genes is not None else []
+    cov = pd.DataFrame([{"gene": g, "dataset": d, "unit": unit_of[d], "measured": g in measured[d]}
+                        for g in genes for d in with_counts], columns=["gene", "dataset", "unit", "measured"])
+    return pb[cols].reset_index(drop=True), cov, notes

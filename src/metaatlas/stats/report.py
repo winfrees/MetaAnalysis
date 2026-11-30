@@ -4,6 +4,9 @@ Every number in it is a row of `results.csv`, which names the variant, outcome, 
 type and model; the units behind each estimate are in the run's `design.csv` and the
 per-dataset tables. With matplotlib installed, the HTML has a forest plot per outcome and
 contrast (estimates with 95% intervals, by cell type and model).
+
+Expression outcomes (E1.6) can have thousands of genes. Their plot shows the 30 tests with the
+smallest p-values, and their tables the first 50 (`results.csv` has all of them).
 """
 from __future__ import annotations
 
@@ -59,14 +62,32 @@ COLS = ["variant", "outcome", "contrast", "cell_type", "feature", "model", "esti
         "p", "q", "inclusion_probability", "credible", "warnings"]
 
 
+TOP_PLOT, TOP_TABLE = 30, 50
+
+
+def _shown(part: pd.DataFrame, n: int) -> tuple[pd.DataFrame, str]:
+    """Expression outcomes: the n smallest p-values, labelled cell type · gene."""
+    if "kind" not in part.columns or not (part["kind"] == "expression").any():
+        return part, ""
+    ex = part[part["kind"] == "expression"]
+    top = ex.assign(_p=ex["p"].fillna(np.inf)).nsmallest(n, "_p").drop(columns="_p")
+    top = top.assign(cell_type=top["cell_type"].astype(str) + " · " + top["feature"].astype(str))
+    note = f"{len(top)} of {len(ex)} expression tests shown (smallest p); all are in results.csv" if len(ex) > n else ""
+    return pd.concat([part[part["kind"] != "expression"], top]), note
+
+
 def write(out_dir, spec, res: pd.DataFrame, agree: pd.DataFrame):
     cols = [c for c in COLS if c in res.columns]
     md = [f"# {spec.name}: statistics", "", f"Release `{spec.release}`; groups {', '.join(spec.select.cohorts)}; "
           f"unit: {spec.design.unit}; models: composition {', '.join(spec.design.models.composition)}, "
-          f"feature {spec.design.models.feature}; multiple testing {spec.design.models.multiple_testing} within each "
+          f"feature {spec.design.models.feature}; pseudobulk {spec.design.models.pseudobulk}; multiple testing {spec.design.models.multiple_testing} within each "
           "outcome, model and contrast.", ""]
     if len(res):
-        md.append(res[cols].to_markdown(index=False, floatfmt=".4g") if _has_tabulate() else res[cols].to_csv(index=False))
+        shown = pd.concat([_shown(part, TOP_TABLE)[0] for _, part in res.groupby(["variant", "outcome", "contrast"], sort=True)])
+        if len(shown) < len(res):
+            md += [f"Expression outcomes: the {TOP_TABLE} smallest p-values of each are shown; results.csv has all "
+                   f"{len(res)} tests.", ""]
+        md.append(shown[cols].to_markdown(index=False, floatfmt=".4g") if _has_tabulate() else shown[cols].to_csv(index=False))
     if len(agree):
         md += ["", "## Model agreement", "", f"{int(agree['flagged'].sum())} of {len(agree)} cell type × contrast "
                "comparisons flagged (the models disagree on direction or significance)."]
@@ -83,9 +104,12 @@ def write(out_dir, spec, res: pd.DataFrame, agree: pd.DataFrame):
         for (variant, outcome, contrast), part in res.groupby(["variant", "outcome", "contrast"], sort=True):
             title = f"{variant} · outcome {outcome} · {contrast}"
             parts.append(f"<h2>{e(title)}</h2>")
-            img = _forest(part, title)
+            img = _forest(_shown(part, TOP_PLOT)[0], title)
             if img:
                 parts.append(f"<img alt='forest plot: {e(title)}' src='data:image/png;base64,{img}'>")
+            part, note = _shown(part, TOP_TABLE)
+            if note:
+                parts.append(f"<p>{e(note)}</p>")
             parts.append(f"<div class=wrap>{part[[c for c in cols if c in part.columns]].to_html(index=False, border=0, float_format=lambda x: f'{x:.4g}')}</div>")
     if len(agree):
         parts.append(f"<h2>Model agreement</h2><div class=wrap>{agree.to_html(index=False, border=0, float_format=lambda x: f'{x:.4g}')}</div>")

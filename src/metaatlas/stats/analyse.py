@@ -3,7 +3,9 @@
 For every variant, outcome and contrast:
 - composition outcomes: each model in `design.models.composition`;
 - feature outcomes: the feature model, per cell type;
-- spatial outcomes: the unit-level z model.
+- spatial outcomes: the unit-level z model;
+- expression outcomes: the pseudobulk model (`design.models.pseudobulk`: voom or nb-ql), per
+  cell type and gene (E1.6).
 
 Tests are adjusted for multiple testing within each family (one outcome, model, variant and
 contrast, across cell types or features). Writes:
@@ -23,7 +25,7 @@ import pandas as pd
 import yaml
 
 from ..experiments.spec import ExperimentSpec
-from . import composition, features, linear, multiple
+from . import composition, features, linear, multiple, pseudobulk
 from .agreement import agreement
 from .design import build
 
@@ -113,6 +115,32 @@ def analyse(folder, spec: ExperimentSpec | None = None, models=None) -> dict:
                             r["q"] = qq
                             r["warnings"] = "; ".join(x for x in [r.get("warnings", "")] + notes if x)
                         results.extend(rows)
+                elif kind == "expression":
+                    path = vdir / "pseudobulk.csv"
+                    pb = pd.read_csv(path) if path.exists() else pd.DataFrame()
+                    pb = pb[pb["outcome"] == i] if len(pb) else pb
+                    if pb.empty:
+                        warns.append({**base, "model": f"pseudobulk-{m.pseudobulk}",
+                                      "warning": "no counts for this outcome (no dataset in the expression store)"})
+                        continue
+                    pb = pb.assign(unit=pb["unit"].astype(str), cell_type=pb["cell_type"].astype(str))
+                    try:
+                        r = pseudobulk.fit(pb, design, a, b, method=m.pseudobulk, genes=o.genes,
+                                           min_cells=o.min_cells, min_count=o.min_count, normalize=o.normalize)
+                    except (ValueError, np.linalg.LinAlgError) as e:
+                        warns.append({**base, "model": f"pseudobulk-{m.pseudobulk}", "warning": str(e)})
+                        continue
+                    if "p" not in r:
+                        r["p"] = np.nan
+                    tested = r["p"].notna().to_numpy()
+                    r["q"] = np.nan
+                    if tested.any():
+                        r.loc[tested, "q"] = multiple.adjust(r.loc[tested, "p"].to_numpy(), m.multiple_testing)
+                    for _, row in r.iterrows():
+                        d = {k: v for k, v in row.to_dict().items() if not (isinstance(v, float) and np.isnan(v))
+                             or k in ("p", "q")}
+                        d["warnings"] = "; ".join(x for x in [d.get("warnings", "")] + notes if x)
+                        results.append({**base, **d})
                 else:
                     s = pd.read_csv(vdir / "spatial.csv")
                     s = s[s["outcome"] == i].set_index("unit")["z"].reindex(design.units)

@@ -66,7 +66,9 @@ The planted-error manifests used by VV-CAT-02, VV-CAT-07 and VV-SEC-01 are made 
 `metaatlas-vv generate TRUTH --xenium` adds Xenium bundles for the synthetic donors. They use v1-
 and 5K-sized panels, in both bundle layouts, with known means, controls, a planted effect and one
 poor section (`vv/synth/xenium.py`; [../xenium.md](../xenium.md)). VV-XEN-* add tier S4 to a copy of
-the truth themselves, so a plain `generate` is enough to run them. They need h5py (`.[omics]`).
+the truth themselves, so a plain `generate` is enough to run them. They need h5py (`.[omics]`). VV-XEN-05 compares the pseudobulk models with R results
+committed under `vv/fixtures/stats/pseudobulk/`. Those are rebuilt with
+`scripts/make_pseudobulk_fixtures.py`, which needs R with limma and edgeR.
 
 ## The adapter fixtures (M2)
 

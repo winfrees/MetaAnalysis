@@ -7,8 +7,9 @@ Extension E1 (plan: [plans/xenium.md](plans/xenium.md)). This page covers what i
 - the expression store for counts;
 - Xenium QC.
 
-The pseudobulk model, release diffs, post-Xenium stains, integration and the GUI come in later
-steps.
+Step 2 adds the pseudobulk model and expression outcomes in experiments (E1.6; see
+"Comparing groups" below). Release diffs, post-Xenium stains, integration and the GUI come in
+later steps.
 
 **Provisional formats (E1.0).** The bundle file and column names follow 10x's description of
 the standard Xenium Onboard Analysis (XOA) output, which is what the atlas distributes. They
@@ -120,6 +121,29 @@ In `pseudobulk()`, each gene's sums, cell counts and library sizes come only fro
 that measure it. A unit × cell type that none of its datasets measures gets NaN. This lets v1
 and 5K sections be pooled.
 
+## Comparing groups (pseudobulk)
+
+An experiment compares gene expression between cohorts with an `expression` outcome:
+
+```yaml
+source: {objects: ingested}
+select: {cohorts: [REF, AKI], modality: [xenium]}
+design:
+  outcomes:
+    - expression: {genes: [HAVCR1, LRP2], types: [PT]}    # all genes when genes is left out
+  contrasts: [[AKI, REF]]
+  models: {pseudobulk: voom}                               # or nb-ql
+```
+
+How it works:
+- **Pseudobulk:** counts are summed per donor × cell type, and the donors are the replicates.
+- **Models:** voom (limma) or nb-ql (edgeR's quasi-likelihood test), with TMM normalisation.
+  Both are described in [statistics.md](statistics.md).
+- **Mixed panels:** a gene that is on only one panel is tested on the donors whose sections
+  measure it. Each row says how many it left out. `expression_coverage.csv` names the datasets.
+- **Cell types:** these come from the reader's `cell_type` option. Graph-based cluster numbers
+  are labels like any other.
+
 ## QC
 
 ```
@@ -169,4 +193,5 @@ The truth is in `truth/xenium.csv` and `truth/xenium.json`.
 | VV-XEN-02 | Gene queries and pseudobulk against NumPy sums |
 | VV-XEN-03 | Panel and release records, and six planted catalogue and bundle errors |
 | VV-XEN-04 | QC fails the poor section and passes the others |
-| VV-XEN-10 | Mixed panels: missing, never 0, and pooled counts from the measuring datasets only |
+| VV-XEN-05 | The pseudobulk models against limma and edgeR (three R fixtures), type I error and power by simulation, and the planted HAVCR1 effect found in an S4 experiment |
+| VV-XEN-10 | Mixed panels: missing, never 0; pooled counts and experiments use only the datasets that measure a gene |
