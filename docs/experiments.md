@@ -78,7 +78,7 @@ sweeping the expansion distance does not segment again (VV-EXP-02).
 
 | File | Contents |
 |---|---|
-| `experiment.yaml`, `run.json` | the spec; provenance: release and catalogue hash, pipeline hashes, engine runs, warnings, seed, versions |
+| `experiment.yaml`, `run.json` | the spec; provenance: release and catalogue hash, the atlas data releases of the datasets used (`data_releases`, from their `source_release`), pipeline hashes, engine runs, warnings, seed, versions |
 | `datasets.csv`, `design.csv`, `confounding.csv` | the selection, one row per unit, Cramér's V per batch variable |
 | `<variant>/composition.csv` | per unit and type: `count`, `total` (over the compared types) and `proportion`; types a unit has no cells of are included with count 0 |
 | `<variant>/features.csv` | per unit (and type): `n_cells`, `mean`, `median`, `sd` (over all the unit's cells), `n_datasets` |

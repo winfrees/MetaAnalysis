@@ -72,6 +72,7 @@ def select(catalog, spec: ExperimentSpec, ontologies: Ontologies | None = None) 
                      "region": r.get("region") if isinstance(r.get("region"), str) else None,
                      "uberon": r.get("region.uberon") if isinstance(r.get("region.uberon"), str) else None,
                      "modality": r["modality"], "qc": r.get("qc"),
+                     "source_release": r.get("source_release") if isinstance(r.get("source_release"), str) else None,
                      "group": member[0] if len(member) == 1 else None,
                      "selected": not reasons, "reasons": "; ".join(reasons)})
     ds = pd.DataFrame(rows)

@@ -216,8 +216,12 @@ class Experiments:
                              "failed": len(failed)}
             if expr_notes:
                 summary[v.id]["expression_notes"] = expr_notes
+        used_rel = sel.selected.get("source_release")
+        data_releases = ({str(k): int(v) for k, v in used_rel.dropna().value_counts().sort_index().items()}
+                         if used_rel is not None else {})
         record = {"experiment": spec.name, "run_id": plan.run_id, "spec_hash": spec.hash(),
                   "release": spec.release, "catalogue_hash": plan.release_hash,
+                  "data_releases": data_releases,   # the atlas data releases of the datasets used (E1.11)
                   "source": spec.source.model_dump(), "variants": summary, "engine_runs": engine_runs,
                   "executor": executor, "warnings": plan.warnings, "estimate": plan.estimate,
                   "seed": spec.seed, "environment": environment(), "metaatlas": __version__,

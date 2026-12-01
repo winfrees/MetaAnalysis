@@ -1,7 +1,7 @@
 """`metaatlas`: the command line over the catalogue (M1.8).
 
     metaatlas init STORE
-    metaatlas import STORE MANIFEST [--dry-run] [--issues issues.csv]
+    metaatlas import STORE MANIFEST [--dry-run] [--retire-missing] [--issues issues.csv]
     metaatlas check STORE MANIFEST
     metaatlas query STORE KIND [WHERE] [--release TAG] [--csv FILE]
     metaatlas datasets STORE [WHERE] [--cohort C ...] [--release TAG] [--csv FILE]
@@ -11,7 +11,7 @@
     metaatlas verify-files STORE [--release TAG]
     metaatlas release freeze STORE ATLAS TAG [--note TEXT]
     metaatlas release list STORE
-    metaatlas release diff STORE TAG_A TAG_B
+    metaatlas release diff STORE TAG_A TAG_B [--datasets] [--csv FILE]
     metaatlas release verify STORE TAG
     metaatlas ontology
     metaatlas objects ingest STORE [DATASET ...] [--adapter NAME] [--option KEY=VALUE ...] [--force]
@@ -106,6 +106,9 @@ def main(argv=None):
         sp.add_argument("--issues", help="write every issue to this CSV file")
         if name == "import":
             sp.add_argument("--dry-run", action="store_true")
+            sp.add_argument("--retire-missing", action="store_true",
+                            help="retire records of the manifest's sheets that it no longer lists (a data release "
+                                 "that dropped runs)")
     sp = store(sub.add_parser("query", help="list records of one kind"))
     sp.add_argument("kind")
     sp.add_argument("where", nargs="?")
@@ -138,6 +141,10 @@ def main(argv=None):
     sp = store(rsub.add_parser("diff"))
     sp.add_argument("a")
     sp.add_argument("b")
+    sp.add_argument("--datasets", action="store_true",
+                    help="per dataset: added, removed, or what changed (fields, files, Xenium software, cells, "
+                         "annotation)")
+    sp.add_argument("--csv")
     sp = store(rsub.add_parser("verify"))
     sp.add_argument("tag")
     sub.add_parser("ontology", help="the bundled ontology snapshots")
@@ -530,9 +537,12 @@ def _run_catalog(a, cat):
             issues, ok = m.issues, not m.errors
             print(f"{m.atlas or '?'}: {len(m.errors)} error(s), {len(m.warnings)} warning(s)")
         else:
-            r = cat.import_manifest(a.manifest, dry_run=a.dry_run)
+            r = cat.import_manifest(a.manifest, dry_run=a.dry_run, retire_missing=a.retire_missing)
             issues, ok = r.issues, r.ok
             print(r.summary())
+            for kind, keys in r.missing.items():
+                verb = "retired" if r.retired else "not in the manifest"
+                print(f"  {verb}: {kind} {', '.join(keys[:20])}" + (" …" if len(keys) > 20 else ""))
         for i in issues[:200]:
             print("  " + str(i))
         if len(issues) > 200:
@@ -566,7 +576,7 @@ def _run_catalog(a, cat):
             for r in cat.releases():
                 print(f"{r.tag:24s} {r.atlas:16s} {r.frozen_at:%Y-%m-%d %H:%M} {r.catalogue_hash[:16]}  {r.note}")
         elif a.rcmd == "diff":
-            _out(cat.diff(a.a, a.b))
+            _out(cat.dataset_diff(a.a, a.b) if a.datasets else cat.diff(a.a, a.b), a.csv)
         elif a.rcmd == "verify":
             ok = cat.verify_release(a.tag)
             print(f"release {a.tag}: {'intact' if ok else 'DOES NOT MATCH its hash'}")

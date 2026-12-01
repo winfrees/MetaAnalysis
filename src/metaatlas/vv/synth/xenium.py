@@ -31,6 +31,7 @@ from __future__ import annotations
 import csv
 import gzip
 import json
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -268,3 +269,61 @@ def add(folder, seed=None, quick=None) -> dict:
                "cluster_labels": {str(i + 1): t for i, t in enumerate(TYPES)}}
     (truth / "xenium.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
     return summary
+
+
+NEW_RELEASE = "v22"
+NEW_SOFTWARE = "xenium-3.1.0.4"
+
+
+def new_release(folder, release=NEW_RELEASE, drop_fraction=0.1) -> dict:
+    """Turn an S4 folder (in place; copy it first) into the next atlas data release (E1.11):
+    - one clean run is **re-processed**: newer analysis software, a tenth of its cells gone
+      (stricter segmentation QC), two clusters merged, and `source_release` = `release`;
+    - one run **disappears**: its dataset and file rows and its bundle are removed;
+    - every other run is untouched (same files, same `source_release`).
+    The truth is written to `truth/xenium_release.json`."""
+    from ...io.xenium import Bundle
+    folder = Path(folder)
+    man, truth = folder / "manifest", folder / "truth"
+    t = pd.read_csv(truth / "xenium.csv")
+    clean = t[~t["poor"].astype(bool)]
+    re_ds = str(clean[clean["layout"] == "xoa2"]["dataset"].iloc[0])
+    gone = str(clean[clean["layout"] == "xoa1"]["dataset"].iloc[-1])
+    rng = np.random.default_rng(int(json.loads((truth / "xenium.json").read_text(encoding="utf-8"))["seed"]) + 22)
+    # re-process: read the bundle, drop cells, merge clusters 1 and 2, write it back
+    root = man / "data" / "xenium" / re_ds
+    b = Bundle.open(root)
+    cells = b.cells()
+    matrix, feats, barcodes = b.matrix()
+    pos = pd.Series(np.arange(len(barcodes)), index=barcodes)
+    ids = cells["cell_id"].astype(str).to_numpy()
+    keep = rng.random(len(ids)) >= drop_fraction
+    ids = ids[keep]
+    gene_cols = np.flatnonzero(feats["type"].to_numpy() == "Gene Expression")
+    counts = np.asarray(matrix.tocsr()[pos.reindex(ids).to_numpy()][:, gene_cols].todense())
+    genes = list(feats["name"].to_numpy()[gene_cols])
+    sub = cells[keep]
+    new_cells = pd.DataFrame({"cell_id": ids, "x": sub["x_centroid"].to_numpy(float),
+                              "y": sub["y_centroid"].to_numpy(float), "area": sub["cell_area"].to_numpy(float),
+                              "nucleus_area": sub["nucleus_area"].to_numpy(float)})
+    old_clusters = b.clusters("graphclust").reindex(ids).astype(int).to_numpy()
+    new_clusters = np.where(old_clusters == 2, 1, old_clusters)
+    truth_types = pd.read_csv(root / "truth_cell_types.csv", dtype=str).set_index("cell_id").loc[ids]
+    exp = {k: v for k, v in b.experiment.items() if k not in ("analysis_sw_version", "num_cells")}
+    layout = b.layout
+    shutil.rmtree(root)
+    write_bundle(root, new_cells, counts, genes, layout, new_clusters, rng,
+                 experiment={**exp, "analysis_sw_version": NEW_SOFTWARE})
+    truth_types.reset_index().to_csv(root / "truth_cell_types.csv", index=False)
+    # the manifest: the re-processed run is from the new release; the dropped run is gone
+    dsf = pd.read_csv(man / "datasets.csv", dtype=str, keep_default_na=False)
+    dsf.loc[dsf["id"] == re_ds, "source_release"] = release
+    dsf[dsf["id"] != gone].to_csv(man / "datasets.csv", index=False, lineterminator="\n")
+    ff = pd.read_csv(man / "files.csv", dtype=str, keep_default_na=False)
+    ff[ff["dataset"] != gone].to_csv(man / "files.csv", index=False, lineterminator="\n")
+    shutil.rmtree(man / "data" / "xenium" / gone)
+    out = {"release": release, "reprocessed": re_ds, "removed": gone, "software_before": b.experiment.get("analysis_sw_version"),
+           "software_after": NEW_SOFTWARE, "cells_before": int(len(cells)), "cells_after": int(keep.sum()),
+           "unchanged": sorted(set(t["dataset"]) - {re_ds, gone})}
+    (truth / "xenium_release.json").write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
+    return out

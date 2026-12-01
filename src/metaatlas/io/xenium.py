@@ -315,6 +315,30 @@ class XeniumAdapter:
         return raw
 
 
+def summary(path) -> dict:
+    """A short description of a bundle, stored with its file record at import (E1.11), so two
+    releases can be compared after the older bundles are gone: layout, software, cell count,
+    pixel size and the graph-based clustering (number of clusters and a checksum)."""
+    import hashlib
+    b = Bundle.open(path)
+    cells = b.experiment.get("num_cells")
+    if cells is None:
+        cells = len(b.cells())
+    out = {"layout": b.layout, "software": b.experiment.get("analysis_sw_version"), "cells": int(cells),
+           "pixel_size_um": b.pixel_size_um}
+    for k in ("panel_name", "run_name", "region_name"):
+        if b.experiment.get(k) is not None:
+            out[k] = b.experiment[k]
+    p = b.root / "analysis" / "clustering" / "gene_expression_graphclust" / "clusters.csv"
+    if p.exists():
+        raw = p.read_bytes()
+        labels = pd.read_csv(p, dtype=str)
+        col = next((c for c in labels.columns if c in ("Cluster", "cluster", "label")), labels.columns[-1])
+        out["annotation"] = {"graphclust": {"clusters": int(labels[col].nunique()),
+                                            "sha256": hashlib.sha256(raw).hexdigest()}}
+    return out
+
+
 def qc(path, limits=None) -> dict:
     """Xenium QC of a bundle: metrics, and pass / fail against limits, with the reasons."""
     lim = {**DEFAULT_LIMITS, **(limits or {})}

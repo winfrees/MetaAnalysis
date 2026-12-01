@@ -40,8 +40,14 @@ Usage is in [`../xenium.md`](../xenium.md). Formats stay provisional until E1.0.
 VV-XEN-05. It provides voom and nb-ql, matched to limma and edgeR, with TMM normalisation
 (decision D18).
 
+**Step 3 is built** (2026-12-01): E1.11, data release provenance. It covers:
+- a bundle summary in each file record;
+- reporting or retiring records that a newer manifest drops;
+- `release diff --datasets`;
+- `data_releases` in `run.json` and the report;
+- VV-XEN-08.
+
 **Next:**
-- E1.11's release diff (VV-XEN-08);
 - E1.12;
 - E1.7 and the batch key of E1.13;
 - E1.8.

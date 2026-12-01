@@ -551,6 +551,22 @@ REQUIREMENTS += [
        "the planted HAVCR1 ×3 in PT (AKI) is found (q < 0.05) and its 95% interval covers the truth, by both methods",
        "on tier S4 the other genes (all null) are rejected at the nominal rate"),
       "validation", "A", "E1", ("G4", "G5"), "xen05_pseudobulk", needs=("anndata",)),
+    R("VV-XEN-08", "Xenium", "Data releases are tracked: re-processed and dropped runs",
+      "Importing a newer data release shall give re-processed runs new record versions and leave the others "
+      "unchanged, report runs the release dropped (retiring them on request), and the release diff shall list "
+      "exactly what changed, per dataset. Experiments shall state the data releases they used.",
+      "catalog (import_manifest retire_missing, diff, dataset_diff); io.xenium.summary; run.json data_releases",
+      "Test: tier S4 imported and frozen as r1, then a synthetic release v22 (vv.synth.xenium.new_release) with "
+      "one run re-processed (newer software, fewer cells, merged clusters) and one run dropped, imported over it.",
+      ("a plain import reports the dropped run and keeps it",
+       "with --retire-missing the dropped run (and its file) is retired, its history kept",
+       "the re-processed run's records get a new version; every other record keeps its version",
+       "the release diff lists exactly the change",
+       "the dataset diff names what changed: release, software, cell count and annotation, and the removed run",
+       "release r1 is unchanged by the new release",
+       "re-ingesting reads only the re-processed run again, with its new cells",
+       "an experiment records the data releases of the datasets it used"),
+      "verification", "A", "E1", ("G1", "G6"), "xen08_release", needs=("anndata",)),
     R("VV-XEN-10", "Xenium", "Mixed panels give missing values, never zeros",
       "A gene that a dataset's panel does not measure shall be missing (NA), never 0, in gene queries and pooled "
       "counts, so v1 and 5K sections can be pooled.",
