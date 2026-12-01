@@ -1,4 +1,4 @@
-"""Checks for extension E1 (Xenium): VV-XEN-01 to 05 and 10.
+"""Checks for extension E1 (Xenium): VV-XEN-01 to 05, 08 and 10.
 
 They use the synthetic atlas with tier S4 (`vv.synth.xenium`): Xenium sections for the
 synthetic donors, with v1-sized and 5K-sized panels, in the older (CSV / MEX) and the newer
@@ -515,5 +515,84 @@ def xen10b_experiment_panels(ctx: Context, res: Result):
     return cov
 
 
+# ---- VV-XEN-08 ----------------------------------------------------------------------------
+
+
+def xen08_release(ctx: Context) -> Result:
+    """A newer data release with one re-processed run and one run dropped, imported over r1."""
+    from ...experiments.run import Experiments
+    from ...experiments.spec import ExperimentSpec
+    res = Result()
+    folder = ctx.scratch("e1-release")
+    shutil.copytree(ctx.truth, folder, dirs_exist_ok=True)
+    sx.add(folder)
+    cat = ctx.new_catalog("e1-release")
+    if not cat.import_manifest(folder / "manifest").ok:
+        raise RuntimeError("the S4 manifest does not import")
+    cat.freeze("synthetic-kidney", "r1")
+    store = ObjectStore.of(cat)
+    xs = [d["id"] for d in cat.records("dataset") if d["modality"] == "xenium"]
+    store.ingest(cat, xs)
+    before = {(r["_key"], k): r["_version"] for k in ("dataset", "file", "panel", "donor", "channel")
+              for r in cat.records(k)}
+    info = sx.new_release(folder)                  # in place: the atlas folder is updated, as by a portal
+    re_ds, gone = info["reprocessed"], info["removed"]
+    plain = cat.import_manifest(folder / "manifest")
+    kept = gone in [d["id"] for d in cat.records("dataset")]
+    res.add("a plain import reports the dropped run and keeps it",
+            plain.ok and plain.missing.get("dataset") == [gone] and kept and not plain.retired,
+            f"missing {plain.missing}; still current: {kept}", "listed, kept")
+    rep = cat.import_manifest(folder / "manifest", retire_missing=True)
+    cur = [d["id"] for d in cat.records("dataset")]
+    hist = cat.history("dataset", gone)
+    res.add("with --retire-missing the dropped run (and its file) is retired, its history kept",
+            rep.ok and rep.retired == {"dataset": 1, "file": 1} and gone not in cur
+            and hist[-1]["data"].get("retired") is True and len(hist) == 2,
+            f"retired {rep.retired}; history {[h['version'] for h in hist]}", "dataset 1, file 1")
+    cat.freeze("synthetic-kidney", "r2")
+    after = {(r["_key"], k): r["_version"] for k in ("dataset", "file", "panel", "donor", "channel")
+             for r in cat.records(k)}
+    new_versions = sorted(k for k in after if after[k] != before.get(k))
+    expected = sorted([(re_ds, "dataset"), (f"{re_ds}:data/xenium/{re_ds}", "file")])
+    res.add("the re-processed run's records get a new version; every other record keeps its version",
+            new_versions == expected, f"new versions: {new_versions}", f"{expected}")
+    d = cat.diff("r1", "r2")
+    got = sorted(zip(d["kind"], d["key"], d["change"], strict=True))
+    want = sorted([("dataset", re_ds, "changed"), ("file", f"{re_ds}:data/xenium/{re_ds}", "changed"),
+                   ("dataset", gone, "removed"), ("file", f"{gone}:data/xenium/{gone}", "removed")])
+    res.add("the release diff lists exactly the change", got == want, f"{len(got)} rows: {got}", f"{len(want)} rows")
+    dd = cat.dataset_diff("r1", "r2").set_index("dataset")
+    row = dd.loc[re_ds] if re_ds in dd.index else None
+    ok = (row is not None and len(dd) == 2 and dd.loc[gone, "change"] == "removed" and row["change"] == "changed"
+          and row["software_a"] == info["software_before"] and row["software_b"] == info["software_after"]
+          and int(row["cells_a"]) == info["cells_before"] and int(row["cells_b"]) == info["cells_after"]
+          and "annotation" in row["what"] and row["source_release_a"] == sx.RELEASE
+          and row["source_release_b"] == info["release"])
+    res.tables["xen08_dataset_diff"] = dd.reset_index()
+    res.add("the dataset diff names what changed: release, software, cell count and annotation, and the removed run",
+            ok, (row["what"] if row is not None else "no row") + f"; rows {list(dd.index)}",
+            f"{info['software_before']} → {info['software_after']}; {info['cells_before']} → {info['cells_after']} cells")
+    res.add("release r1 is unchanged by the new release", cat.verify_release("r1")
+            and gone in [x["id"] for x in cat.records("dataset", release="r1")], "r1 verified; still lists the dropped run",
+            "intact")
+    ing = {r.dataset: r for r in store.ingest(cat, [x for x in xs if x != gone])}
+    res.add("re-ingesting reads only the re-processed run again, with its new cells",
+            ing[re_ds].status == "written" and ing[re_ds].rows == info["cells_after"]
+            and all(r.status == "unchanged" for k, r in ing.items() if k != re_ds),
+            f"{re_ds}: {ing[re_ds].status}, {ing[re_ds].rows} rows; others "
+            f"{sorted({r.status for k, r in ing.items() if k != re_ds})}", "written; unchanged")
+    spec = {"name": "vv-xen08", "release": "r2", "source": {"objects": "ingested"},
+            "select": {"cohorts": ["REF", "AKI", "CKD"], "modality": ["xenium"]},
+            "design": {"outcomes": [{"composition": {}}]}}
+    ex = Experiments(cat)
+    run = ex.run(ex.plan(ExperimentSpec(**spec)))
+    used = pd.read_csv(Path(run["folder"]) / "datasets.csv")
+    want_rel = used[used["selected"]]["source_release"].value_counts().to_dict()
+    res.add("an experiment records the data releases of the datasets it used",
+            run.get("data_releases") == want_rel and run["data_releases"].get(info["release"]) == 1,
+            f"run.json data_releases {run.get('data_releases')}", f"{want_rel}")
+    return res
+
+
 CHECKS = {f.__name__: f for f in (xen01_adapter, xen02_expression_store, xen03_catalogue_checks, xen04_qc,
-                                  xen05_pseudobulk, xen10_mixed_panels)}
+                                  xen05_pseudobulk, xen08_release, xen10_mixed_panels)}

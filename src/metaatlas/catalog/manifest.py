@@ -305,6 +305,15 @@ def load(path, existing=None, ontologies=None, rrids=None, hash_files=True, work
             elif it.entity.sha256 and it.entity.sha256 != digest:
                 m.issues.append(Issue(it.sheet, it.row, "sha256", "checksum_mismatch",
                                       f"file has SHA-256 {digest[:12]}…, manifest says {it.entity.sha256[:12]}…"))
+            if not problem and it.entity.format == "xenium":
+                # what a data release changed is compared on these (E1.11)
+                from ..io import AdapterError
+                from ..io.xenium import summary
+                try:
+                    it.data["xenium"] = summary(uri_to_path(uri))
+                except (AdapterError, OSError, ValueError) as e:
+                    m.issues.append(Issue(it.sheet, it.row, "path", "invalid_bundle", f"not a readable Xenium "
+                                          f"bundle: {e}", "warning"))
     return m
 
 

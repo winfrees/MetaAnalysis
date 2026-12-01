@@ -157,6 +157,8 @@ def analyse(folder, spec: ExperimentSpec | None = None, models=None) -> dict:
     pd.DataFrame(influences).to_csv(out_dir / "influence.csv", index=False)
     (out_dir / "warnings.json").write_text(json.dumps(warns, indent=1, default=str) + "\n", encoding="utf-8", newline="\n")
     from .report import write
-    write(out_dir, spec, res, agree)
+    rel = datasets.loc[datasets["selected"].astype(bool), "source_release"].dropna() \
+        if "source_release" in datasets.columns and "selected" in datasets.columns else pd.Series(dtype=object)
+    write(out_dir, spec, res, agree, data_releases=rel.value_counts().sort_index().to_dict())
     return {"folder": str(out_dir), "tests": len(res), "warnings": len(warns),
             "flagged_disagreements": int(agree["flagged"].sum()) if len(agree) else 0}
