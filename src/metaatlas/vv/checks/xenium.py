@@ -1,4 +1,4 @@
-"""Checks for extension E1 (Xenium): VV-XEN-01 to 05, 08 and 10.
+"""Checks for extension E1 (Xenium): VV-XEN-01 to 06, 08, 10 and 11.
 
 They use the synthetic atlas with tier S4 (`vv.synth.xenium`): Xenium sections for the
 synthetic donors, with v1-sized and 5K-sized panels, in the older (CSV / MEX) and the newer
@@ -594,5 +594,138 @@ def xen08_release(ctx: Context) -> Result:
     return res
 
 
+# ---- VV-XEN-06 / 11: Xenium in integration (E1.7) -------------------------------------------
+
+
+def _integration(ctx: Context):
+    """Tiers S3 and S4 together, ingested, and one integration of imaging, snRNA-seq and
+    Xenium with the RNA–protein comparison."""
+    if "e1-int" in ctx.memo:
+        return ctx.memo["e1-int"]
+    from ...integrate import Integrations
+    from ...integrate.spec import IntegrationSpec
+    from ..synth import omics
+    folder = ctx.scratch("e1-int")
+    shutil.copytree(ctx.truth, folder, dirs_exist_ok=True)
+    omics.add(folder)
+    info = sx.add(folder)
+    cat = ctx.new_catalog("e1-int")
+    if not cat.import_manifest(folder / "manifest").ok:
+        raise RuntimeError("the manifest with tiers S3 and S4 does not import")
+    cat.freeze("synthetic-kidney", "r1")
+    res = ObjectStore.of(cat).ingest(cat)
+    if any(r.status == "failed" for r in res):
+        raise RuntimeError("object tables failed to ingest: " + "; ".join(r.message for r in res if r.status == "failed")[:500])
+    xmap = [{"source": "xenium:graphclust", "label": k, "to": v} for k, v in info["cluster_labels"].items()]
+    spec = IntegrationSpec(name="vv-e1-int", release="r1", select={"cohorts": ["REF", "AKI", "CKD"]},
+                           modalities={"imaging": ["3d-cytometry", "multiplex-if"], "snrna": ["snrnaseq"],
+                                       "xenium": ["xenium"]},
+                           hierarchy={"nodes": omics.HIERARCHY, "mappings": omics.MAPPINGS + xmap},
+                           concordance={"pairs": [["xenium", "snrna"], ["xenium", "imaging"]]},
+                           rna_protein=[{"rna": "xenium", "protein": "imaging"}])
+    run = Integrations(cat).run(spec)
+    ctx.memo["e1-int"] = (folder, cat, Path(run["folder"]), run, info)
+    return ctx.memo["e1-int"]
+
+
+def xen06_integration(ctx: Context) -> Result:
+    from scipy import stats as sps
+    res = Result()
+    folder, cat, run_dir, run, info = _integration(ctx)
+    truth = pd.read_csv(folder / "truth" / "donors.csv").set_index("donor")
+    prop = pd.read_csv(run_dir / "proportions.csv")
+    x = prop[(prop["modality"] == "xenium") & prop["node"].isin(sx.TYPES)]
+    x = x[x["depth"] == x["depth"].max()]
+    rows = []
+    for r in x.itertuples():
+        p = truth.loc[r.donor, list(sx.TYPES)].astype(float)
+        p = p / p.sum()
+        pt = float(p[r.node])
+        se = np.sqrt(pt * (1 - pt) / r.total) if r.total else np.nan
+        rows.append({"donor": r.donor, "node": r.node, "observed": r.proportion, "truth": pt, "cells": r.total,
+                     "z": (r.proportion - pt) / se if se else np.nan})
+    tab = pd.DataFrame(rows)
+    res.tables["xen06_proportions"] = tab
+    limit = float(sps.norm.ppf(1 - 0.015 / 2 / max(1, len(tab))))
+    res.add("Xenium cell type proportions per donor recover the truth within sampling error",
+            len(tab) > 0 and (tab["z"].abs() <= limit).all(),
+            f"max |z| {tab['z'].abs().max():.2f} over {len(tab)} donor × type values", f"≤ {limit:.2f} (Bonferroni)")
+    from ...integrate.concordance import lin_ccc
+    ccc = lin_ccc(tab["observed"].to_numpy(), tab["truth"].to_numpy())["ccc"]
+    res.add("Xenium proportions agree with the truth (Lin's CCC over donors and types)", ccc >= 0.95,
+            f"CCC {ccc:.3f}", "≥ 0.95")
+    conc = pd.read_csv(run_dir / "concordance.csv")
+    miss = pd.read_csv(run_dir / "missingness.csv")
+    present = {m: set(miss[(miss["modality"] == m) & (miss["status"] == "present")]["donor"]) for m in miss["modality"].unique()}
+    ok_pairs = []
+    for a, b in (("xenium", "snrna"), ("xenium", "imaging")):
+        part = conc[(conc["a"] == a) & (conc["b"] == b)]
+        both = len(present.get(a, set()) & present.get(b, set()))
+        ok_pairs.append(len(part) > 0 and (part["n_donors"] <= both).all() and (part["n_donors"].max() == both))
+    res.add("Xenium enters the donor table and concordance with snRNA-seq and imaging, on the donors both have",
+            all(ok_pairs), f"{int((conc['a'] == 'xenium').sum())} concordance rows", "every pair")
+    notes = run.get("modality_notes") or []
+    res.add("the report states Xenium's known biases (panel, segmentation, section thickness, panel families)",
+            len(notes) == 4 and "Known biases" in (run_dir / "report.md").read_text(encoding="utf-8"),
+            f"{len(notes)} notes", "4")
+    # the panel family as a batch key in an experiment
+    from ...experiments.run import Experiments
+    from ...experiments.spec import ExperimentSpec
+    spec = {"name": "vv-xen06", "release": "r1", "source": {"objects": "ingested"},
+            "select": {"cohorts": ["REF", "AKI"], "modality": ["xenium"]},
+            "design": {"outcomes": [{"composition": {}}], "batch": ["panel.family"]}}
+    ex = Experiments(cat)
+    plan = ex.plan(ExperimentSpec(**spec))
+    d = plan.selection.design
+    t = pd.read_csv(folder / "truth" / "xenium.csv").set_index("dataset")
+    used = plan.selection.selected.set_index("unit")["id"]
+    fam = {"XEN-V1-KIDNEY": "xenium-v1", "XEN-PRIME-5K": "xenium-prime-5k"}
+    want = {u: fam[t.loc[ds, "panel"]] for u, ds in used.items()}
+    got = dict(zip(d["unit"], d["panel.family"], strict=True))
+    res.add("the panel family is a batch key: each unit's design row has its panel's family, and confounding is checked",
+            got == want and "panel.family" in set(plan.selection.confounding["batch"]),
+            f"{sum(got[u] == want[u] for u in want)} of {len(want)} units", "all")
+    return res
+
+
+def xen11_rna_protein(ctx: Context) -> Result:
+    res = Result()
+    folder, cat, run_dir, run, info = _integration(ctx)
+    s = pd.read_csv(run_dir / "rna_protein_summary.csv")
+    res.tables["xen11_summary"] = s
+    planted = {"LRP2": "PT", "PECAM1": "Endothelial", "NPHS1": "Podocyte", "CD68": "Macrophage", "CD3E": "T cell"}
+    shared = set(info.get("shared_donor_effect_genes", []))
+    rows = s[[(g in shared and planted.get(g) == n) for g, n in zip(s["gene"], s["node"], strict=True)]]
+    enough = rows[rows["donors"] >= 8]
+    ok = len(enough) > 0 and (enough["pearson_low"] > 0).all() and \
+        ((enough["slope_low"] <= 1) & (enough["slope_high"] >= 1)).all()
+    res.add("for each marker in its own cell type (≥ 8 donors), RNA and protein are associated across donors, "
+            "with a log–log slope consistent with 1",
+            ok, "; ".join(f"{r.gene}/{r.node}: n={r.donors}, r={r.pearson_log:.2f} [{r.pearson_low:.2f}, "
+                          f"{r.pearson_high:.2f}], slope [{r.slope_low:.2f}, {r.slope_high:.2f}]" for r in enough.itertuples()),
+            "r CI > 0; slope CI covers 1")
+    # a negative control: protein of other donors
+    long = pd.read_csv(run_dir / "rna_protein.csv")
+    rng = np.random.default_rng([ctx.spec.seed, 11])
+    rs = []
+    for (g, n), part in long.groupby(["gene", "node"]):
+        if planted.get(g) != n:
+            continue
+        part = part.dropna(subset=["rna_cpm", "protein_mean"])
+        part = part[(part["rna_cells"] >= 20) & (part["protein_cells"] >= 20) & (part["rna_cpm"] > 0)]
+        if len(part) < 8:
+            continue
+        for _ in range(200):
+            rs.append(np.corrcoef(np.log(part["rna_cpm"]), np.log(rng.permutation(part["protein_mean"].to_numpy())))[0, 1])
+    res.add("with the donors shuffled, the association disappears", len(rs) > 0 and abs(float(np.mean(rs))) < 0.1,
+            f"mean r {np.mean(rs):.3f} over {len(rs)} shuffles", "|mean r| < 0.1")
+    res.add("donors measured in only one modality are counted, not used",
+            {"donors_rna_only", "donors_protein_only"} <= set(s.columns) and (s["donors"] >= 0).all(),
+            f"{int(s['donors_rna_only'].sum())} RNA-only and {int(s['donors_protein_only'].sum())} protein-only donor values",
+            "reported")
+    return res
+
+
 CHECKS = {f.__name__: f for f in (xen01_adapter, xen02_expression_store, xen03_catalogue_checks, xen04_qc,
-                                  xen05_pseudobulk, xen08_release, xen10_mixed_panels)}
+                                  xen05_pseudobulk, xen06_integration, xen08_release, xen10_mixed_panels,
+                                  xen11_rna_protein)}

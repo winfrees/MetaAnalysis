@@ -47,9 +47,19 @@ VV-XEN-05. It provides voom and nb-ql, matched to limma and edgeR, with TMM norm
 - `data_releases` in `run.json` and the report;
 - VV-XEN-08.
 
+**Step 4 is built** (2026-12-06): E1.7 and the batch key of E1.13. It covers:
+- Xenium as an integration modality (mappings, donor table, concordance), which already worked;
+- Xenium's known biases stated in the report;
+- `panel.family` in the datasets view, as a batch key;
+- RNA against protein at donor level (`rna_protein`), with shared-gene libraries;
+- VV-XEN-06 and VV-XEN-11 (the latter added to this plan).
+
+**E1.12 waits on IBIF napari's X4.** Registering the stains and measuring them in the Xenium
+cells belongs to IBIF napari, which has not started its Xenium milestones. Its export format
+is still to be agreed (§6).
+
 **Next:**
-- E1.12;
-- E1.7 and the batch key of E1.13;
+- E1.12, once IBIF napari's X4 export exists or its format is agreed;
 - E1.8.
 
 ## 0. Answers that shape this plan (2026-11-29)
@@ -178,9 +188,11 @@ each Xenium dataset gets a bundle:
 | VV-XEN-08 | verification | Release provenance and re-processing | Importing a newer synthetic release with one re-processed run: that run's records get a new version, the others are unchanged, and the release diff lists exactly the change |
 | VV-XEN-09 | validation | Post-Xenium protein per cell | On synthetic sections whose cells have known protein levels, and an IF image registered with a known transform: the per-cell protein values and their correlation with RNA recover the truth (correlation within 0.05) |
 | VV-XEN-10 | verification | v1 and 5K panels together | On synthetic v1-panel and 5K-panel datasets: genes absent from a panel are NA in that dataset (never 0) in object tables, the store, pseudobulk and the donor table; an experiment on a gene uses exactly the datasets whose panel holds it, and names the others |
+| VV-XEN-11 | validation | RNA and protein of the same gene agree across donors (E1.7) | For each marker in its own cell type with at least 8 donors, the Pearson r of log RNA (Xenium CPM) and log protein (imaging) has a 95% interval above 0 and a log–log slope interval covering 1; with donors shuffled, the mean r is below 0.1 |
 
 ## 6. Open questions
 
+- **The post-Xenium stain export (E1.12).** IBIF napari's X4 has not started. The question is whether metaatlas should define the export first: per Xenium cell id, the stain's measurements (`protein: <marker> mean`), the registration (the transform, method and residual error) and the stain dataset's id. IBIF napari would then write that format.
 - **Granularity:** one dataset per Xenium region (bundle), or per slide with regions as
   catalogue regions? The proposal is per region.
 - **Default annotation:** Xenium's graph clusters, or a curated label transfer? The proposal

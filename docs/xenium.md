@@ -144,6 +144,17 @@ How it works:
 - **Cell types:** these come from the reader's `cell_type` option. Graph-based cluster numbers
   are labels like any other.
 
+## In integration
+
+Xenium datasets join M6 integration as a modality. Their graph-based clusters are mapped onto
+the hierarchy, and they enter:
+- the donor table;
+- concordance with snRNA-seq and imaging;
+- the RNA against protein comparison (`rna_protein`), at donor level.
+
+The report states Xenium's known biases. The panel family is a batch key in experiments
+(`batch: [panel.family]`). See [integration.md](integration.md#xenium-e17).
+
 ## A new data release
 
 When the atlas publishes a new release (for example, v22):
@@ -219,4 +230,6 @@ The truth is in `truth/xenium.csv` and `truth/xenium.json`.
 | VV-XEN-04 | QC fails the poor section and passes the others |
 | VV-XEN-08 | A synthetic release v22 with one re-processed run (newer software, fewer cells, merged clusters) and one dropped run: new versions only where something changed, the diffs list exactly that, r1 intact, re-ingest only of the changed run, and `data_releases` in run.json |
 | VV-XEN-05 | The pseudobulk models against limma and edgeR (three R fixtures), type I error and power by simulation, and the planted HAVCR1 effect found in an S4 experiment |
+| VV-XEN-06 | Xenium in integration: donor proportions against the truth, concordance with snRNA-seq and imaging, the known-bias notes, `panel.family` as a batch key |
+| VV-XEN-11 | RNA against protein: tier S4 shares the imaging truth's donor effect for the marker genes; the association is found for each marker in its own type, with a log–log slope consistent with 1, and disappears when donors are shuffled |
 | VV-XEN-10 | Mixed panels: missing, never 0; pooled counts and experiments use only the datasets that measure a gene |
