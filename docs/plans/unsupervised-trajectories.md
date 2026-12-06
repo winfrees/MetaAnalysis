@@ -25,9 +25,22 @@ It also adds **integrated deliverables** that combine technologies (§2D). Throu
 atlas's rule: embeddings, clusters and pseudotime describe the cells, but **every comparison
 between cohorts is made on donor-level summaries**, with the models of M5 and E1.6 (PLAN §6).
 
-**Status:** a plan, requested on 2026-12-01. It is proposed as extension **E4**. It needs E1
-(the expression store and the pseudobulk model) and parts of E2 (the Visium import and the
-embedding views), and uses E3 (niches) where available. §6 lists questions for the requester.
+**Status:** a plan, requested on 2026-12-01. The requester's answers are recorded in §0
+(2026-12-06). It is proposed as extension **E4**. It needs E1 (the expression store and the
+pseudobulk model) and parts of E2 (the Visium import and the embedding views), and uses E3
+(niches) where available.
+
+## 0. Answers that shape this plan (2026-12-06)
+
+| Question | Answer | What it changes |
+|---|---|---|
+| Harmony or scVI as the default batch correction? | **Harmony by default; scVI available** | As designed (§2A): Harmony is the default; scVI is an optional extra, run on a GPU where the engine has one |
+| Which trajectories first: proximal tubule injury and repair? | **Generalised: based on cell states defined by the user** | Nothing is built around one lineage. **Cell states** are user-defined, versioned records, and trajectories run between them (§2F). Tier S5 plants two unrelated lineages, so V&V shows the code is general |
+| May atlas-level clusters propose new hierarchy nodes? | **Yes: this is the power of the atlas** | A **node proposal** workflow (§2F): a cluster that is stable, not batch-driven, and distinct from its parent's other children can be proposed as a new node, then reviewed and accepted into a new hierarchy version, with its evidence |
+| Which imaging markers are comparable across sites and years? | **User-defined, and adjudicated** | **Marker comparability records** (§2F): a curator proposes which markers are comparable across which panels, sites and years, with evidence; an adjudicator accepts or rejects. Only accepted markers enter a joint embedding; the others are analysed per panel |
+| How many cells per technology? | **Millions** | Sketching is the default above 500,000 cells per run (§2A). Performance budgets are set for 5 × 10⁶ cells per technology (VV-UNS-10) |
+| Is leaving out RNA velocity acceptable? | **Yes** | Out of scope (§2A) |
+| Should Visium domains be spatially smoothed by default, and share a definition with E3's niches? | **Fitting Visium neighbourhoods is always probability-based; smoothing is a reasonable way to manage the noise of spatial sampling** | Spot domains are **probabilistic**: each spot gets a probability for each domain, not one label (§2B). **Spatial smoothing is on by default**, as a prior that neighbouring spots tend to share a domain, with its strength a setting and "off" an option. Whether E3's niches and E4's domains share one definition stays open (§6), restated more plainly
 
 ## 1. What a user does (journey J12)
 
@@ -47,8 +60,9 @@ embedding views), and uses E3 (niches) where available. §6 lists questions for 
    - Clusters are named from their markers, and mapped onto the atlas hierarchy with M6's
      mapping editor, where they become labels like any others.
 4. **Fit a trajectory.**
-   - Choose the cells (for example, proximal tubule only), a start state (for example, healthy
-     PT) and optional end states.
+   - Choose the cells and the **cell states** to run between. States are defined by the user
+     (§2F): from labels, clusters, hierarchy nodes or marker rules. For example, a start state
+     "healthy PT" and end states "repaired PT" and "failed-repair PT", or any other lineage.
    - Slingshot lineages, or diffusion pseudotime, give every cell a pseudotime and lineage
      weights.
 5. **Compare cohorts.** An experiment can use the new outcomes:
@@ -94,7 +108,8 @@ The feature space and normalisation for each technology:
 | **Imaging cytometry** | object features: marker intensities (matched by `target_hgnc`, so panels from different sites line up), morphology (volume, shape), optionally neighbourhood composition | arcsinh (cofactor per marker) or log; scaled per dataset; batch: dataset, site, staining run, reagent lot (from the reagent records) |
 | **Visium** | spot transcriptomes from the expression store; deconvolved composition (E2) as a second view | as RNA. Each spot is a **mixture**, so spot clusters are **tissue domains**, not cell states (§2B) |
 
-**Scale.** Atlases reach 10⁶ to 10⁸ cells, so large runs use **sketching**:
+**Scale.** Millions of cells per technology are expected (§0), so runs above 500,000 cells use
+**sketching** by default:
 1. A geometric sketch of the cells, with a quota per donor, is reduced, integrated and
    clustered.
 2. The other cells are placed by nearest neighbours in the reduced space.
@@ -103,14 +118,24 @@ The sketch, the projection error on held-out cells, and the seed are recorded. R
 the engine's executors, with a GPU for scVI where there is one. The IBIF facility GPU server is
 not yet an executor (pipelines docs).
 
+**RNA velocity** is out of scope (§0). Unspliced counts are not reliable in single-nucleus
+and spatial data.
+
 ### 2B. Visium
 
 Visium spots (55 µm) hold several cells each, so unsupervised analysis of Visium means three
 things:
-- **Spot domains:** clusters of spot transcriptomes, smoothed over neighbouring spots (a
-  spatially aware graph in which spot adjacency adds edges, with a weight that is a setting).
-  The result is tissue domains such as cortex, medulla, glomeruli and injured regions. Domains are
-  compared between cohorts as domain proportions per donor.
+- **Spot domains, as probabilities:**
+  - **The model:** a mixture model over spot transcriptomes, after reduction. Each spot gets a
+    **probability for each domain**, not one label.
+  - **Spatial smoothing, on by default:** a prior says neighbouring spots tend to share a domain
+    (a Potts-type prior over the spot lattice). Its strength is a setting, and "off" is an
+    option. It manages the noise of spatial sampling.
+  - **The result:** tissue domains such as cortex, medulla, glomeruli and injured regions, with
+    each spot's uncertainty.
+  - **Between cohorts:** each donor's expected domain proportions (the sum of the spot
+    probabilities) are compared.
+  - **Maps:** they show the most likely domain and its probability.
 - **Spatial axes and gradients:** pseudotime over spots, from a start domain (for example, healthy
   cortex) towards an injury domain, gives a tissue axis. It is labelled as a **spatial gradient
   of mixtures**, not a cell trajectory.
@@ -220,6 +245,50 @@ Cluster labels and pseudotime are added to the object tables as an **annotation 
 (`cell_type_source = analysis:<name>@<run>`), so mapping, experiments and the GUI use them like
 any other label.
 
+### 2F. Cell states, new hierarchy nodes, and comparable markers
+
+Three kinds of curated, versioned records (§0). Each has an author, a date, the evidence, and a
+review status, like the catalogue's other records.
+
+**Cell states (user-defined).** A state is a named set of cells, defined by any of:
+- labels from a source;
+- clusters of an analysis run;
+- atlas hierarchy nodes;
+- marker rules (IBIF napari phenotype rules), such as `HAVCR1 high and VCAM1 high within PT`.
+
+Trajectories are specified between states: a start state, optional end states, and the cells
+in scope. So any lineage can be studied, not only proximal tubule repair. States are reused as
+experiment groups ("the share of each donor's cells in state X") and as Visium reference
+states (§2B).
+
+**New hierarchy nodes from clusters.** An atlas-level cluster can be **proposed** as a new node
+under an existing one. The proposal carries its evidence:
+- its stability across seeds and donors;
+- that it is not batch- or donor-driven (§2C);
+- its marker genes or proteins;
+- that it is distinct from its siblings, by its separation in the embedding and by marker
+  tests at donor level;
+- the donors and technologies it is found in.
+
+A reviewer accepts or rejects it. If it is accepted:
+- a **new hierarchy version** is made (the hierarchy becomes a versioned catalogue record);
+- the cluster's labels map to the new node;
+- a Cell Ontology term is suggested where one fits, otherwise the node is marked as an atlas
+  term.
+
+Integrations and experiments name the hierarchy version they used.
+
+**Comparable imaging markers (user-defined, adjudicated).** A **marker comparability record**
+says that a marker, by HGNC target, is comparable across a set of panels, sites, staining runs
+and years. It also says after which normalisation. Its evidence is:
+- the distributions after normalisation;
+- bridging samples or controls stained in both, where they exist;
+- the agreement of cell-type-specific levels across sites.
+
+A curator proposes the record, and an **adjudicator**, a different person, accepts or rejects
+it. Only accepted markers enter a joint imaging embedding across panels. The others are
+analysed per panel, and the analysis says which markers it left out and why.
+
 ## 3. Tasks
 
 | Task | Description |
@@ -238,14 +307,23 @@ any other label.
 | E4.11 | Experiment outcomes: `clusters` (proportions, composition models), `progression` (pseudotime and lineage shares per donor), `along_pseudotime` (donor × bin pseudobulk with spline × cohort terms; intensities for imaging) |
 | E4.12 | GUI, in a new Analyses section:<ul><li>embedding views, from E2.1, coloured by cluster, donor, batch, gene or pseudotime;</li><li>the cluster heat map and marker table, and the stability curve;</li><li>the quality report;</li><li>the lineage view, with features along pseudotime per cohort and donor bands;</li><li>the correspondence view;</li><li>tissue maps of states.</li></ul>It keeps the web path (D16) |
 | E4.13 | Synthetic tier S5 (§4) |
+| E4.15 | Cell state records (§2F): definitions from labels, clusters, nodes or marker rules; versions; use as trajectory endpoints, experiment groups and Visium reference states |
+| E4.16 | Node proposals (§2F): evidence pack, review and acceptance; hierarchy as a versioned catalogue record; integrations and experiments name the hierarchy version |
+| E4.17 | Marker comparability records (§2F): proposal with evidence, adjudication by a second person, use in imaging feature spaces (E4.1) |
 | E4.14 | V&V VV-UNS-* (§4); user guide; reference fixtures from R (Slingshot, tradeSeq, Harmony) and Python (scanpy, leidenalg) |
 
 ## 4. Verification & validation
 
 **Synthetic tier S5 (states and lineages).** For the synthetic donors:
-- **A planted branching trajectory in proximal tubule:** healthy → injured → either repaired or
-  failed repair. Donors sit at known positions along it, and AKI donors are shifted towards
-  injury by a planted amount.
+- **Two unrelated planted lineages**, so that nothing depends on one biology:
+  - a branching trajectory in proximal tubule: healthy → injured → either repaired or failed
+    repair;
+  - a linear one in another type, such as endothelial activation.
+
+  Donors sit at known positions along each, and AKI donors are shifted by a planted amount.
+- **A planted sub-type:** a sub-type that the hierarchy lacks, for the node proposal workflow.
+- **Imaging panels from several sites:** some markers comparable after normalisation, and one
+  that is not (a planted site-specific shift that normalisation cannot remove).
 - **The same states in every technology:**
   - snRNA-seq: gene programmes along pseudotime;
   - Xenium: the panel genes of those programmes;
@@ -265,10 +343,13 @@ any other label.
 | VV-UNS-05 | validation | Trajectories recover pseudotime and branches | Spearman correlation with the true pseudotime ≥ 0.9 (RNA), ≥ 0.8 (imaging); branch assignment ≥ 90% correct past the branch point; agrees with R Slingshot on fixtures (verification) |
 | VV-UNS-06 | validation | Cohort tests along trajectories are calibrated and powered | Under the null, progression and along-pseudotime tests hold their level (as VV-STAT-01); the planted AKI shift is detected with the expected power; the pooled-cell test's inflated error is shown (as VV-STAT-02) |
 | VV-UNS-07 | validation | RNA–protein correspondence is right | The planted RNA ↔ protein cluster pairs are recovered; the post-Xenium IF bridge alone recovers them on its sections |
-| VV-UNS-08 | validation | Visium domains and states | Spot domains recover the planted domains (ARI ≥ 0.8); spot state fractions correlate with the truth (r ≥ 0.8) |
+| VV-UNS-08 | validation | Visium domains and states | The most likely domains recover the planted domains (ARI ≥ 0.8); the domain probabilities are calibrated (spots given p ≈ 0.7 are right about 70% of the time, within sampling error); smoothing improves ARI on noisy spots and can be turned off; spot state fractions correlate with the truth (r ≥ 0.8) |
 | VV-UNS-09 | validation | Technologies agree on donor progression | Per-donor progression concordance between technology pairs within the expected range under sampling (as VV-INT-03) |
-| VV-UNS-10 | verification | Analyses are reproducible and traceable at scale | The same spec, seed and release give identical results; every result names its analysis version; for 10⁶ cells, the sketch-and-project run finishes within budget, and the projected labels agree with a full run on ≥ 95% of cells |
+| VV-UNS-10 | verification | Analyses are reproducible and traceable at scale | The same spec, seed and release give identical results; every result names its analysis version; for 5 × 10⁶ cells per technology, the sketch-and-project run finishes within budget, and the projected labels agree with a full run on ≥ 95% of cells (checked on 10⁶ cells, where a full run is possible) |
 | VV-UNS-11 | verification | The GUI views keep their web path | As VV-GUI-04 |
+| VV-UNS-12 | validation | Trajectories work between any user-defined states | Both planted lineages are recovered from states defined in each of the four ways (labels, clusters, nodes, marker rules); results are identical whichever way defines the same cells |
+| VV-UNS-13 | validation | Clusters propose the right new nodes | The planted sub-type is proposed with complete evidence; the planted artefact and batch clusters are not; an accepted proposal makes a new hierarchy version, and results name it |
+| VV-UNS-14 | verification | Only adjudicated markers are pooled | Markers without an accepted comparability record stay per panel and are listed; a proposal cannot be accepted by its own author; the planted non-comparable marker is shown as such by its evidence |
 
 ## 5. Dependencies and order
 
@@ -294,20 +375,28 @@ any other label.
 
 ## 6. Open questions
 
-- **Batch correction:** is Harmony the right default, or should scVI be the default for RNA? That
-  depends on GPU access (the IBIF facility server is not yet an executor).
-- **Which trajectories first:** proximal tubule injury and repair is assumed. Which start and end
-  states, and which other lineages (for example, thick ascending limb, or endothelial), matter?
-- **Clusters and the hierarchy:** may atlas-level clusters propose **new hierarchy nodes**
-  (curated through the M6 editor), or stay as annotations only?
-- **Imaging markers:** which markers are comparable across sites and years, so they can join one
-  embedding, and which must be analysed per panel?
-- **Scale:** how many cells per technology are expected? This sets the sketch size and the
-  performance budgets.
-- **RNA velocity:** out of scope for single-nucleus and spatial data (unspliced counts are not
-  reliable there). Is that acceptable?
-- **Visium domains:** should spatial smoothing be on by default, and should a domain definition
-  be shared with E3's niches?
+- **Domains and niches: one definition or two?**
+  - **The two definitions:**
+    - E3 defines **niches** by **which cell types** are in a spot (its composition, from
+      deconvolution).
+    - E4 defines **domains** by the spot's **whole transcriptome**, including genes that mark
+      states, not types.
+  - **Separate, so far:** often they will agree, but not always. An injured region can have the
+    same cell types as healthy cortex in different states. So the plan keeps them separate, both
+    probabilistic and both smoothed, and reports how they overlap.
+  - **The alternative:** one joint definition, using composition and transcriptome together, so
+    the atlas has a single set of spatial units. Which is wanted?
+- **Who adjudicates:** who may accept marker comparability records and node proposals? One
+  named adjudicator per atlas, or any curator other than the author?
+
+(Answered on 2026-12-06 and recorded in §0:
+- Harmony by default;
+- user-defined states;
+- node proposals;
+- adjudicated markers;
+- millions of cells;
+- no RNA velocity;
+- probabilistic, smoothed Visium domains.)
 
 ## References
 
