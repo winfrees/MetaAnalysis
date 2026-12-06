@@ -76,12 +76,15 @@ def _shown(part: pd.DataFrame, n: int) -> tuple[pd.DataFrame, str]:
     return pd.concat([part[part["kind"] != "expression"], top]), note
 
 
-def write(out_dir, spec, res: pd.DataFrame, agree: pd.DataFrame):
+def write(out_dir, spec, res: pd.DataFrame, agree: pd.DataFrame, data_releases=None):
     cols = [c for c in COLS if c in res.columns]
     md = [f"# {spec.name}: statistics", "", f"Release `{spec.release}`; groups {', '.join(spec.select.cohorts)}; "
           f"unit: {spec.design.unit}; models: composition {', '.join(spec.design.models.composition)}, "
           f"feature {spec.design.models.feature}; pseudobulk {spec.design.models.pseudobulk}; multiple testing {spec.design.models.multiple_testing} within each "
           "outcome, model and contrast.", ""]
+    if data_releases:
+        md[2] += " Atlas data releases of the datasets used: " + ", ".join(
+            f"{k} ({v} dataset{'s' if v != 1 else ''})" for k, v in data_releases.items()) + "."
     if len(res):
         shown = pd.concat([_shown(part, TOP_TABLE)[0] for _, part in res.groupby(["variant", "outcome", "contrast"], sort=True)])
         if len(shown) < len(res):

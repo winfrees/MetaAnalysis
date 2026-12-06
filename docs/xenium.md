@@ -144,6 +144,30 @@ How it works:
 - **Cell types:** these come from the reader's `cell_type` option. Graph-based cluster numbers
   are labels like any other.
 
+## A new data release
+
+When the atlas publishes a new release (for example, v22):
+1. **Update the atlas folder:** bring in the new and re-processed bundles, and update
+   `source_release` for the runs that came from v22.
+2. **Re-import:**
+   ```
+   metaatlas import STORE manifest/ --retire-missing      # runs the release dropped are retired
+   metaatlas release freeze STORE synthetic-kidney r2
+   metaatlas release diff STORE r1 r2 --datasets          # per dataset: what changed
+   metaatlas objects ingest STORE                         # reads only the changed bundles again
+   ```
+
+What happens:
+- **Re-processed runs** get new record versions. Unchanged runs keep theirs.
+- **The dataset diff** shows each change:
+  - `source_release` v21 → v22;
+  - the bundle's software version (for example, xenium-3.0.0.0 → xenium-3.1.0.4);
+  - the cell count;
+  - whether the clustering changed;
+  - runs that were removed.
+- **Experiments** record the data releases of the datasets they used: `data_releases` in
+  `run.json`, and a line in the statistics report.
+
 ## QC
 
 ```
@@ -193,5 +217,6 @@ The truth is in `truth/xenium.csv` and `truth/xenium.json`.
 | VV-XEN-02 | Gene queries and pseudobulk against NumPy sums |
 | VV-XEN-03 | Panel and release records, and six planted catalogue and bundle errors |
 | VV-XEN-04 | QC fails the poor section and passes the others |
+| VV-XEN-08 | A synthetic release v22 with one re-processed run (newer software, fewer cells, merged clusters) and one dropped run: new versions only where something changed, the diffs list exactly that, r1 intact, re-ingest only of the changed run, and `data_releases` in run.json |
 | VV-XEN-05 | The pseudobulk models against limma and edgeR (three R fixtures), type I error and power by simulation, and the planted HAVCR1 effect found in an S4 experiment |
 | VV-XEN-10 | Mixed panels: missing, never 0; pooled counts and experiments use only the datasets that measure a gene |

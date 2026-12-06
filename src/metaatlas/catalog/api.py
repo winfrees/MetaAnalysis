@@ -45,6 +45,8 @@ class ImportReport:
     written: bool = False
     dry_run: bool = False
     import_id: int | None = None
+    missing: dict[str, list[str]] = field(default_factory=dict)   # in the catalogue, not in this manifest
+    retired: dict[str, int] = field(default_factory=dict)
 
     @property
     def errors(self):
@@ -64,9 +66,16 @@ class ImportReport:
         else:
             state = "imported" if self.written else "no changes"
 
-        return (f"{self.atlas or '?'}: {state}; {len(self.errors)} error(s), "
-                f"{len(self.issues) - len(self.errors)} warning(s); created {tot(self.created)}, "
-                f"updated {tot(self.updated)}, unchanged {tot(self.unchanged)}")
+        out = (f"{self.atlas or '?'}: {state}; {len(self.errors)} error(s), "
+               f"{len(self.issues) - len(self.errors)} warning(s); created {tot(self.created)}, "
+               f"updated {tot(self.updated)}, unchanged {tot(self.unchanged)}")
+        if self.retired:
+            out += f", retired {tot(self.retired)}"
+        elif self.missing:
+            n = sum(len(v) for v in self.missing.values())
+            out += (f"; {n} record(s) of these sheets are in the catalogue but not in this manifest "
+                    "(kept; --retire-missing retires them)")
+        return out
 
 
 @dataclass
@@ -133,11 +142,16 @@ class Catalog:
             existing = {k: r.data for k, r in self._current(s, atlas).items()} if atlas else {}
         return mf.load(path, existing, self.ontologies, self.rrid_cache(), hash_files=hash_files)
 
-    def import_manifest(self, path, dry_run=False) -> ImportReport:
+    def import_manifest(self, path, dry_run=False, retire_missing=False) -> ImportReport:
         """Validate and import a manifest. Nothing is written if there is any error.
 
         Importing the same manifest again changes nothing. A changed entity gets a new
-        version. Entities missing from a manifest are kept: a manifest may be partial.
+        version. Entities missing from a manifest are kept, since a manifest may be partial,
+        and listed in `report.missing` (for the kinds the manifest has).
+
+        With `retire_missing` they are retired instead: a new version marks them retired, and
+        they leave the current catalogue (and the next release). This is how a data release
+        drops a run (E1.11). It is refused if a record that stays refers to one being retired.
         """
         m = self.check_manifest(path)
         report = ImportReport(m.atlas, m.issues, dry_run=dry_run)
@@ -145,6 +159,19 @@ class Catalog:
             return report
         with self._session() as s, s.begin():
             current = self._current(s, m.atlas)
+            listed = {(it.entity.kind, it.entity.key()) for it in m.items}
+            kinds = {k for k, _ in listed} - {"atlas"}
+            gone = sorted(k for k in current if k[0] in kinds and k not in listed)
+            for kind, key in gone:
+                report.missing.setdefault(kind, []).append(key)
+            if retire_missing and gone:
+                still = _references_to(set(gone), {k: r.data for k, r in current.items() if k not in set(gone)},
+                                       {(it.entity.kind, it.entity.key()): it.data for it in m.items})
+                if still:
+                    report.issues = report.issues + [mf.Issue(k[0], None, None, "retired_still_referenced",
+                                                              f"{k[1]} is not in the manifest but {by} refers to it; "
+                                                              "nothing retired or imported") for k, by in still[:50]]
+                    return report
             plan = []
             for it in m.items:
                 k = (it.entity.kind, it.entity.key())
@@ -156,19 +183,33 @@ class Catalog:
                 bucket = report.updated if old is not None else report.created
                 bucket[k[0]] = bucket.get(k[0], 0) + 1
                 plan.append((k, it.data, h, old))
-            if dry_run or not plan:
+            retire = gone if retire_missing else []
+            for kind, _ in retire:
+                report.retired[kind] = report.retired.get(kind, 0) + 1
+            if dry_run or not (plan or retire):
                 return report
             imp = Import(atlas=m.atlas, source=str(Path(path).resolve()), source_sha256=m.sha256,
                          summary={"created": report.created, "updated": report.updated,
-                                  "unchanged": report.unchanged,
+                                  "unchanged": report.unchanged, "retired": report.retired,
                                   "warnings": len(m.issues) - len(m.errors)})
             s.add(imp)
             s.flush()
+            for k in retire:
+                old = current[k]
+                old.is_current = False
+                tomb = {"retired": True, "last_version": old.version}
+                s.add(Record(atlas=m.atlas, kind=k[0], key=k[1], version=old.version + 1, data=tomb,
+                             content_hash=content_hash(tomb), is_current=False, import_id=imp.id))
+            from sqlalchemy import func
             for (kind, key), data, h, old in plan:
                 version = 1
                 if old is not None:
                     old.is_current = False
                     version = old.version + 1
+                else:   # a record retired earlier comes back: continue its versions
+                    last = s.scalar(select(func.max(Record.version)).where(
+                        Record.atlas == m.atlas, Record.kind == kind, Record.key == key))
+                    version = (last or 0) + 1
                 s.add(Record(atlas=m.atlas, kind=kind, key=key, version=version, data=data,
                              content_hash=h, is_current=True, import_id=imp.id))
             report.written, report.import_id = True, imp.id
@@ -351,6 +392,66 @@ class Catalog:
                 rows.append((*k, "changed", a[k][0], b[k][0]))
         return pd.DataFrame(rows, columns=["kind", "key", "change", "version_a", "version_b"])
 
+    def dataset_diff(self, tag_a, tag_b, unchanged=False) -> pd.DataFrame:
+        """What a newer release changed, per dataset (E1.11): added, removed, or changed, and
+        how. Compared: the dataset record's fields (e.g. `source_release`), its files (by
+        checksum), and for Xenium bundles the summary taken at import (software version, cell
+        count, annotation). `unchanged=True` lists the unchanged datasets too."""
+        a = {"dataset": self._release_records(tag_a, "dataset"), "file": self._release_records(tag_a, "file")}
+        b = {"dataset": self._release_records(tag_b, "dataset"), "file": self._release_records(tag_b, "file")}
+
+        def files_of(recs):
+            out = defaultdict(dict)
+            for f in recs.values():
+                out[f["dataset"]][f["path"]] = f
+            return out
+        fa, fb = files_of(a["file"]), files_of(b["file"])
+        rows = []
+        for ds in sorted(set(a["dataset"]) | set(b["dataset"])):
+            da, db = a["dataset"].get(ds), b["dataset"].get(ds)
+            row = {"dataset": ds, "source_release_a": (da or {}).get("source_release"),
+                   "source_release_b": (db or {}).get("source_release")}
+            if da is None or db is None:
+                row["change"] = "added" if da is None else "removed"
+                rows.append(row)
+                continue
+            what = []
+            fields = sorted(k for k in set(da) | set(db) if not k.startswith("_") and da.get(k) != db.get(k))
+            if fields:
+                what.append("fields: " + ", ".join(fields))
+            pa, pb = fa.get(ds, {}), fb.get(ds, {})
+            changed_files = sorted(p for p in set(pa) | set(pb) if p not in pa or p not in pb
+                                   or pa[p].get("sha256") != pb[p].get("sha256"))
+            if changed_files:
+                what.append("files: " + ", ".join(changed_files))
+            xa = next((f.get("xenium") for f in pa.values() if f.get("xenium")), None)
+            xb = next((f.get("xenium") for f in pb.values() if f.get("xenium")), None)
+            if xa or xb:
+                xa, xb = xa or {}, xb or {}
+                row.update(software_a=xa.get("software"), software_b=xb.get("software"),
+                           cells_a=xa.get("cells"), cells_b=xb.get("cells"))
+                if xa.get("software") != xb.get("software"):
+                    what.append(f"software {xa.get('software')} → {xb.get('software')}")
+                if xa.get("cells") != xb.get("cells"):
+                    what.append(f"cells {xa.get('cells')} → {xb.get('cells')}")
+                if xa.get("annotation") != xb.get("annotation"):
+                    what.append("annotation (clustering) changed")
+            row["change"] = "changed" if what else "unchanged"
+            row["what"] = "; ".join(what)
+            if what or unchanged:
+                rows.append(row)
+        cols = ["dataset", "change", "what", "source_release_a", "source_release_b", "software_a", "software_b",
+                "cells_a", "cells_b"]
+        out = pd.DataFrame(rows)
+        return out.reindex(columns=cols) if len(out) else pd.DataFrame(columns=cols)
+
+    def _release_records(self, tag, kind) -> dict:
+        recs = self.records(kind, release=tag)
+        key = "id" if kind != "file" else None
+        if key:
+            return {r["id"]: r for r in recs}
+        return {(r["dataset"], r["path"]): r for r in recs}
+
     # ---- pipelines (M3) -----------------------------------------------------------------
 
     def register_pipeline(self, spec, note="") -> tuple[PipelineRecord, bool]:
@@ -459,3 +560,21 @@ def _prefixed(df, prefix):
 
 
 __all__ = ["Catalog", "CatalogError", "ImportReport", "FileCheck", "canonical"]
+
+
+_REF_FIELDS = {"donor": "donor", "specimen": "specimen", "region": "region", "dataset": "dataset",
+               "panel": "panel", "reagent": "reagent", "cohorts": "cohort"}
+
+
+def _references_to(retiring: set, kept: dict, incoming: dict) -> list:
+    """(retiring record, a record that stays and refers to it) pairs."""
+    out = []
+    for (kind, key), data in list(kept.items()) + list(incoming.items()):
+        if (kind, key) in retiring:
+            continue
+        for field_, target in _REF_FIELDS.items():
+            v = data.get(field_)
+            for x in (v if isinstance(v, list) else [v]):
+                if isinstance(x, str) and (target, x) in retiring:
+                    out.append(((target, x), f"{kind} {key}"))
+    return out

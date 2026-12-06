@@ -156,10 +156,29 @@ Every entity is stored as a version. Importing the same manifest again changes n
 changed row adds a new version, and the old one is kept (`Catalog.history`). A file that
 moves counts as changed, because its location is part of its record.
 
+**Records a manifest no longer lists.** A manifest may be partial, so records missing from it
+are kept. The import lists them for the sheets the manifest has ("N record(s) … not in this
+manifest"). `metaatlas import STORE MANIFEST --retire-missing` retires them instead. Each gets a
+final version marked retired, leaves the current catalogue, and is absent from the next release.
+This is how a new data release drops a run (E1.11). Earlier releases keep it, and its history
+shows the retirement.
+
+Retiring is refused, and nothing is written, if a record that stays still refers to one being
+retired (`retired_still_referenced`), such as a panel that datasets still name. A retired
+record that appears again in a later manifest continues its version numbers.
+
 `metaatlas release freeze STORE ATLAS TAG` freezes the current catalogue of an atlas. A
 release can never change: the database refuses any write to it or to the record versions it
 lists (by triggers on SQLite and PostgreSQL, and in the code). `release verify` recomputes its
-hash; `release diff A B` lists what was added, removed or changed. Queries take `--release TAG`
+hash; `release diff A B` lists what was added, removed or changed. `release diff A B --datasets`
+gives one row per dataset that was added, removed or changed, with what changed:
+- the dataset's fields, such as `source_release`;
+- its files, by checksum;
+- for Xenium bundles, the software version, the cell count and the clustering.
+
+The Xenium details come from a summary of each bundle taken at import (`xenium` in the file
+record). So releases can be compared after the old bundles are gone. Xenium file records
+imported before this change get one new version, with the summary, at their next import. Queries take `--release TAG`
 to read a release instead of the current catalogue.
 
 ## Python

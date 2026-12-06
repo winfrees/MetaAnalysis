@@ -62,6 +62,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-XEN-03 | Xenium | Panels and releases are catalogued, and their errors caught | verification | A | E1 | G1, G7 | checked |
 | VV-XEN-04 | Xenium | Xenium QC flags poor sections | validation | B | E1 | G4, G7 | checked |
 | VV-XEN-05 | Xenium | The pseudobulk model is exact, calibrated and finds planted effects | validation | A | E1 | G4, G5 | checked |
+| VV-XEN-08 | Xenium | Data releases are tracked: re-processed and dropped runs | verification | A | E1 | G1, G6 | checked |
 | VV-XEN-10 | Xenium | Mixed panels give missing values, never zeros | verification | A | E1 | G4, G5 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
 | VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
@@ -74,12 +75,12 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 | Goal | Requirements |
 |---|---|
-| G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-PERF-01 |
+| G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
 | G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-PERF-02 |
 | G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-10 |
-| G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-SEC-02, VV-PUB-01 |
+| G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
 
 ## VV-H-01: The synthetic atlas generator produces what its parameters say
@@ -940,6 +941,27 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - on tier S4 the other genes (all null) are rejected at the nominal rate
 
 *kind: validation; risk class A; gate E1; goals G4, G5*
+
+## VV-XEN-08: Data releases are tracked: re-processed and dropped runs
+
+**Requirement.** Importing a newer data release shall give re-processed runs new record versions and leave the others unchanged, report runs the release dropped (retiring them on request), and the release diff shall list exactly what changed, per dataset. Experiments shall state the data releases they used.
+
+**Feature.** catalog (import_manifest retire_missing, diff, dataset_diff); io.xenium.summary; run.json data_releases
+
+**Method.** Test: tier S4 imported and frozen as r1, then a synthetic release v22 (vv.synth.xenium.new_release) with one run re-processed (newer software, fewer cells, merged clusters) and one run dropped, imported over it.
+
+**Acceptance criteria.**
+
+- a plain import reports the dropped run and keeps it
+- with --retire-missing the dropped run (and its file) is retired, its history kept
+- the re-processed run's records get a new version; every other record keeps its version
+- the release diff lists exactly the change
+- the dataset diff names what changed: release, software, cell count and annotation, and the removed run
+- release r1 is unchanged by the new release
+- re-ingesting reads only the re-processed run again, with its new cells
+- an experiment records the data releases of the datasets it used
+
+*kind: verification; risk class A; gate E1; goals G1, G6*
 
 ## VV-XEN-10: Mixed panels give missing values, never zeros
 
