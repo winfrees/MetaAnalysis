@@ -62,7 +62,9 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-XEN-03 | Xenium | Panels and releases are catalogued, and their errors caught | verification | A | E1 | G1, G7 | checked |
 | VV-XEN-04 | Xenium | Xenium QC flags poor sections | validation | B | E1 | G4, G7 | checked |
 | VV-XEN-05 | Xenium | The pseudobulk model is exact, calibrated and finds planted effects | validation | A | E1 | G4, G5 | checked |
+| VV-XEN-06 | Xenium | Xenium composition and concordance recover the truth | validation | A | E1 | G5 | checked |
 | VV-XEN-08 | Xenium | Data releases are tracked: re-processed and dropped runs | verification | A | E1 | G1, G6 | checked |
+| VV-XEN-11 | Xenium | RNA and protein of the same gene agree across donors | validation | B | E1 | G5 | checked |
 | VV-XEN-10 | Xenium | Mixed panels give missing values, never zeros | verification | A | E1 | G4, G5 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
 | VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
@@ -79,7 +81,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
 | G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-PERF-02 |
-| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-10 |
+| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
 
@@ -942,6 +944,24 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 *kind: validation; risk class A; gate E1; goals G4, G5*
 
+## VV-XEN-06: Xenium composition and concordance recover the truth
+
+**Requirement.** Xenium datasets shall enter the integration like any modality: their donor proportions recover the truth, they are compared with snRNA-seq and imaging on the donors both have, their known biases are stated, and the panel family is available as a batch key.
+
+**Feature.** integrate (Xenium labels via mappings; concordance; modality notes); catalog.datasets (`panel.*`)
+
+**Method.** Test: tiers S3 and S4 integrated with imaging; Xenium proportions against truth/donors.csv; an experiment with batch panel.family.
+
+**Acceptance criteria.**
+
+- Xenium cell type proportions per donor recover the truth within sampling error
+- Xenium proportions agree with the truth (Lin's CCC over donors and types)
+- Xenium enters the donor table and concordance with snRNA-seq and imaging, on the donors both have
+- the report states Xenium's known biases (panel, segmentation, section thickness, panel families)
+- the panel family is a batch key: each unit's design row has its panel's family, and confounding is checked
+
+*kind: validation; risk class A; gate E1; goals G5*
+
 ## VV-XEN-08: Data releases are tracked: re-processed and dropped runs
 
 **Requirement.** Importing a newer data release shall give re-processed runs new record versions and leave the others unchanged, report runs the release dropped (retiring them on request), and the release diff shall list exactly what changed, per dataset. Experiments shall state the data releases they used.
@@ -962,6 +982,22 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - an experiment records the data releases of the datasets it used
 
 *kind: verification; risk class A; gate E1; goals G1, G6*
+
+## VV-XEN-11: RNA and protein of the same gene agree across donors
+
+**Requirement.** For a gene measured as RNA (Xenium) and as protein (imaging), donors with more RNA in a cell type shall be found to have more protein, and nothing shall be found when donors are mismatched.
+
+**Feature.** integrate.rna_protein (spec `rna_protein`)
+
+**Method.** Test: tier S4 shares the imaging truth's donor effect for the marker genes (LRP2, PECAM1, NPHS1, CD68, CD3E); one integration with rna_protein: xenium vs imaging; a permutation of donors as negative control.
+
+**Acceptance criteria.**
+
+- for each marker in its own cell type (≥ 8 donors), RNA and protein are associated across donors, with a log–log slope consistent with 1
+- with the donors shuffled, the association disappears
+- donors measured in only one modality are counted, not used
+
+*kind: validation; risk class B; gate E1; goals G5*
 
 ## VV-XEN-10: Mixed panels give missing values, never zeros
 

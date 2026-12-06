@@ -17,6 +17,8 @@
         - "snRNA-seq: podocytes are lost in dissociation"
     plugins:
       - {name: pca}
+    rna_protein:                      # RNA against protein per gene, donor level (E1.7)
+      - {rna: xenium, protein: imaging}   # genes: every gene both measure, unless listed
 """
 from __future__ import annotations
 
@@ -47,6 +49,19 @@ class Concordance(BaseModel):
     known_biases: list[str] = []
 
 
+class RnaProtein(BaseModel):
+    """RNA (a modality with counts) against protein (an imaging modality), per gene, donor
+    and atlas type (`integrate.rna_protein`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    rna: str
+    protein: str
+    genes: list[str] | None = None
+    types: list[str] | None = None            # atlas nodes at the table's depth; None: all
+    protein_feature: str | None = None        # e.g. "cells: {gene} mean"; default: "<objects>: <gene> mean"
+    min_cells: int = Field(20, ge=1)          # cells of the type a donor needs in each modality
+
+
 class Plugin(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
@@ -72,6 +87,7 @@ class IntegrationSpec(BaseModel):
     features: list[FeatureSpec] = []
     concordance: Concordance = Concordance()
     plugins: list[Plugin] = []
+    rna_protein: list[RnaProtein] = []
 
     @model_validator(mode="after")
     def _checks(self):
@@ -92,11 +108,17 @@ class IntegrationSpec(BaseModel):
                     raise ValueError(f"concordance pair ({a}, {b}): unknown modality {m!r}")
             if a == b:
                 raise ValueError(f"concordance pair ({a}, {b}) compares a modality with itself")
+        for rp in self.rna_protein:
+            for m in (rp.rna, rp.protein):
+                if m not in self.modalities:
+                    raise ValueError(f"rna_protein ({rp.rna}, {rp.protein}): unknown modality {m!r}")
         return self
 
     def hash(self) -> str:
         d = self.model_dump(mode="json")
         d.pop("name")
+        if not d.get("rna_protein"):      # added in E1.7: older specs keep their hash
+            d.pop("rna_protein", None)
         d.pop("description")
         return digest(d)
 

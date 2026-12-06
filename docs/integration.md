@@ -78,6 +78,8 @@ concordance:
     - "snRNA-seq: podocytes are lost in dissociation; macrophages are over-recovered"
 plugins:
   - {name: pca}
+rna_protein:                                       # RNA against protein per gene (E1.7)
+  - {rna: xenium, protein: imaging}                # genes: every gene both measure, unless listed
 ```
 
 ## The donor × modality table
@@ -127,6 +129,52 @@ For each modality pair and node (at every depth), over the donors measured in bo
   children in that modality. The parent-level comparison is unaffected.
 - **Section depth:** 2D sections compared with 3D cytometry count large cells more often per
   section.
+
+## Xenium (E1.7)
+
+Xenium datasets are a modality like any other, for example `xenium: [xenium]`.
+
+**Cell types.** Their cell types are the labels the reader took: graph-based clusters by default
+(source `xenium:graphclust`, labels `1`, `2`, …). They are mapped onto the hierarchy in the
+mappings, like any other source:
+
+```yaml
+mappings:
+  - {source: "xenium:graphclust", label: "1", to: PT}
+```
+
+**Biases stated with the results.** When Xenium datasets are used, the report lists Xenium's
+known biases under **Known biases**, beside the spec's own:
+- only the panel's genes are measured;
+- segmentation spills transcripts over from neighbouring cells;
+- sections are 5–10 µm thick, against about 50 µm for 3D cytometry volumes;
+- when panel families are mixed, the family is a batch.
+
+`run.json` has them as `modality_notes`.
+
+**The panel family as a batch key.** The datasets view joins each dataset's panel (`panel.id`,
+`panel.name`, `panel.family`, …). So experiments can use `batch: [panel.family]`, and it is
+checked for confounding with the groups like any batch key.
+
+### RNA against protein, at donor level
+
+`rna_protein` compares a gene's RNA with its protein:
+- **RNA** comes from a modality with counts in the expression store (Xenium, snRNA-seq). It is
+  the pseudobulk CPM per donor and atlas type.
+- **Protein** comes from an imaging modality: the cell-weighted mean of the column
+  `<objects>: <gene> mean`, or of `protein_feature`, such as `"cells: {gene} mean"`.
+
+For each gene and node, `rna_protein_summary.csv` gives:
+- the donors that have both (each with at least `min_cells`, default 20, cells of the type);
+- the Pearson r of the logs, with its 95% interval;
+- the Spearman ρ;
+- the log–log slope, with its 95% interval.
+
+Donors measured in only one modality are counted, not used. RNA CPM uses the library over the
+genes **every** RNA dataset measures, so v1 and 5K sections are on one scale.
+
+This is an association across donors: RNA and protein come from different sections and cells.
+A per-cell comparison needs a stain registered to the Xenium cells (E1.12).
 
 ## Plug-ins
 

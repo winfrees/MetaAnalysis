@@ -277,7 +277,8 @@ class Catalog:
 
     def datasets(self, where=None, cohorts=None, atlas=None, release=None) -> pd.DataFrame:
         """Datasets joined with their specimen, region and donor (columns `specimen.*`,
-        `region.*`, `donor.*`, and `cohorts`), filtered by `where` and cohort membership."""
+        `region.*`, `donor.*`, and `cohorts`), and with their gene panel (`panel.*`, e.g.
+        `panel.family`, a batch key for Xenium; E1.13), filtered by `where` and cohort membership."""
         ds = self.table("dataset", atlas, release)
         if ds.empty:
             return ds
@@ -293,6 +294,11 @@ class Catalog:
         if not rg.empty:
             view = view.merge(_prefixed(rg, "region"), how="left", left_on="region", right_on="region.id")
         view = view.merge(_prefixed(dn, "donor"), how="left", left_on="specimen.donor", right_on="donor.id")
+        if "panel" in view.columns and view["panel"].notna().any():
+            pn = self.table("panel", atlas, release)
+            if not pn.empty:
+                pn = pn[[c for c in ("id", "name", "family", "version", "vendor", "n_genes") if c in pn.columns]]
+                view = view.merge(_prefixed(pn, "panel"), how="left", left_on="panel", right_on="panel.id")
         view["donor"] = view["donor.id"]
         view["cohorts"] = [sorted(membership.get(d, [])) for d in view["donor"]]
         if cohorts:

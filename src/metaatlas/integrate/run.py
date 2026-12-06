@@ -18,6 +18,7 @@ A run folder (`<store>/integrations/<name>/<run id>/`) holds:
 | `missingness.csv` | per donor and modality: present, or why not |
 | `donor_table.csv` / `.parquet` | one row per donor: group, then per modality its status, objects, datasets, and per node count and proportion (and feature means) at the table's depth |
 | `concordance.csv` | per modality pair and node: CCC, Pearson r, Bland–Altman bias, limits, test |
+| `rna_protein.csv`, `rna_protein_summary.csv` | RNA against protein per gene, donor and node; per gene and node: Pearson r of the logs (with CI), Spearman ρ, log–log slope (E1.7) |
 | `plugins/<name>/` | each plug-in's output |
 | `report.md` | the summary |
 
@@ -262,6 +263,16 @@ class Integrations:
             conc.append(c)
         conc = pd.concat(conc, ignore_index=True) if conc else pd.DataFrame()
         conc.to_csv(folder / "concordance.csv", index=False)
+        rp_long, rp_sum = [], []
+        if spec.rna_protein:
+            from .rna_protein import compute as rna_protein
+            for pair in spec.rna_protein:
+                lg, sm = rna_protein(self.store, t, pair, pair.min_cells)
+                rp_long.append(lg)
+                rp_sum.append(sm)
+            pd.concat(rp_long, ignore_index=True).to_csv(folder / "rna_protein.csv", index=False)
+            pd.concat(rp_sum, ignore_index=True).to_csv(folder / "rna_protein_summary.csv", index=False)
+        rp_sum = pd.concat(rp_sum, ignore_index=True) if rp_sum else pd.DataFrame()
         plug = {}
         for p in spec.plugins:
             out = folder / "plugins" / p.name
@@ -280,12 +291,21 @@ class Integrations:
                   "donors": int(len(wide)), "datasets_used": int(t["datasets"]["selected"].sum()) if len(t["datasets"]) else 0,
                   "present": miss[miss["status"] == "present"].groupby("modality").size().to_dict(),
                   "unmapped_objects": int(unmapped["objects"].sum()) if len(unmapped) else 0,
-                  "hierarchy_issues": h.issues, "known_biases": spec.concordance.known_biases, "plugins": plug,
+                  "hierarchy_issues": h.issues, "known_biases": spec.concordance.known_biases,
+                  "modality_notes": _modality_notes(t, self._panel_families(spec, t)), "plugins": plug,
+                  "rna_protein": int(len(rp_sum)),
                   "environment": environment(), "metaatlas": __version__, "started": started, "finished": _now(),
                   "folder": str(folder)}
-        (folder / "report.md").write_text(_report(record, t, conc), encoding="utf-8", newline="\n")
+        (folder / "report.md").write_text(_report(record, t, conc, rp_sum), encoding="utf-8", newline="\n")
         (folder / "run.json").write_text(json.dumps(record, indent=1, default=str) + "\n", encoding="utf-8", newline="\n")
         return record
+
+    def _panel_families(self, spec, t) -> list[str]:
+        ds = t["datasets"]
+        used = set(ds.loc[ds["selected"], "id"]) if len(ds) else set()
+        fam = {p["id"]: p.get("family") for p in self.catalog.records("panel", release=spec.release)}
+        return sorted({fam.get(d.get("panel")) for d in self.catalog.records("dataset", release=spec.release)
+                       if d["id"] in used and d.get("panel")} - {None})
 
     def _objects_fn(self, t, spec):
         def objects(modality):
@@ -323,7 +343,28 @@ def _fmt(x, nd=3):
     return "NA" if x is None or (isinstance(x, float) and not np.isfinite(x)) else f"{x:.{nd}f}"
 
 
-def _report(record, t, conc) -> str:
+def _modality_notes(t, families=()) -> list[str]:
+    """Known biases of the modalities used, stated with the results without being asked (E1.7)."""
+    ds = t["datasets"]
+    used = ds[ds["selected"]] if len(ds) else ds
+    cat_mods = set(used["modality"]) if len(used) else set()
+    notes = []
+    if "xenium" in cat_mods:
+        notes.append("Xenium measures only its panel's genes: cell types are as good as the panel's markers, "
+                     "and a gene off a dataset's panel is missing, never 0.")
+        notes.append("Xenium segmentation assigns some transcripts of neighbouring cells to a cell (spill-over); "
+                     "rare types next to abundant ones can look like mixtures.")
+        if {"3d-cytometry"} & cat_mods:
+            notes.append("Xenium sections are about 5–10 µm thick; 3D cytometry volumes are usually about 50 µm. "
+                         "Cells cut by the section are under-counted in Xenium, more so for large cells.")
+        if len(families) > 1:
+            notes.append("Xenium datasets use several panel families (" + ", ".join(families)
+                         + "): the family is a batch (`panel.family` in experiments); compare genes only where "
+                           "both panels hold them.")
+    return notes
+
+
+def _report(record, t, conc, rp_sum=None) -> str:
     miss = t["missingness"]
     lines = [f"# Integration {record['integration']} ({record['run_id']})", "",
              f"Release {record['release']}; {record['donors']} donors; table depth {record['depth']}.", "",
@@ -350,8 +391,22 @@ def _report(record, t, conc) -> str:
                          f"{_fmt(r.bias_high, 4)}) | {_fmt(r.loa_low, 4)} to {_fmt(r.loa_high, 4)} |")
         lines += ["", "Bias is the mean of the second modality minus the first, on the "
                   f"{conc['scale'].iloc[0]} scale."]
-    if record["known_biases"]:
-        lines += ["", "## Known biases", ""] + [f"- {b}" for b in record["known_biases"]]
+    if rp_sum is not None and len(rp_sum):
+        lines += ["", "## RNA against protein (donor level)", "",
+                  "| RNA | Protein | Gene | Node | Donors | Pearson r of logs (95% CI) | Spearman ρ | log–log slope (95% CI) |",
+                  "|---|---|---|---|---|---|---|---|"]
+        for r in rp_sum.itertuples():
+            if pd.isna(r.pearson_log):
+                lines.append(f"| {r.rna} | {r.protein} | {r.gene} | {r.node} | {r.donors} | {r.note} | | |")
+                continue
+            lines.append(f"| {r.rna} | {r.protein} | {r.gene} | {r.node} | {r.donors} | {_fmt(r.pearson_log)} "
+                         f"({_fmt(r.pearson_low)}, {_fmt(r.pearson_high)}) | {_fmt(r.spearman)} | {_fmt(r.slope_log)} "
+                         f"({_fmt(r.slope_low)}, {_fmt(r.slope_high)}) |")
+        lines += ["", "RNA and protein come from different sections and cells: this is an association across donors, "
+                  "not a per-cell comparison."]
+    notes = list(record.get("modality_notes") or []) + list(record["known_biases"] or [])
+    if notes:
+        lines += ["", "## Known biases", ""] + [f"- {b}" for b in notes]
     if record["plugins"]:
         lines += ["", "## Plug-ins", ""] + [f"- {k}: {json.dumps(v, default=str)}" for k, v in record["plugins"].items()]
     return "\n".join(lines) + "\n"

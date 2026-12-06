@@ -551,6 +551,19 @@ REQUIREMENTS += [
        "the planted HAVCR1 ×3 in PT (AKI) is found (q < 0.05) and its 95% interval covers the truth, by both methods",
        "on tier S4 the other genes (all null) are rejected at the nominal rate"),
       "validation", "A", "E1", ("G4", "G5"), "xen05_pseudobulk", needs=("anndata",)),
+    R("VV-XEN-06", "Xenium", "Xenium composition and concordance recover the truth",
+      "Xenium datasets shall enter the integration like any modality: their donor proportions recover the truth, "
+      "they are compared with snRNA-seq and imaging on the donors both have, their known biases are stated, and "
+      "the panel family is available as a batch key.",
+      "integrate (Xenium labels via mappings; concordance; modality notes); catalog.datasets (`panel.*`)",
+      "Test: tiers S3 and S4 integrated with imaging; Xenium proportions against truth/donors.csv; an "
+      "experiment with batch panel.family.",
+      ("Xenium cell type proportions per donor recover the truth within sampling error",
+       "Xenium proportions agree with the truth (Lin's CCC over donors and types)",
+       "Xenium enters the donor table and concordance with snRNA-seq and imaging, on the donors both have",
+       "the report states Xenium's known biases (panel, segmentation, section thickness, panel families)",
+       "the panel family is a batch key: each unit's design row has its panel's family, and confounding is checked"),
+      "validation", "A", "E1", ("G5",), "xen06_integration", needs=("anndata",)),
     R("VV-XEN-08", "Xenium", "Data releases are tracked: re-processed and dropped runs",
       "Importing a newer data release shall give re-processed runs new record versions and leave the others "
       "unchanged, report runs the release dropped (retiring them on request), and the release diff shall list "
@@ -567,6 +580,17 @@ REQUIREMENTS += [
        "re-ingesting reads only the re-processed run again, with its new cells",
        "an experiment records the data releases of the datasets it used"),
       "verification", "A", "E1", ("G1", "G6"), "xen08_release", needs=("anndata",)),
+    R("VV-XEN-11", "Xenium", "RNA and protein of the same gene agree across donors",
+      "For a gene measured as RNA (Xenium) and as protein (imaging), donors with more RNA in a cell type shall be "
+      "found to have more protein, and nothing shall be found when donors are mismatched.",
+      "integrate.rna_protein (spec `rna_protein`)",
+      "Test: tier S4 shares the imaging truth's donor effect for the marker genes (LRP2, PECAM1, NPHS1, CD68, "
+      "CD3E); one integration with rna_protein: xenium vs imaging; a permutation of donors as negative control.",
+      ("for each marker in its own cell type (≥ 8 donors), RNA and protein are associated across donors, with a "
+       "log–log slope consistent with 1",
+       "with the donors shuffled, the association disappears",
+       "donors measured in only one modality are counted, not used"),
+      "validation", "B", "E1", ("G5",), "xen11_rna_protein", needs=("anndata",)),
     R("VV-XEN-10", "Xenium", "Mixed panels give missing values, never zeros",
       "A gene that a dataset's panel does not measure shall be missing (NA), never 0, in gene queries and pooled "
       "counts, so v1 and 5K sections can be pooled.",

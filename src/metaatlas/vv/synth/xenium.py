@@ -185,6 +185,27 @@ def write_bundle(root, cells, counts, genes, layout, clusters, rng, poor=False, 
                 fh.write(f"{c}\n")
 
 
+def _imaging_donor_effects(truth, info) -> dict:
+    """The imaging truth's donor effect on each marker (S1, `truth/features.csv`), by gene and
+    donor: the expected mean with the site and cohort factors divided out. S4 gives each
+    marker gene the same donor effect in RNA, so donor-level RNA and protein are linked
+    (E1.7, VV-XEN-11) and no cohort effect is added to RNA."""
+    from types import SimpleNamespace
+
+    from .atlas import BASE, expected_mean
+    p = truth / "features.csv"
+    if not p.exists():
+        return {}
+    f = pd.read_csv(p)
+    spec = SimpleNamespace(cell_sigma=float(info["spec"].get("cell_sigma", 0.25)))
+    out = {}
+    for marker in (m for m in BASE if m != "DAPI"):
+        part = f[f["marker"] == marker].drop_duplicates("donor")
+        out[marker] = {r.donor: float(r.expected_mean / expected_mean(r.cell_type, marker, 1.0, r.site, r.cohort, spec))
+                       for r in part.itertuples()}
+    return out
+
+
 def add(folder, seed=None, quick=None) -> dict:
     """Write tier S4 into an S1 folder: bundles, manifest rows (panels, datasets, files) and truth."""
     folder = Path(folder)
@@ -203,6 +224,7 @@ def add(folder, seed=None, quick=None) -> dict:
     regions = ds_truth.drop_duplicates("donor").set_index("donor")[["specimen", "region", "site"]]
     region_ids = pd.read_csv(man / "regions.csv").groupby("specimen")["id"].first()
     universe = list(dict.fromkeys(pans["XEN-V1-KIDNEY"]["genes"] + pans["XEN-PRIME-5K"]["genes"]))
+    shared = _imaging_donor_effects(truth, info)      # gene -> donor -> the imaging donor effect (E1.7)
     mu = _means(rng, universe)
     gi = {g: i for i, g in enumerate(universe)}
     rows, files, truth_rows = [], [], []
@@ -218,6 +240,9 @@ def add(folder, seed=None, quick=None) -> dict:
         p = np.array([r[t] for t in TYPES], float)
         types = rng.choice(len(TYPES), size=n, p=p / p.sum())
         donor_eff = rng.lognormal(0.0, 0.1, len(universe))
+        for g, eff in shared.items():                   # the protein's donor effect, so RNA and protein agree
+            if donor in eff and g in gi:
+                donor_eff[gi[g]] = eff[donor]
         cols = [gi[g] for g in genes]
         m = mu[types][:, cols] * donor_eff[cols]
         if r["cohort"] == PLANTED["cohort"] and PLANTED["gene"] in genes:
@@ -264,7 +289,7 @@ def add(folder, seed=None, quick=None) -> dict:
     summary = {"seed": seed, "datasets": len(rows), "panels": {k: {"family": v["family"], "genes": len(v["genes"])}
                                                                for k, v in pans.items()},
                "shared_genes": sorted(set(pans["XEN-V1-KIDNEY"]["genes"]) & set(pans["XEN-PRIME-5K"]["genes"])),
-               "planted": PLANTED, "probe_rate": PROBE_RATE, "codeword_rate": CODEWORD_RATE,
+               "planted": PLANTED, "shared_donor_effect_genes": sorted(shared), "probe_rate": PROBE_RATE, "codeword_rate": CODEWORD_RATE,
                "dispersion": DISPERSION, "release": RELEASE,
                "cluster_labels": {str(i + 1): t for i, t in enumerate(TYPES)}}
     (truth / "xenium.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")

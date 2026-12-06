@@ -627,7 +627,8 @@ built:** the adapter, panels and releases, the expression store, QC, tier S4 and
 04 and 10 ([`xenium.md`](xenium.md)). **Step 2 is built:** the pseudobulk model for counts
 (voom and nb-ql, matched to limma and edgeR) and expression outcomes in experiments, with
 VV-XEN-05. **Step 3 is built:** data release provenance (re-processed and dropped runs, the
-per-dataset release diff) with VV-XEN-08.
+per-dataset release diff) with VV-XEN-08. **Step 4 is built:** Xenium in integration, the panel
+family as a batch key, and RNA against protein at donor level, with VV-XEN-06 and VV-XEN-11.
 
 | # | Extension | Plan | Summary |
 |---|---|---|---|
