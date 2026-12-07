@@ -114,11 +114,25 @@ row** puts the cohort on the clipboard as a row of `cohorts.csv`.
 | Files | paths, roles, formats, sizes and SHA-256 checksums |
 | Objects | objects per cell type in its object table |
 | Results | the experiment runs that used it (double-click to open one) |
+| QC | Xenium datasets only: QC passed or failed, the reasons, and every metric with its limit |
+| Spatial | Xenium datasets only: the cells at their positions (µm), coloured by cell type or by a gene's counts |
+
+**Spatial (Xenium).**
+- **Colouring:** **Cell type** colours the cells by type. To colour by a gene, type the
+  start of its name, then pick it from the list of genes on the dataset's panel, or press
+  Enter.
+- **Genes off the panel:** a gene the panel does not have is refused with a message. It is
+  not shown as 0.
+- **Large sections:** above 20,000 cells, the cells are binned on a grid. Each bin shows its
+  mean count, or its most common cell type.
 
 **Open in IBIF napari** opens the dataset in napari, in the same process:
 - its IBIF napari workspace, if the object table came from one, or else its image files;
 - its objects as points at their centroids, at the dataset's voxel size, coloured by cell
   type, with every feature as a property.
+
+For a Xenium dataset this shows its cells. The bundle's own images and cell boundaries will open
+once IBIF napari has its Xenium reader.
 
 ## 6. Pipelines
 

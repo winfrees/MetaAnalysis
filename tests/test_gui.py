@@ -204,3 +204,75 @@ def test_local_server(demo):
     finally:
         server.should_exit = True
         th.join(10)
+
+
+# ---- Xenium views (E1.8) -----------------------------------------------------------------------
+
+
+def _xenium(demo):
+    return [d["id"] for d in demo.datasets() if d["modality"] == "xenium"]
+
+
+@pytest.mark.req("VV-XEN-12")
+def test_xenium_endpoints(demo):
+    from metaatlas.objects import ObjectStore
+    x = _xenium(demo)
+    assert len(x) >= 2
+    q = demo.dataset_qc(x[0])
+    assert q["qc"] in ("passed", "failed") and {m["metric"] for m in q["metrics"]} >= {"cells", "median_gene_fdr"}
+    assert q["summary"]["cells"] == next(m["value"] for m in q["metrics"] if m["metric"] == "cells")
+    g = demo.dataset_genes(x[0], q="lrp")
+    assert g["genes"][0] == "LRP2" and g["total"] >= 300
+    obj = ObjectStore.of(demo.catalog).read(x[0])
+    sp = demo.dataset_spatial(x[0])
+    assert sp["mode"] == "points" and len(sp["rows"]) == len(obj) and sp["kind"] == "nominal"
+    assert ps.problems(sp["spec"]) == [] and sp["spec"]["encoding"]["y"]["scale"]["reverse"] is True
+    b = demo.dataset_spatial(x[0], color="gene:LRP2", max_points=10, bins=6)
+    assert b["mode"].startswith("bins") and sum(r["cells"] for r in b["rows"]) == len(obj) and b["kind"] == "quantitative"
+    with pytest.raises(ServiceError) as e:
+        demo.dataset_spatial(x[0], color="gene:NOT-A-GENE")
+    assert e.value.status == 404 and "panel" in str(e.value)
+    with pytest.raises(ServiceError):
+        demo.dataset_spatial(x[0], color="no such column")
+    other = next(d["id"] for d in demo.datasets() if d["modality"] == "multiplex-if")
+    for call in (demo.dataset_qc, demo.dataset_genes):
+        with pytest.raises(ServiceError):
+            call(other)
+    for name in ("dataset_qc", "dataset_genes", "dataset_spatial"):
+        assert ENDPOINTS[name].section == "datasets"
+
+
+def test_xenium_viewmodel(demo):
+    d = vm.DatasetsVM(demo)
+    seen = []
+    d.subscribe(seen.append)
+    d.search(release="r1")
+    x = _xenium(demo)
+    d.open(x[0])
+    assert d.is_xenium and d.qc and d.spatial["color"] == "cell_type"
+    assert {"current", "qc", "spatial"} <= set(seen)
+    assert "LRP2" in d.find_genes("LR")
+    d.colour_by("gene:LRP2")
+    assert d.spatial["kind"] == "quantitative" and d.error is None
+    d.colour_by("gene:NOT-A-GENE")
+    assert d.error and "panel" in d.error
+    d.open(next(r["id"] for r in d.rows if r["modality"] == "multiplex-if"))
+    assert not d.is_xenium and d.qc is None and d.spatial is None and d.find_genes("LR") == []
+
+
+def test_xenium_tabs(demo, qtbot):
+    pytest.importorskip("PySide6")
+    from metaatlas.gui.sections import AppContext, DatasetsSection
+    sec = DatasetsSection(AppContext(demo, release="r1"))
+    qtbot.addWidget(sec)
+    sec.activate()
+    x = _xenium(demo)
+    sec.vm.open(x[0])
+    assert sec.tabs.isTabEnabled(sec._qc_index) and sec.tabs.isTabEnabled(sec._space_index)
+    assert sec.qc_table.rowCount() == len(sec.vm.qc["metrics"]) and "QC" in sec.qc_state.text()
+    assert sec.spatial_plot.spec["encoding"]["color"]["type"] == "nominal"
+    sec._colour_gene("LRP2")
+    assert sec.spatial_plot.spec["encoding"]["color"]["type"] == "quantitative"
+    assert "gene:LRP2" in sec.spatial_note.text()
+    sec.vm.open(next(r["id"] for r in sec.vm.rows if r["modality"] == "multiplex-if"))
+    assert not sec.tabs.isTabEnabled(sec._qc_index) and not sec.tabs.isTabEnabled(sec._space_index)

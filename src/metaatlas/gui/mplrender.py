@@ -110,6 +110,7 @@ def draw(spec: dict, fig) -> Drawn:
     ycats = _categories(rows_list, enc_list, "y")
     drawn = Drawn(ax, select=(spec.get("usermeta") or {}).get("select"))
     legend = {}
+    quant_colors = None
 
     def pos(e, r, cats):
         if e is None:
@@ -128,6 +129,8 @@ def draw(spec: dict, fig) -> Drawn:
         dash = (0, tuple(mopt["strokeDash"])) if mopt.get("strokeDash") else "solid"
         ex, ey = enc.get("x"), enc.get("y")
         colors = _Colors(enc.get("color"), rows)
+        if colors.field and colors.quant:
+            quant_colors = colors
         for k, c in colors.legend():
             legend.setdefault(k, c)
         if mt in ("point", "circle", "tick", "text", "line"):
@@ -148,7 +151,8 @@ def draw(spec: dict, fig) -> Drawn:
                     ax.annotate(str(r.get(tf, "")), (x, y), fontsize=8)
                 continue
             marker = "|" if mt == "tick" else "o"
-            art = ax.scatter(xs, ys, c=[colors.of(r) for r in prow], s=36 if mt != "tick" else 120, marker=marker,
+            art = ax.scatter(xs, ys, c=[colors.of(r) for r in prow], s=mopt.get("size", 36) if mt != "tick" else 120,
+                             marker=marker,
                              picker=True, pickradius=5, zorder=3, edgecolors="none" if mt != "tick" else None)
             drawn.hits.append((art, prow))
         elif mt == "bar":
@@ -218,10 +222,18 @@ def draw(spec: dict, fig) -> Drawn:
         ax.legend(handles=[Patch(color=c, label=k) for k, c in legend.items()], fontsize=7, loc="upper left",
                   bbox_to_anchor=(1.01, 1.0), borderaxespad=0, frameon=False, title=_title(enc_list, "color") or None,
                   title_fontsize=7)
+    if quant_colors is not None:                           # a colour scale for a value (e.g. a gene's counts)
+        import matplotlib
+        sm = matplotlib.cm.ScalarMappable(norm=quant_colors.norm, cmap=quant_colors.cmap)
+        cb = fig.colorbar(sm, ax=ax, fraction=0.046, pad=0.02)
+        cb.set_label(quant_colors.e.get("title") or quant_colors.field, fontsize=7)
+        cb.ax.tick_params(labelsize=7)
     for sc in ("x", "y"):
         e = next((enc.get(sc) for enc in enc_list if enc.get(sc) and enc.get(sc).get("type") == "quantitative"), None)
         if e and (e.get("scale") or {}).get("domain"):
             getattr(ax, f"set_{sc}lim")(*e["scale"]["domain"])
+        if e and (e.get("scale") or {}).get("reverse"):        # image coordinates: y grows downwards
+            getattr(ax, f"invert_{sc}axis")()
     fig.tight_layout()
     return drawn
 

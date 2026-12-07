@@ -216,6 +216,133 @@ class LocalService:
         return jsonable({"rows": len(t), "columns": list(t.columns), "cell_types": types,
                          "head": t.head(max(0, min(int(limit), 5000)))})
 
+    # ---- Xenium and other count data (E1.8) -------------------------------------------------
+
+    def _xenium_bundle(self, dataset, release=None):
+        from ..catalog.manifest import uri_to_path
+        rel = self._release(release)
+        f = next((f for f in self.catalog.records("file", release=rel)
+                  if f["dataset"] == dataset and f.get("format") == "xenium"), None)
+        if f is None:
+            if not any(d["id"] == dataset for d in self.catalog.records("dataset", release=rel)):
+                raise ServiceError(f"no dataset {dataset!r}", 404)
+            raise ServiceError(f"{dataset} has no Xenium bundle: QC is shown for Xenium datasets", 404)
+        return uri_to_path(f["uri"]), f
+
+    @endpoint("GET", "/datasets/{dataset}/qc", "datasets")
+    def dataset_qc(self, dataset: str, release: str | None = None) -> dict:
+        """A Xenium dataset's QC: the metrics, their limits, passed or failed with the reasons, and the bundle summary."""
+        from ..io import AdapterError
+        from ..io.xenium import DEFAULT_LIMITS, qc
+        path, f = self._xenium_bundle(dataset, release)
+        try:
+            q = qc(path)
+        except (AdapterError, OSError) as e:
+            raise ServiceError(f"{dataset}: the bundle cannot be read ({e})", 404) from e
+        limit_of = {"cells": "min_cells", "median_transcripts_per_cell": "min_median_transcripts_per_cell",
+                    "negative_control_probe_rate": "max_negative_control_probe_rate",
+                    "negative_control_codeword_rate": "max_negative_control_codeword_rate",
+                    "median_gene_fdr": "max_median_gene_fdr", "assigned_fraction": "min_assigned_fraction",
+                    "high_quality_fraction": "min_high_quality_fraction"}
+        rows = []
+        for k, v in q["metrics"].items():
+            lim = limit_of.get(k)
+            bound = q["limits"].get(lim, DEFAULT_LIMITS.get(lim)) if lim else None
+            ok = None
+            if lim and v is not None and v == v:
+                ok = v >= bound if lim.startswith("min_") else v <= bound
+            rows.append({"metric": k, "value": v, "limit": (">= " if lim and lim.startswith("min_") else "<= ")
+                         + str(bound) if lim else "", "passed": ok})
+        return jsonable({"dataset": dataset, "qc": q["qc"], "reasons": q["reasons"], "metrics": rows,
+                         "layout": q.get("layout"), "software": q.get("software"),
+                         "pixel_size_um": q.get("pixel_size_um"), "summary": f.get("xenium")})
+
+    def _expression(self):
+        from ..expression import ExpressionStore
+        if not self.catalog.store_dir:
+            raise ServiceError("this catalogue has no store folder")
+        return ExpressionStore.of(self.catalog)
+
+    @endpoint("GET", "/datasets/{dataset}/genes", "datasets")
+    def dataset_genes(self, dataset: str, q: str | None = None, limit: int = 50) -> dict:
+        """The genes a dataset measures (from the expression store), those starting with `q` first, then containing it."""
+        es = self._expression()
+        if not es.has(dataset):
+            raise ServiceError(f"{dataset} has no counts in the expression store", 404)
+        genes = sorted(es.measured(dataset))
+        if q:
+            ql = q.lower()
+            genes = [g for g in genes if g.lower().startswith(ql)] + [g for g in genes if ql in g.lower()
+                                                                     and not g.lower().startswith(ql)]
+        return {"dataset": dataset, "total": len(es.measured(dataset)), "genes": genes[:max(1, min(int(limit), 1000))]}
+
+    @endpoint("GET", "/datasets/{dataset}/spatial", "datasets")
+    def dataset_spatial(self, dataset: str, color: str = "cell_type", max_points: int = 20000,
+                        bins: int = 120) -> dict:
+        """Cells at their positions (µm), coloured by an object table column (default the cell type) or by a gene's counts (`gene:LRP2`). Above `max_points` cells the cells are binned on a square grid: each bin gives its cells and the mean value (or the most common type). Includes the plot specification."""
+        import numpy as np
+
+        from ..gui import plotspec
+        from ..io import AdapterError
+        from ..objects import ObjectStore
+        if not self.catalog.store_dir:
+            raise ServiceError("this catalogue has no store folder for object tables")
+        try:
+            t = ObjectStore.of(self.catalog).read(dataset)
+        except AdapterError as e:
+            raise ServiceError(str(e), 404) from e
+        if not {"centroid_x_um", "centroid_y_um"} <= set(t.columns) or t["centroid_x_um"].isna().all():
+            raise ServiceError(f"{dataset}: the object table has no positions", 404)
+        x, y = t["centroid_x_um"].to_numpy(float), t["centroid_y_um"].to_numpy(float)
+        if color.startswith("gene:"):
+            gene = color[5:]
+            es = self._expression()
+            if not es.has(dataset):
+                raise ServiceError(f"{dataset} has no counts in the expression store", 404)
+            if gene not in es.measured(dataset):
+                raise ServiceError(f"{dataset} does not measure {gene!r} (not on its panel)", 404)
+            ids = [str(c) for c in es.cell_ids(dataset)]
+            obj_ids = t["cells: cell_id"].astype(str).tolist() if "cells: cell_id" in t.columns else ids
+            if obj_ids != ids:
+                raise ServiceError(f"{dataset}: the object table and the expression store disagree on the cells; "
+                                   "ingest it again", 409)
+            v, kind, label = es.genes(dataset, [gene])[gene].to_numpy(float), "quantitative", f"{gene} counts"
+        else:
+            if color not in t.columns:
+                raise ServiceError(f"{dataset}: the object table has no column {color!r}", 404)
+            col = t[color]
+            if col.dtype.kind in "biuf":
+                v, kind = col.to_numpy(float), "quantitative"
+            else:
+                v, kind = col.fillna("(none)").astype(str).to_numpy(), "nominal"
+            label = color
+        n = len(t)
+        ok = np.isfinite(x) & np.isfinite(y)
+        if n <= max(1, int(max_points)):
+            rows = [{"x": float(a), "y": float(b), "value": (float(c) if kind == "quantitative" else c)}
+                    for a, b, c in zip(x[ok], y[ok], v[ok], strict=True)]
+            mode = "points"
+        else:
+            nb = max(2, min(int(bins), 1000))
+            x0, x1, y0, y1 = x[ok].min(), x[ok].max(), y[ok].min(), y[ok].max()
+            size = max(x1 - x0, y1 - y0) / nb or 1.0
+            ix, iy = np.floor((x[ok] - x0) / size).astype(int), np.floor((y[ok] - y0) / size).astype(int)
+            frame = pd.DataFrame({"ix": ix, "iy": iy, "v": v[ok]})
+            if kind == "quantitative":
+                g = frame.groupby(["ix", "iy"])["v"].agg(["size", "mean"]).reset_index()
+                vals = g["mean"].to_numpy(float)
+            else:
+                g = frame.groupby(["ix", "iy"])["v"].agg(["size", lambda s: s.value_counts().index[0]]).reset_index()
+                g.columns = ["ix", "iy", "size", "mode"]
+                vals = g["mode"].to_numpy()
+            rows = [{"x": float(x0 + (a + 0.5) * size), "y": float(y0 + (b + 0.5) * size), "cells": int(c),
+                     "value": (float(val) if kind == "quantitative" else val)}
+                    for a, b, c, val in zip(g["ix"], g["iy"], g["size"], vals, strict=True)]
+            mode = f"bins of {size:.1f} µm"
+        spec = plotspec.spatial(rows, kind, label, f"{dataset}: {label}" + ("" if mode == "points" else f" ({mode})"))
+        return jsonable({"dataset": dataset, "color": color, "kind": kind, "mode": mode, "cells": int(n),
+                         "rows": rows, "spec": spec})
+
     def _results_for(self, dataset):
         """Experiment runs that used a dataset."""
         out = []

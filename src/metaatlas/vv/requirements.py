@@ -591,6 +591,20 @@ REQUIREMENTS += [
        "with the donors shuffled, the association disappears",
        "donors measured in only one modality are counted, not used"),
       "validation", "B", "E1", ("G5",), "xen11_rna_protein", needs=("anndata",)),
+    R("VV-XEN-12", "Xenium", "The GUI's Xenium views show exactly the data",
+      "The Datasets section's QC and Spatial views (through the service) shall show each Xenium cell once at its "
+      "position, its cell type or a gene's exact counts, bins that keep every cell, and the QC as computed, and "
+      "refuse what a dataset does not have.",
+      "service (dataset_qc, dataset_genes, dataset_spatial); gui.plotspec.spatial; DatasetsVM / DatasetsSection",
+      "Test: tier S4 through LocalService, against the object tables, the expression store and io.xenium.qc. The "
+      "endpoints' contract cases (in-process against REST) are part of VV-GUI-04.",
+      ("the spatial view shows every cell once, at its object table position, with its cell type",
+       "colouring by a gene shows exactly the expression store's counts",
+       "binned views keep every cell, with each bin's mean value or most common type",
+       "the QC view equals Xenium QC (status, reasons, every metric)",
+       "a gene off the panel, and QC or genes of a non-Xenium dataset, are refused with a reason",
+       "every spatial view is a valid plot specification"),
+      "verification", "B", "E1", ("G2",), "xen12_gui_views", needs=("anndata",)),
     R("VV-XEN-10", "Xenium", "Mixed panels give missing values, never zeros",
       "A gene that a dataset's panel does not measure shall be missing (NA), never 0, in gene queries and pooled "
       "counts, so v1 and 5K sections can be pooled.",

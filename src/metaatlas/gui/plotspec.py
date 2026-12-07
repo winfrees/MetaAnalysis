@@ -15,7 +15,8 @@ matplotlib (`metaatlas.gui.mplrender`); the web app will hand the same JSON to V
   and its kind; the GUI uses it for drill-down (VV-GUI-02).
 
 The builders below make the plots of the GUI sections: coverage grid, covariate balance,
-forest plot, composition bars, volcano, strip plot, concordance and Bland–Altman.
+forest plot, composition bars, volcano, strip plot, concordance and Bland–Altman, and the
+spatial view of a dataset's cells (E1.8).
 """
 from __future__ import annotations
 
@@ -233,3 +234,13 @@ def bland_altman(rows, a, b, bias, low, high, node) -> dict:
                        {"mark": {"type": "rule"}, "encoding": {"y": {"datum": bias}}},
                        {"mark": {"type": "rule", "strokeDash": [4, 4]}, "encoding": {"y": {"datum": low}}},
                        {"mark": {"type": "rule", "strokeDash": [4, 4]}, "encoding": {"y": {"datum": high}}}])
+
+
+def spatial(rows, kind="nominal", label="cell type", title="Cells") -> dict:
+    """Cells (or bins of cells) at their positions in µm, coloured by a category or a value."""
+    color = (q("value", label) if kind == "quantitative" else n("value", label))
+    tooltip = [q("x", "x (µm)"), q("y", "y (µm)"), {**color}] + ([q("cells", "cells")] if rows and "cells" in rows[0]
+                                                                  else [])
+    return spec(rows, title, mark={"type": "circle", "size": 8}, width=420, height=420,
+                encoding={"x": q("x", "x (µm)"), "y": q("y", "y (µm)", scale={"reverse": True}), "color": color,
+                          "tooltip": tooltip})

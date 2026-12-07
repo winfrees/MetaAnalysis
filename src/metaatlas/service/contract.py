@@ -19,6 +19,7 @@ def cases(service) -> list[tuple[str, dict, str]]:
     from ..vv.synth.demo import EXPERIMENT, INTEGRATION
     datasets = service.datasets()
     ds = next(d["id"] for d in datasets if d["modality"] == "multiplex-if")
+    xen = next(d["id"] for d in datasets if d["modality"] == "xenium")
     exp = service.experiments()[0]
     integ = service.integrations()[0]
     pipes = service.pipelines()
@@ -42,6 +43,13 @@ def cases(service) -> list[tuple[str, dict, str]]:
         ("dataset", {"dataset": ds, "release": "r1"}, "equal"),
         ("dataset", {"dataset": "no/such dataset"}, "error"),
         ("dataset_objects", {"dataset": ds, "limit": 25}, "equal"),
+        ("dataset_qc", {"dataset": xen, "release": "r1"}, "equal"),
+        ("dataset_qc", {"dataset": ds}, "error"),
+        ("dataset_genes", {"dataset": xen, "q": "LR", "limit": 10}, "equal"),
+        ("dataset_genes", {"dataset": ds}, "error"),
+        ("dataset_spatial", {"dataset": xen}, "equal"),
+        ("dataset_spatial", {"dataset": xen, "color": "gene:LRP2", "max_points": 50, "bins": 10}, "equal"),
+        ("dataset_spatial", {"dataset": xen, "color": "gene:NOT-A-GENE"}, "error"),
         ("pipelines", {}, "equal"),
         ("pipeline", {"ref": ref_b}, "equal"),
         ("pipeline", {"ref": "nope@1"}, "error"),
