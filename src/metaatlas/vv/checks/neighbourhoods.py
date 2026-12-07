@@ -1,4 +1,5 @@
-"""Checks for extension E3, step 1 (the window engine): VV-NBH-01, 02 and 11.
+"""Checks for extension E3: the window engine (VV-NBH-01, 02, 11) and niche types (VV-NBH-03,
+04, 08).
 
 They use the niche tier (`vv.synth.niches`): imaging sections and 50 µm volumes laid out in
 planted niches. Window counts are checked against a brute-force count of every cell, covered
@@ -177,4 +178,119 @@ def nbh11_slab_thickness(ctx: Context) -> Result:
     return res
 
 
-CHECKS = {f.__name__: f for f in (nbh01_windows_exact, nbh02_geometry, nbh11_slab_thickness)}
+# ---- niche types (step 2) --------------------------------------------------------------------
+
+
+def _truth_windows(ctx):
+    """Every niche dataset's lattice windows, with the planted niche of windows wholly inside one
+    niche (`truth`, else None). {modality: frame}."""
+    if "e3-windows" in ctx.memo:
+        return ctx.memo["e3-windows"]
+    folder, cat, ds, info = setup(ctx)
+    store = ObjectStore.of(cat)
+    out = {}
+    for d in ds:
+        o = store.read(d)
+        cells = nb.dataset_cells(o)
+        niche = pd.read_csv(folder / "truth" / "niches" / f"{d}.csv").set_index("label")["niche"]
+        cells["niche"] = niche.reindex(o["object_id"].to_numpy()).to_numpy()
+        w, m = nb.windows(cells, z_extent=(0.0, sn.DEPTH_UM) if "z" in cells.columns else None)
+        mm = m.assign(n=cells["niche"].to_numpy()[m["cell"].to_numpy(int)])
+        pure = mm.groupby("window")["n"].agg(lambda x: x.iloc[0] if x.nunique() == 1 else None)
+        mod = "3d-cytometry" if d.endswith("-niche3d") else "multiplex-if"
+        out.setdefault(mod, []).append(w.assign(truth=w["window"].map(pure), dataset=d))
+    ctx.memo["e3-windows"] = {k: pd.concat(v, ignore_index=True) for k, v in out.items()}
+    return ctx.memo["e3-windows"]
+
+
+def _oracle(W):
+    """The best any method can do: each pure window's niche by its multinomial likelihood under
+    the true compositions and proportions. Returns (ARI, accuracy)."""
+    from ...integrate import niches as N
+    names = list(sn.NICHES)
+    P = np.array([sn.NICHES[k] for k in names]) + 1e-4
+    P /= P.sum(1, keepdims=True)
+    ok = W["truth"].notna().to_numpy()
+    C = N.counts_of(W[ok], sn.TYPES)
+    lab = np.array(names)[(C @ np.log(P).T + np.log([sn.BASE[k] for k in names])).argmax(1)]
+    return N.ari(lab, W.loc[ok, "truth"]), float((lab == W.loc[ok, "truth"].to_numpy()).mean())
+
+
+def nbh03_niches_recovered(ctx: Context) -> Result:
+    from ...integrate import niches as N
+    res = Result()
+    W = _truth_windows(ctx)
+    d2, t2 = N.define({"multiplex-if": W["multiplex-if"]}, sn.TYPES, seed=ctx.spec.seed)
+    res.add("the stability rule finds the planted number of niche types", d2.k == len(sn.NICHES),
+            f"k = {d2.k}; stability {d2.stability}", f"{len(sn.NICHES)}")
+    ok = t2["truth"].notna()
+    a2 = N.ari(t2.loc[ok, "niche"], t2.loc[ok, "truth"])
+    o2, _ = _oracle(W["multiplex-if"])
+    dj, tj = N.define(W, sn.TYPES, k=len(sn.NICHES), seed=ctx.spec.seed)
+    okj = tj["truth"].notna() & (tj["modality"] == "3d-cytometry")
+    aj = N.ari(tj.loc[okj, "niche"], tj.loc[okj, "truth"])
+    o3, _ = _oracle(W["3d-cytometry"])
+    res.metrics.update(ari_2d=a2, oracle_2d=o2, ari_joint_3d=aj, oracle_3d=o3)
+    res.add("niches defined on 2D windows recover the planted niches, close to the best possible", a2 >= o2 - 0.1,
+            f"ARI {a2:.3f}; oracle {o2:.3f}", "≥ oracle − 0.10")
+    res.add("the joint definition (2D and 3D, modality as batch) recovers them on the 3D windows", aj >= o3 - 0.15,
+            f"ARI {aj:.3f}; oracle {o3:.3f}", "≥ oracle − 0.15")
+    res.add("each niche records the share of its windows from each modality",
+            all(abs(sum(x.values()) - 1) < 1e-9 and set(x) <= set(W) for x in dj.modality_share),
+            f"{dj.modality_share[0]}", "shares sum to 1")
+    return res
+
+
+def nbh04_transfer(ctx: Context) -> Result:
+    from ...integrate import niches as N
+    res = Result()
+    W = _truth_windows(ctx)
+    d2, t2 = N.define({"multiplex-if": W["multiplex-if"]}, sn.TYPES, k=len(sn.NICHES), seed=ctx.spec.seed)
+    ok = t2["truth"].notna()
+    named = t2[ok].groupby("niche")["truth"].agg(lambda x: x.value_counts().index[0])
+    a = N.assign(d2, W["3d-cytometry"], "3d-cytometry")
+    ok3 = a["truth"].notna()
+    acc = float((a.loc[ok3, "niche"].map(named) == a.loc[ok3, "truth"]).mean())
+    _, oacc = _oracle(W["3d-cytometry"])
+    res.add("niches defined on 2D sections transfer to 3D volumes: windows wholly inside one niche get its type",
+            acc >= oacc - 0.1, f"{acc:.1%} correct; oracle {oacc:.1%}", "≥ oracle − 10 points")
+    res.add("transferred windows carry a confidence in [0, 1]", a["confidence"].between(0, 1).all(),
+            f"median {a['confidence'].median():.2f}", "[0, 1]")
+    # windows unlike any niche: only T cells, or only podocytes and fibroblasts in equal parts
+    odd = pd.DataFrame({"cells": [20, 20], **{f"n:{t}": [0, 0] for t in sn.TYPES}})
+    odd.loc[0, "n:T cell"] = 20
+    odd.loc[1, ["n:Podocyte", "n:Fibroblast"]] = 10
+    oa = N.assign(d2, odd, "3d-cytometry")
+    normal = float((a["niche"] == "(unassigned)").mean())
+    res.add("windows unlike any niche are unassigned, not forced; ordinary windows are not",
+            (oa["niche"] == "(unassigned)").all() and normal <= 0.02,
+            f"odd windows: {list(oa['niche'])}; ordinary unassigned {normal:.1%}", "odd unassigned; ≤ 2 %")
+    return res
+
+
+def nbh08_versions(ctx: Context) -> Result:
+    from ...integrate import niches as N
+    res = Result()
+    folder, cat, ds, info = setup(ctx)
+    W = _truth_windows(ctx)
+    reg = N.NicheRegistry(ctx.scratch("e3-niches"))
+    d, _ = N.define(W, sn.TYPES, name="kidney-niches", k=len(sn.NICHES), seed=ctx.spec.seed)
+    v1 = reg.register(d)
+    again = reg.register(N.define(W, sn.TYPES, name="kidney-niches", k=len(sn.NICHES), seed=ctx.spec.seed)[0])
+    named = reg.register(d.rename(["healthy cortex", "fibrotic", "injury", "glomerular"][: d.k]))
+    res.add("the same definition registers as the same version; a renamed one as the next",
+            v1.version == again.version == 1 and named.version == 2, f"{v1.ref}, {again.ref}, {named.ref}",
+            "@1, @1, @2")
+    a1 = N.assign(reg.get(v1.ref), W["3d-cytometry"], "3d-cytometry")
+    a2 = N.assign(reg.get(named.ref), W["3d-cytometry"], "3d-cytometry")
+    a1b = N.assign(reg.get("kidney-niches@1"), W["3d-cytometry"], "3d-cytometry")
+    res.add("every result names its definition version", set(a1["definition"]) == {"kidney-niches@1"}
+            and set(a2["definition"]) == {"kidney-niches@2"}, f"{set(a1['definition'])}, {set(a2['definition'])}",
+            "name@version")
+    res.add("an earlier version stays reproducible after a new one is registered", a1["niche"].equals(a1b["niche"])
+            and reg.get("kidney-niches").version == 2, "identical assignments from @1; latest is @2", "identical")
+    return res
+
+
+CHECKS = {f.__name__: f for f in (nbh01_windows_exact, nbh02_geometry, nbh11_slab_thickness, nbh03_niches_recovered,
+                                  nbh04_transfer, nbh08_versions)}

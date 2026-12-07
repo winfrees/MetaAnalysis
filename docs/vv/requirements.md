@@ -73,6 +73,9 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-VIZ-07 | Views | Large data stay usable | verification | B | E2 | G2 | checked |
 | VV-NBH-01 | Neighbourhoods | Window compositions are exact | verification | A | E3 | G5 | checked |
 | VV-NBH-02 | Neighbourhoods | Virtual spots match the Visium geometry | verification | A | E3 | G5 | checked |
+| VV-NBH-03 | Neighbourhoods | Niche types are recovered from windows | validation | A | E3 | G5 | checked |
+| VV-NBH-04 | Neighbourhoods | Niches transfer to other modalities | validation | A | E3 | G5 | checked |
+| VV-NBH-08 | Neighbourhoods | Niche versions and provenance | verification | A | E3 | G6 | checked |
 | VV-NBH-11 | Neighbourhoods | Slab thickness | validation | B | E3 | G5 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
 | VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
@@ -89,8 +92,8 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-06, VV-VIZ-07, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
 | G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-PERF-02 |
-| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-11 |
-| G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-SEC-02, VV-PUB-01 |
+| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-11 |
+| G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-NBH-08, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
 
 ## VV-H-01: The synthetic atlas generator produces what its parameters say
@@ -1138,6 +1141,55 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - diameter, slab thickness and stacking are as set
 
 *kind: verification; risk class A; gate E3; goals G5*
+
+## VV-NBH-03: Niche types are recovered from windows
+
+**Requirement.** Clustering window compositions shall find the planted number of niche types and recover them close to the best any method can do with windows that size.
+
+**Feature.** integrate.niches (define: transform, k-means, stability choice of k, joint definition)
+
+**Method.** Test: the niche tier's lattice windows; windows wholly inside one planted niche scored by ARI against an oracle that knows the true compositions (multinomial likelihood). Visium spots join with E2's Visium step.
+
+**Acceptance criteria.**
+
+- the stability rule finds the planted number of niche types
+- niches defined on 2D windows recover the planted niches, close to the best possible
+- the joint definition (2D and 3D, modality as batch) recovers them on the 3D windows
+- each niche records the share of its windows from each modality
+
+*kind: validation; risk class A; gate E3; goals G5*
+
+## VV-NBH-04: Niches transfer to other modalities
+
+**Requirement.** Niches defined in one modality shall be recognised in another's windows by the nearest centroid, with a confidence, and windows unlike any niche shall be unassigned.
+
+**Feature.** integrate.niches (assign)
+
+**Method.** Test: niches defined on the 2D sections, transferred to the 50 µm volumes; accuracy on pure windows against the oracle; planted windows unlike any niche (only T cells; podocytes and fibroblasts).
+
+**Acceptance criteria.**
+
+- niches defined on 2D sections transfer to 3D volumes: windows wholly inside one niche get its type
+- transferred windows carry a confidence in [0, 1]
+- windows unlike any niche are unassigned, not forced; ordinary windows are not
+
+*kind: validation; risk class A; gate E3; goals G5*
+
+## VV-NBH-08: Niche versions and provenance
+
+**Requirement.** Niche definitions shall be versioned records: the same content keeps its version, a change gets the next, every result names the version it used, and earlier versions stay reproducible.
+
+**Feature.** integrate.niches (NicheRegistry, NicheDefinition.ref)
+
+**Method.** Test: a definition registered twice, then renamed; assignments from each version.
+
+**Acceptance criteria.**
+
+- the same definition registers as the same version; a renamed one as the next
+- every result names its definition version
+- an earlier version stays reproducible after a new one is registered
+
+*kind: verification; risk class A; gate E3; goals G6*
 
 ## VV-NBH-11: Slab thickness
 

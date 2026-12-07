@@ -93,3 +93,62 @@ def test_niche_tier(atlas, tmp_path):
     truth = pd.read_csv(folder / "truth" / "niches" / f"{three}.csv")
     assert len(truth) == len(tab) and set(truth["niche"]) <= set(sn.NICHES)
     assert json.loads((folder / "truth" / "niches.json").read_text())["depth_um"] == sn.DEPTH_UM
+
+
+# ---- niche types (E3.3, E3.4) -------------------------------------------------------------------
+
+
+def _toy_windows(rng, n=300, mods=("a",)):
+    """Windows from three clearly different compositions over types X, Y, Z."""
+    comps = {"n1": [0.8, 0.1, 0.1], "n2": [0.1, 0.8, 0.1], "n3": [0.1, 0.1, 0.8]}
+    out = {}
+    for mod in mods:
+        rows = []
+        for i in range(n):
+            k = list(comps)[i % 3]
+            c = rng.multinomial(30, comps[k])
+            rows.append({"window": i, "cells": 30, "n:X": c[0], "n:Y": c[1], "n:Z": c[2], "truth": k})
+        out[mod] = pd.DataFrame(rows)
+    return out
+
+
+def test_kmeans_and_ari():
+    from metaatlas.integrate import niches as N
+    assert N.ari([0, 0, 1, 1], [1, 1, 0, 0]) == 1.0
+    assert abs(N.ari([0, 1, 0, 1], [0, 0, 1, 1]) + 0.5) < 1e-12
+    rng = np.random.default_rng(0)
+    X = np.vstack([rng.normal(0, 0.1, (50, 2)), rng.normal(5, 0.1, (50, 2))])
+    c, lab, _ = N.kmeans(X, 2, seed=1)
+    assert N.ari(lab, [0] * 50 + [1] * 50) == 1.0
+
+
+def test_define_assign_and_unassigned():
+    from metaatlas.integrate import niches as N
+    W = _toy_windows(np.random.default_rng(1), mods=("a", "b"))
+    d0, _ = N.define(W, ["X", "Y", "Z"], k=(2, 3, 4), seed=2)        # the rule: the largest k at least 0.8 stable
+    assert d0.k == max(int(k) for k, v in d0.stability.items() if v >= 0.8)
+    d, train = N.define(W, ["X", "Y", "Z"], k=3, seed=2)               # the curator's k
+    assert d.k == 3 and N.ari(train["niche"], train["truth"]) == 1.0
+    assert all(abs(sum(s.values()) - 1) < 1e-9 for s in d.modality_share)
+    a = N.assign(d, W["b"], "b")
+    assert N.ari(a["niche"], a["truth"]) == 1.0 and (a["niche"] != "(unassigned)").mean() > 0.98
+    odd = pd.DataFrame({"cells": [30], "n:X": [15], "n:Y": [15], "n:Z": [0]})
+    assert N.assign(d, odd, "b")["niche"].iloc[0] == "(unassigned)"
+    with pytest.raises(ValueError):
+        N.define({"a": W["a"].assign(cells=1)}, ["X", "Y", "Z"], min_cells=5)
+    with pytest.raises(ValueError):
+        d.rename(["one"])
+
+
+def test_registry(tmp_path):
+    from metaatlas.integrate import niches as N
+    W = _toy_windows(np.random.default_rng(3))
+    reg = N.NicheRegistry(tmp_path)
+    d, _ = N.define(W, ["X", "Y", "Z"], name="toy", k=3, seed=4)
+    v1 = reg.register(d)
+    assert v1.ref == "toy@1" and reg.register(d).ref == "toy@1"
+    v2 = reg.register(d.rename(["x-rich", "y-rich", "z-rich"]))
+    assert v2.ref == "toy@2" and reg.get("toy").version == 2 and reg.get("toy@1").names == d.names
+    assert set(N.assign(reg.get("toy@1"), W["a"], "a")["definition"]) == {"toy@1"}
+    with pytest.raises(KeyError):
+        reg.get("toy@9")

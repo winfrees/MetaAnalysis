@@ -46,11 +46,16 @@ recorded in §0.
   niches;
 - VV-NBH-01, 02 and 11.
 
+**Step 2 is built** (2026-12-07):
+- E3.3 and E3.4 on cell-resolved windows (`integrate.niches`): CLR features, k-means with
+  bootstrap stability, joint definition across modalities, transfer with confidence and a
+  G-test for unassigned windows, and a versioned `NicheRegistry`;
+- VV-NBH-03, 04 and 08.
+- Gene-programme features, and Xenium windows, come with the expression parts of E2.
+
 **Next:**
-1. Step 2: niche definition, transfer and versioned records (E3.3, E3.4), on cell-resolved
-   windows, with Xenium windows.
-2. Step 3: abundance, concordance and experiment outcomes (E3.6, E3.7).
-3. The Visium parts (E3.2, E3.5, E3.11) once E2 imports Visium.
+1. Step 3: abundance, concordance and experiment outcomes (E3.6, E3.7).
+2. The Visium parts (E3.2, E3.5, E3.11) once E2 imports Visium.
 
 ## 0. Answers that shape this plan (2026-11-29)
 

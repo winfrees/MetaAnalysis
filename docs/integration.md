@@ -207,8 +207,44 @@ and a count per type. A cell is in a window if its x, y distance is at most the 
 finds rare types more often. VV-NBH-11 checks this against the expected effect. The thickness
 is recorded with every window.
 
-Niche definition, transfer, abundance and concordance come in the next steps. Visium spots join
-once E2 imports Visium.
+## Niche types (E3, step 2)
+
+`metaatlas.integrate.niches` defines niche types from window compositions, transfers them to
+other datasets, and keeps them as versioned records:
+
+```python
+from metaatlas.integrate import niches as N
+d, train = N.define({"multiplex-if": w2d, "3d-cytometry": w3d}, types, name="kidney-niches")
+d = d.rename(["cortex", "glomerular", "injury", "fibrotic"])
+ref = N.NicheRegistry(store / "niches").register(d).ref        # "kidney-niches@1"
+labels = N.assign(d, other_windows, "multiplex-if")           # niche, confidence, fit_p, definition
+```
+
+- **Features:** the centred log-ratio of each window's counts (pseudocount 0.5); Hellinger is
+  available.
+- **Clustering:** k-means (k-means++, fixed seed). For each k, the stability is the mean ARI
+  between bootstrap clusterings. The suggested k is the largest with stability ≥ 0.8; the
+  stability of every k is kept, and the curator can give k.
+- **Several modalities** are defined jointly: each modality's features are centred on its own
+  mean, and each niche records its share of windows from each modality.
+- **Transfer:** the nearest centroid, with confidence 1 − d₁/d₂. A window whose counts fail a
+  G-test against the niche's mean composition (p < 0.001) is **unassigned**, not forced into a
+  niche.
+- **Records:** the same content registers as the same version; new content under a name gets
+  the next. Every assignment cites `name@version`.
+
+**Validation** (VV-NBH-03, 04, 08), judged against a multinomial classifier that knows the
+planted compositions (the best any method can do on windows of a few cells):
+
+| Measure | metaatlas | The ceiling |
+|---|---|---|
+| k chosen | 4 (planted 4) | |
+| ARI, 2D sections | 0.72 | 0.78 |
+| ARI, joint definition, on the 3D volumes | 0.81 | 0.94 |
+| Transfer accuracy, held-out donors | 90.9% | 97.9% |
+| Ordinary windows left unassigned | 1.0% | |
+
+Abundance and concordance come in step 3. Visium spots join once E2 imports Visium.
 
 ## Plug-ins
 

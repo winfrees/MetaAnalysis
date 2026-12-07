@@ -671,6 +671,36 @@ REQUIREMENTS += [
        "a cell on the radius is in, one 1 µm × 10⁻⁶ past it is out; a slab holds [z_lo, z_hi)",
        "diameter, slab thickness and stacking are as set"),
       "verification", "A", "E3", ("G5",), "nbh02_geometry"),
+    R("VV-NBH-03", "Neighbourhoods", "Niche types are recovered from windows",
+      "Clustering window compositions shall find the planted number of niche types and recover them close to the "
+      "best any method can do with windows that size.",
+      "integrate.niches (define: transform, k-means, stability choice of k, joint definition)",
+      "Test: the niche tier's lattice windows; windows wholly inside one planted niche scored by ARI against an "
+      "oracle that knows the true compositions (multinomial likelihood). Visium spots join with E2's Visium step.",
+      ("the stability rule finds the planted number of niche types",
+       "niches defined on 2D windows recover the planted niches, close to the best possible",
+       "the joint definition (2D and 3D, modality as batch) recovers them on the 3D windows",
+       "each niche records the share of its windows from each modality"),
+      "validation", "A", "E3", ("G5",), "nbh03_niches_recovered", needs=("anndata",)),
+    R("VV-NBH-04", "Neighbourhoods", "Niches transfer to other modalities",
+      "Niches defined in one modality shall be recognised in another's windows by the nearest centroid, with a "
+      "confidence, and windows unlike any niche shall be unassigned.",
+      "integrate.niches (assign)",
+      "Test: niches defined on the 2D sections, transferred to the 50 µm volumes; accuracy on pure windows against "
+      "the oracle; planted windows unlike any niche (only T cells; podocytes and fibroblasts).",
+      ("niches defined on 2D sections transfer to 3D volumes: windows wholly inside one niche get its type",
+       "transferred windows carry a confidence in [0, 1]",
+       "windows unlike any niche are unassigned, not forced; ordinary windows are not"),
+      "validation", "A", "E3", ("G5",), "nbh04_transfer", needs=("anndata",)),
+    R("VV-NBH-08", "Neighbourhoods", "Niche versions and provenance",
+      "Niche definitions shall be versioned records: the same content keeps its version, a change gets the next, "
+      "every result names the version it used, and earlier versions stay reproducible.",
+      "integrate.niches (NicheRegistry, NicheDefinition.ref)",
+      "Test: a definition registered twice, then renamed; assignments from each version.",
+      ("the same definition registers as the same version; a renamed one as the next",
+       "every result names its definition version",
+       "an earlier version stays reproducible after a new one is registered"),
+      "verification", "A", "E3", ("G6",), "nbh08_versions", needs=("anndata",)),
     R("VV-NBH-11", "Neighbourhoods", "Slab thickness",
       "For 50 µm volumes, windows through the whole volume and through a 10 µm slab shall both recover the "
       "composition, and the gain in rare cells from thickness shall be what the density predicts.",
