@@ -631,7 +631,8 @@ per-dataset release diff) with VV-XEN-08. **Step 4 is built:** Xenium in integra
 family as a batch key, and RNA against protein at donor level, with VV-XEN-06 and VV-XEN-11.
 **Step 5 is built:** the GUI's Xenium QC and Spatial views, with VV-XEN-12. **E2 step 1 is
 built:** the single-cell views (embeddings, dot plot, heat map, donor-aware violin, QC) with
-VV-VIZ-01, 02, 06 and 07.
+VV-VIZ-01, 02, 06 and 07. **E3 step 1 is built:** the window engine and the niche tier, with
+VV-NBH-01, 02 and 11.
 
 | # | Extension | Plan | Summary |
 |---|---|---|---|

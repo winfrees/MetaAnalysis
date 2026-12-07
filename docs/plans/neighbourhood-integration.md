@@ -35,9 +35,22 @@ IBIF napari already computes neighbourhoods on cell-resolved data:
 metaatlas reads those, and computes the spot-matched windows itself so that every modality
 uses the same geometry.
 
-**Status:** a plan, requested on 2026-11-29, with the requester's answers recorded (§0). It is
-proposed as extension **E3**, after E2 (Visium import and deconvolution) and E1.3 / E1.6
-(expression store, pseudobulk). It extends M6.
+**Status:** in progress (extension **E3**). It extends M6, after E2 (Visium import and
+deconvolution) and E1.3 / E1.6 (expression store, pseudobulk). The requester's answers are
+recorded in §0.
+
+**Step 1 is built** (2026-12-07):
+- E3.1, the window engine (`integrate.neighbourhoods`): Visium-lattice and per-cell windows,
+  whole, single or stacked slabs, exact edge coverage, compositions at a hierarchy depth;
+- E3.9, the niche tier (`vv.synth.niches`): imaging sections and 50 µm volumes in planted
+  niches;
+- VV-NBH-01, 02 and 11.
+
+**Next:**
+1. Step 2: niche definition, transfer and versioned records (E3.3, E3.4), on cell-resolved
+   windows, with Xenium windows.
+2. Step 3: abundance, concordance and experiment outcomes (E3.6, E3.7).
+3. The Visium parts (E3.2, E3.5, E3.11) once E2 imports Visium.
 
 ## 0. Answers that shape this plan (2026-11-29)
 

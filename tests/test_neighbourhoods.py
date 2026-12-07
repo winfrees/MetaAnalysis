@@ -1,0 +1,95 @@
+"""The window engine (E3.1) and the niche tier (E3.9)."""
+import json
+import shutil
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from metaatlas.integrate import neighbourhoods as nb
+
+
+def test_spec_validation():
+    with pytest.raises(ValueError):
+        nb.WindowSpec(layout="grid")
+    with pytest.raises(ValueError):
+        nb.WindowSpec(slab="thin")
+    with pytest.raises(ValueError):
+        nb.WindowSpec(diameter_um=0)
+    assert nb.WindowSpec().record()["diameter_um"] == 55.0
+
+
+def test_hex_lattice():
+    pts = nb.hex_lattice(0, 300, 0, 300, 100)
+    rows = sorted({round(y, 9) for y in pts[:, 1]})
+    assert np.allclose(np.diff(rows), 100 * np.sqrt(3) / 2)
+    first = pts[np.isclose(pts[:, 1], 0)][:, 0]
+    second = pts[np.isclose(pts[:, 1], rows[1])][:, 0]
+    assert np.allclose(first, [0, 100, 200, 300]) and np.allclose(second, [50, 150, 250])
+
+
+def test_disc_rect_area():
+    r = 10.0
+    full = np.pi * r * r
+    assert nb.disc_rect_area(50, 50, r, 0, 100, 0, 100) == pytest.approx(full, rel=1e-10)
+    assert nb.disc_rect_area(0, 50, r, 0, 100, 0, 100) == pytest.approx(full / 2, rel=1e-10)      # on an edge
+    assert nb.disc_rect_area(0, 0, r, 0, 100, 0, 100) == pytest.approx(full / 4, rel=1e-10)       # on a corner
+    assert nb.disc_rect_area(-20, 50, r, 0, 100, 0, 100) == 0.0
+    # a segment: the disc centred 5 inside an edge
+    seg = r * r * np.arccos(5 / r) - 5 * np.sqrt(r * r - 25)
+    assert nb.disc_rect_area(5, 50, r, 0, 100, 0, 100) == pytest.approx(full - seg, rel=1e-9)
+
+
+def _cells():
+    return pd.DataFrame({"x": [0, 10, 27.5, 27.6, 100, 100, 200], "y": [0, 0, 0, 0, 100, 100, 200],
+                         "z": [1, 2, 3, 4, 5, 15, 25], "type": ["A", "B", "A", "B", "A", "C", "C"]})
+
+
+def test_windows_counts_slabs_and_members():
+    cells = _cells()
+    w, m = nb.windows(cells.drop(columns="z"), nb.WindowSpec(layout="cells", edge="keep", min_covered=0))
+    first = w.iloc[0]                       # around (0, 0): itself, the cell at 10 and the one at 27.5 (radius)
+    assert first["cells"] == 3 and first["n:A"] == 2 and first["n:B"] == 1
+    assert set(m.loc[m["window"] == first["window"], "cell"]) == {0, 1, 2}
+    assert np.allclose(nb.fractions(w).iloc[0][["A", "B"]], [2 / 3, 1 / 3])
+    s, _ = nb.windows(cells, nb.WindowSpec(layout="cells", slab="stack", slab_um=10, edge="keep", min_covered=0),
+                      z_extent=(0, 30))
+    at = s[(s["x"] == 100) & (s["y"] == 100)]
+    assert sorted(at["slab"].unique()) == [0, 1, 2] and set(at["thickness_um"]) == {10.0}
+    per = at.drop_duplicates("slab").set_index("slab")
+    assert per.loc[0, "n:A"] == 1 and per.loc[1, "n:C"] == 1 and per.loc[2, "cells"] == 0
+    d, _ = nb.windows(cells, nb.WindowSpec(edge="drop"))
+    assert (d["covered"] >= 0.5).all()
+    k, _ = nb.windows(cells, nb.WindowSpec(edge="keep", min_covered=0))
+    assert len(k) >= len(d) and (k["covered"] > 0).all()
+
+
+def test_dataset_cells_with_hierarchy():
+    from metaatlas.integrate.hierarchy import Hierarchy, build_mappings
+    h = Hierarchy.build([{"name": "Cell", "cl": "CL:0000000"}, {"name": "Immune", "cl": "CL:0000738", "parent": "Cell"},
+                         {"name": "Macrophage", "cl": "CL:0000235", "parent": "Immune"}])
+    maps = build_mappings([{"source": "s", "label": "MAC", "to": "Macrophage"}], h)
+    frame = pd.DataFrame({"centroid_x_um": [1.0, 2.0], "centroid_y_um": [1.0, 2.0], "centroid_z_um": [None, None],
+                          "cell_type": ["MAC", "X"], "cell_type_source": ["s", "s"]})
+    c = nb.dataset_cells(frame, (h, maps), depth=1)          # the root is depth 0
+    assert list(c["type"]) == ["Immune", "(unmapped)"] and "z" not in c.columns
+    assert list(nb.dataset_cells(frame)["type"]) == ["MAC", "X"]
+
+
+def test_niche_tier(atlas, tmp_path):
+    from metaatlas.vv.synth import niches as sn
+    folder = tmp_path / "n"
+    shutil.copytree(atlas, folder)
+    info = sn.add(folder)
+    assert info["datasets"] == 2 * len(pd.read_csv(folder / "truth" / "donors.csv"))
+    d = pd.read_csv(folder / "truth" / "niche_donors.csv")
+    # the planted effects: the injury niche is commoner in AKI, the fibrotic niche in CKD
+    p = d.drop_duplicates(["donor", "niche"]).pivot_table(index="cohort", columns="niche", values="planted")
+    assert p.loc["AKI", "injury"] > p.loc["REF", "injury"] and p.loc["CKD", "fibrotic"] > p.loc["REF", "fibrotic"]
+    ds = pd.read_csv(folder / "manifest" / "datasets.csv")
+    three = ds[ds["id"].str.endswith("-niche3d")].iloc[0]["id"]
+    tab = pd.read_csv(folder / "manifest" / "data" / "niches" / f"{three}.objects.csv")
+    assert tab["centroid Z (µm)"].between(0, sn.DEPTH_UM).all() and set(tab["phenotype"]) <= set(sn.TYPES)
+    truth = pd.read_csv(folder / "truth" / "niches" / f"{three}.csv")
+    assert len(truth) == len(tab) and set(truth["niche"]) <= set(sn.NICHES)
+    assert json.loads((folder / "truth" / "niches.json").read_text())["depth_um"] == sn.DEPTH_UM

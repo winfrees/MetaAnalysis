@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 CURRENT_MILESTONE = "M6"
-MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "E1", "E2", "M8")
+MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "E1", "E2", "E3", "M8")
 
 # Acceptance limits. Names are stable: they are what --limits overrides.
 LIMITS = {
@@ -653,6 +653,33 @@ REQUIREMENTS += [
       ("the embedding of 10⁶ cells is binned in under 3 s", "a gene over 10⁶ cells is read in under 1 s",
        "and both are exact (every cell binned; the gene's counts)"),
       "verification", "B", "E2", ("G2",), "viz07_scale"),
+    R("VV-NBH-01", "Neighbourhoods", "Window compositions are exact",
+      "Every window's composition shall be exactly the cells inside its disc or cylinder, and its covered fraction "
+      "the share of its disc inside the tissue.",
+      "integrate.neighbourhoods (windows, disc_rect_area)",
+      "Test: the niche tier (2D sections and 50 µm volumes); every window of the Visium lattice, of 10 µm slab "
+      "stacks and with edges kept, against a brute-force count of every cell; edge coverage against a 1201² grid.",
+      ("every window's counts equal a brute-force count of the cells inside its disc / cylinder",
+       "covered fractions of edge windows equal an independent grid estimate"),
+      "verification", "A", "E3", ("G5",), "nbh01_windows_exact", needs=("anndata",)),
+    R("VV-NBH-02", "Neighbourhoods", "Virtual spots match the Visium geometry",
+      "Windows shall sit on Visium's hexagonal lattice at the set spacing, with the set diameter and slab "
+      "thickness, and no off-by-one at the radius or the slab's ends.",
+      "integrate.neighbourhoods (hex_lattice, WindowSpec, windows)",
+      "Test: a 1 mm lattice; planted probe cells exactly on the radius, 10⁻⁶ µm past it, and at a slab's ends.",
+      ("the lattice is Visium's: every interior centre has six neighbours at exactly the spacing",
+       "a cell on the radius is in, one 1 µm × 10⁻⁶ past it is out; a slab holds [z_lo, z_hi)",
+       "diameter, slab thickness and stacking are as set"),
+      "verification", "A", "E3", ("G5",), "nbh02_geometry"),
+    R("VV-NBH-11", "Neighbourhoods", "Slab thickness",
+      "For 50 µm volumes, windows through the whole volume and through a 10 µm slab shall both recover the "
+      "composition, and the gain in rare cells from thickness shall be what the density predicts.",
+      "integrate.neighbourhoods (slab: whole / single / stack)",
+      "Test: the niche tier's volumes; composition against the truth; the share of pure healthy-cortex windows "
+      "holding a T cell (1 % of that niche) against the Poisson expectation for each thickness.",
+      ("both the whole volume and a 10 µm slab recover each section's cell type composition",
+       "rare types are found more often in thicker windows, as the planted density predicts"),
+      "validation", "B", "E3", ("G5",), "nbh11_slab_thickness", needs=("anndata",)),
 ]
 
 # Planned requirements of later milestones (VV_PLAN §3): listed for traceability.

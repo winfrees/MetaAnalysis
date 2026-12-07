@@ -176,6 +176,40 @@ genes **every** RNA dataset measures, so v1 and 5K sections are on one scale.
 This is an association across donors: RNA and protein come from different sections and cells.
 A per-cell comparison needs a stain registered to the Xenium cells (E1.12).
 
+## Neighbourhoods: windows (E3, step 1)
+
+The niche analyses of E3 (`docs/plans/neighbourhood-integration.md`) describe every modality
+by spot-sized **windows**. Step 1 is the window engine, `metaatlas.integrate.neighbourhoods`:
+
+```python
+from metaatlas.integrate import neighbourhoods as nb
+cells = nb.dataset_cells(object_table)                    # or (hierarchy, mappings) and a depth
+w, members = nb.windows(cells, nb.WindowSpec(), z_extent=(0, 50))
+composition = nb.fractions(w)
+```
+
+**`WindowSpec`:**
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `diameter_um` | 55 | Visium's spot |
+| `spacing_um` | 100 | the hexagonal lattice's spacing (Visium's) |
+| `layout` | `lattice` | or `cells`: one window around each cell |
+| `slab` | `whole` | 3D: the whole volume; `single`: one slab of `slab_um`, centred; `stack`: consecutive slabs |
+| `slab_um` | 10 | a Visium-matched section |
+| `edge` | `drop` | windows covered less than `min_covered` (0.5) are dropped; `keep` keeps them with their covered fraction |
+
+**What each window has:** its position, slab and thickness, covered fraction, number of cells,
+and a count per type. A cell is in a window if its x, y distance is at most the radius and, in
+3D, its z is in `[z_lo, z_hi)`. `members` lists each window's cells, for drill-down.
+
+**Thickness matters.** A 50 µm cylinder holds about five times the cells of a 10 µm one, so it
+finds rare types more often. VV-NBH-11 checks this against the expected effect. The thickness
+is recorded with every window.
+
+Niche definition, transfer, abundance and concordance come in the next steps. Visium spots join
+once E2 imports Visium.
+
 ## Plug-ins
 
 Plug-ins do deeper integration, such as MOFA+ factor models or reference transfer, without

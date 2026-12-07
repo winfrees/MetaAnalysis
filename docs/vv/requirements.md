@@ -71,6 +71,9 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-VIZ-02 | Views | Binning keeps every point | verification | A | E2 | G2 | checked |
 | VV-VIZ-06 | Views | Every new view keeps its web path | verification | B | E2 | G2 | checked |
 | VV-VIZ-07 | Views | Large data stay usable | verification | B | E2 | G2 | checked |
+| VV-NBH-01 | Neighbourhoods | Window compositions are exact | verification | A | E3 | G5 | checked |
+| VV-NBH-02 | Neighbourhoods | Virtual spots match the Visium geometry | verification | A | E3 | G5 | checked |
+| VV-NBH-11 | Neighbourhoods | Slab thickness | validation | B | E3 | G5 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
 | VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
 | VV-PERF-02 | Performance | Aggregation scales | verification | B | M8 | G4 | planned |
@@ -86,7 +89,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-06, VV-VIZ-07, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
 | G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-PERF-02 |
-| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10 |
+| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-11 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
 
@@ -1104,3 +1107,49 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - and both are exact (every cell binned; the gene's counts)
 
 *kind: verification; risk class B; gate E2; goals G2*
+
+## VV-NBH-01: Window compositions are exact
+
+**Requirement.** Every window's composition shall be exactly the cells inside its disc or cylinder, and its covered fraction the share of its disc inside the tissue.
+
+**Feature.** integrate.neighbourhoods (windows, disc_rect_area)
+
+**Method.** Test: the niche tier (2D sections and 50 µm volumes); every window of the Visium lattice, of 10 µm slab stacks and with edges kept, against a brute-force count of every cell; edge coverage against a 1201² grid.
+
+**Acceptance criteria.**
+
+- every window's counts equal a brute-force count of the cells inside its disc / cylinder
+- covered fractions of edge windows equal an independent grid estimate
+
+*kind: verification; risk class A; gate E3; goals G5*
+
+## VV-NBH-02: Virtual spots match the Visium geometry
+
+**Requirement.** Windows shall sit on Visium's hexagonal lattice at the set spacing, with the set diameter and slab thickness, and no off-by-one at the radius or the slab's ends.
+
+**Feature.** integrate.neighbourhoods (hex_lattice, WindowSpec, windows)
+
+**Method.** Test: a 1 mm lattice; planted probe cells exactly on the radius, 10⁻⁶ µm past it, and at a slab's ends.
+
+**Acceptance criteria.**
+
+- the lattice is Visium's: every interior centre has six neighbours at exactly the spacing
+- a cell on the radius is in, one 1 µm × 10⁻⁶ past it is out; a slab holds [z_lo, z_hi)
+- diameter, slab thickness and stacking are as set
+
+*kind: verification; risk class A; gate E3; goals G5*
+
+## VV-NBH-11: Slab thickness
+
+**Requirement.** For 50 µm volumes, windows through the whole volume and through a 10 µm slab shall both recover the composition, and the gain in rare cells from thickness shall be what the density predicts.
+
+**Feature.** integrate.neighbourhoods (slab: whole / single / stack)
+
+**Method.** Test: the niche tier's volumes; composition against the truth; the share of pure healthy-cortex windows holding a T cell (1 % of that niche) against the Poisson expectation for each thickness.
+
+**Acceptance criteria.**
+
+- both the whole volume and a 10 µm slab recover each section's cell type composition
+- rare types are found more often in thicker windows, as the planted density predicts
+
+*kind: validation; risk class B; gate E3; goals G5*
