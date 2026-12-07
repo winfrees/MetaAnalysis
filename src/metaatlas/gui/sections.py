@@ -288,10 +288,32 @@ class DatasetsSection(Section):
                                                                                     run=r["run_id"]))
         self.napari = button("Open in IBIF napari", "Open this dataset (images, workspace, objects coloured by cell "
                              "type) in the napari viewer of this process", self._napari)
+        # Xenium (E1.8): QC and the cells in space
+        self.qc_state = QLabel()
+        self.qc_table = RecordsTable(["metric", "value", "limit", "passed"])
+        qc_page = QWidget()
+        _vbox(qc_page, self.qc_state, self.qc_table, margins=0)
+        self.gene = QLineEdit()
+        self.gene.setPlaceholderText("a gene on this dataset's panel, e.g. LRP2")
+        self.gene.textEdited.connect(lambda t: self.vm.find_genes(t) if len(t) >= 2 else None)
+        self.gene.returnPressed.connect(self._colour_gene)
+        self.gene_list = QComboBox()
+        self.gene_list.activated.connect(lambda i: self._colour_gene(self.gene_list.itemText(i)))
+        self.spatial_plot = PlotView(size=(5.5, 5.0))
+        self.spatial_note = QLabel()
+        space_page = QWidget()
+        _vbox(space_page, hbox(button("Cell type", "Colour the cells by cell type",
+                                      lambda: self.vm.colour_by("cell_type")),
+                               QLabel("or gene"), self.gene, self.gene_list,
+                               button("Colour", "Colour the cells by this gene's counts", self._colour_gene),
+                               stretch=False),
+              self.spatial_plot, self.spatial_note, margins=0)
         tabs = QTabWidget()
+        self.tabs = tabs
         for w, name in ((self.meta, "Metadata"), (self.channels, "Channels"), (self.files, "Files"),
-                        (self.types, "Objects"), (self.results, "Results")):
+                        (self.types, "Objects"), (self.results, "Results"), (qc_page, "QC"), (space_page, "Spatial")):
             tabs.addTab(w, name)
+        self._qc_index, self._space_index = tabs.count() - 2, tabs.count() - 1
         self.title = QLabel()
         right = QWidget()
         _vbox(right, self.title, tabs, self.napari, margins=0)
@@ -315,6 +337,9 @@ class DatasetsSection(Section):
 
     def _changed(self, what):
         self.report(self.vm)
+        if what in ("qc", "genes", "spatial"):
+            self._xenium_changed(what)
+            return
         if what == "rows":
             self.table.set_rows(self.vm.rows)
             self.status_line.info(f"{len(self.vm.rows)} dataset(s)")
@@ -326,8 +351,37 @@ class DatasetsSection(Section):
             self.files.set_rows(c["files"])
             self.types.set_rows((self.vm.objects or {}).get("cell_types", []))
             self.results.set_rows(c["results"])
+            for i in (self._qc_index, self._space_index):
+                self.tabs.setTabEnabled(i, self.vm.is_xenium)
+            if not self.vm.is_xenium:
+                self.qc_table.set_rows([])
+                self.qc_state.setText("")
+                self.spatial_plot.clear()
+                self.spatial_note.setText("")
             from .napari_bridge import napari_available
             self.napari.setEnabled(self.ctx.napari_viewer is not None or napari_available())
+
+    def _xenium_changed(self, what):
+        if what == "qc" and self.vm.qc:
+            q = self.vm.qc
+            self.qc_state.setText(f"<b>QC {q['qc']}</b>" + (": " + "; ".join(q["reasons"]) if q["reasons"] else "")
+                                  + f" (layout {q.get('layout')}, {(q.get('software') or {}).get('analysis_sw_version') or 'software unknown'})")
+            self.qc_table.set_rows(q["metrics"])
+        elif what == "genes":
+            self.gene_list.clear()
+            self.gene_list.addItems(self.vm.genes)
+        elif what == "spatial":
+            sp = self.vm.spatial
+            if sp:
+                self.spatial_plot.show_spec(sp["spec"])
+                self.spatial_note.setText(f"{sp['cells']} cells; {sp['mode']}; coloured by {sp['color']}")
+            else:
+                self.spatial_plot.clear()
+
+    def _colour_gene(self, gene=None):
+        gene = (gene or self.gene.text()).strip()
+        if gene:
+            self.vm.colour_by(f"gene:{gene}")
 
     def _napari(self):
         from .napari_bridge import open_dataset

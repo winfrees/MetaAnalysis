@@ -144,6 +144,20 @@ How it works:
 - **Cell types:** these come from the reader's `cell_type` option. Graph-based cluster numbers
   are labels like any other.
 
+## In the GUI
+
+In **Datasets**, a Xenium dataset has two more tabs (E1.8):
+- **QC:** passed or failed, the reasons, and each metric with its limit.
+- **Spatial:** the cells at their positions, coloured by cell type or by a gene's counts.
+  The gene is picked from the dataset's panel; a gene off the panel is refused, not shown
+  as 0. Above 20,000 cells the cells are binned.
+
+The service endpoints are `/datasets/{id}/qc`, `/genes` and `/spatial`, so a web client gets
+the same data and plot specifications.
+
+**Open in IBIF napari** shows the cells as points. The bundle's morphology images and
+boundaries wait for IBIF napari's Xenium reader (its X1).
+
 ## In integration
 
 Xenium datasets join M6 integration as a modality. Their graph-based clusters are mapped onto
@@ -232,4 +246,5 @@ The truth is in `truth/xenium.csv` and `truth/xenium.json`.
 | VV-XEN-05 | The pseudobulk models against limma and edgeR (three R fixtures), type I error and power by simulation, and the planted HAVCR1 effect found in an S4 experiment |
 | VV-XEN-06 | Xenium in integration: donor proportions against the truth, concordance with snRNA-seq and imaging, the known-bias notes, `panel.family` as a batch key |
 | VV-XEN-11 | RNA against protein: tier S4 shares the imaging truth's donor effect for the marker genes; the association is found for each marker in its own type, with a log–log slope consistent with 1, and disappears when donors are shuffled |
+| VV-XEN-12 | The GUI's QC and Spatial views: every cell once at its position with its type, a gene's exact counts, bins that keep every cell, QC as computed, refusals with reasons, valid plot specifications |
 | VV-XEN-10 | Mixed panels: missing, never 0; pooled counts and experiments use only the datasets that measure a gene |

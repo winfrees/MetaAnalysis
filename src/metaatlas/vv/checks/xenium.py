@@ -1,4 +1,4 @@
-"""Checks for extension E1 (Xenium): VV-XEN-01 to 06, 08, 10 and 11.
+"""Checks for extension E1 (Xenium): VV-XEN-01 to 06, 08, 10, 11 and 12.
 
 They use the synthetic atlas with tier S4 (`vv.synth.xenium`): Xenium sections for the
 synthetic donors, with v1-sized and 5K-sized panels, in the older (CSV / MEX) and the newer
@@ -726,6 +726,80 @@ def xen11_rna_protein(ctx: Context) -> Result:
     return res
 
 
+# ---- VV-XEN-12: the GUI's Xenium views (E1.8) -----------------------------------------------
+
+
+def xen12_gui_views(ctx: Context) -> Result:
+    from ...gui import plotspec
+    from ...io.xenium import qc as xenium_qc
+    from ...service import ServiceError
+    from ...service.local import LocalService
+    res = Result()
+    folder, cat = setup(ctx)
+    svc = LocalService(cat)
+    store, es = ObjectStore.of(cat), ExpressionStore.of(cat)
+    t, _ = _truth(folder)
+    bad_pts, bad_gene, bad_bins, bad_qc, bad_spec = [], [], [], [], []
+    for r in t.itertuples():
+        o = store.read(r.dataset)
+        sp = svc.dataset_spatial(r.dataset)
+        got = pd.DataFrame(sp["rows"])
+        if not (len(got) == len(o) and np.array_equal(got["x"].to_numpy(), o["centroid_x_um"].to_numpy(float))
+                and np.array_equal(got["y"].to_numpy(), o["centroid_y_um"].to_numpy(float))
+                and list(got["value"]) == list(o["cell_type"].fillna("(none)").astype(str))):
+            bad_pts.append(r.dataset)
+        bad_spec += plotspec.problems(sp["spec"])
+        gene = sx.PLANTED["gene"] if sx.PLANTED["gene"] in es.measured(r.dataset) else sorted(es.measured(r.dataset))[0]
+        g = svc.dataset_spatial(r.dataset, color=f"gene:{gene}")
+        if [row["value"] for row in g["rows"]] != es.genes(r.dataset, [gene])[gene].tolist():
+            bad_gene.append(r.dataset)
+        # binned: every cell in one bin; the bin's value is its cells' mean (or most common type)
+        b = svc.dataset_spatial(r.dataset, color=f"gene:{gene}", max_points=10, bins=8)
+        bt = pd.DataFrame(b["rows"])
+        x, y = o["centroid_x_um"].to_numpy(float), o["centroid_y_um"].to_numpy(float)
+        size = max(x.max() - x.min(), y.max() - y.min()) / 8
+        ix, iy = np.floor((x - x.min()) / size).astype(int), np.floor((y - y.min()) / size).astype(int)
+        v = es.genes(r.dataset, [gene])[gene].to_numpy()
+        ref = pd.DataFrame({"ix": ix, "iy": iy, "v": v}).groupby(["ix", "iy"])["v"].agg(["size", "mean"])
+        ok = int(bt["cells"].sum()) == len(o) and len(bt) == len(ref) and \
+            np.allclose(np.sort(bt["value"].to_numpy()), np.sort(ref["mean"].to_numpy()), rtol=0, atol=1e-12)
+        bc = pd.DataFrame(svc.dataset_spatial(r.dataset, max_points=10, bins=8)["rows"])
+        lab = o["cell_type"].fillna("(none)").astype(str).to_numpy()
+        modes = pd.DataFrame({"ix": ix, "iy": iy, "v": lab}).groupby(["ix", "iy"])["v"].agg(
+            lambda z: z.value_counts().index[0])
+        ok = ok and sorted(bc["value"]) == sorted(modes.tolist())
+        if not ok:
+            bad_bins.append(r.dataset)
+        q = svc.dataset_qc(r.dataset)
+        direct = xenium_qc(folder / "manifest" / "data" / "xenium" / r.dataset)
+        vals = {m["metric"]: m["value"] for m in q["metrics"]}
+        if q["qc"] != direct["qc"] or q["reasons"] != direct["reasons"] or any(
+                not (vals.get(k) == v or (v != v and vals.get(k) != vals.get(k))) for k, v in direct["metrics"].items()):
+            bad_qc.append(r.dataset)
+    res.add("the spatial view shows every cell once, at its object table position, with its cell type",
+            not bad_pts, f"{len(t) - len(bad_pts)} of {len(t)} datasets", "all")
+    res.add("colouring by a gene shows exactly the expression store's counts", not bad_gene,
+            f"{len(t) - len(bad_gene)} of {len(t)} datasets", "all")
+    res.add("binned views keep every cell, with each bin's mean value or most common type", not bad_bins,
+            f"{len(t) - len(bad_bins)} of {len(t)} datasets", "all")
+    res.add("the QC view equals Xenium QC (status, reasons, every metric)", not bad_qc,
+            f"{len(t) - len(bad_qc)} of {len(t)} datasets", "all")
+    errs = []
+    imaging = next(d["id"] for d in cat.records("dataset") if d["modality"] != "xenium")
+    for call in (lambda: svc.dataset_spatial(t.dataset.iloc[0], color="gene:NOT-A-GENE"),
+                 lambda: svc.dataset_qc(imaging), lambda: svc.dataset_genes(imaging)):
+        try:
+            call()
+            errs.append("no error")
+        except ServiceError as e:
+            errs.append(e.status)
+    res.add("a gene off the panel, and QC or genes of a non-Xenium dataset, are refused with a reason",
+            errs == [404, 404, 404], f"statuses {errs}", "404 each")
+    res.add("every spatial view is a valid plot specification", not bad_spec, "; ".join(bad_spec[:3]) or "valid",
+            "no problems")
+    return res
+
+
 CHECKS = {f.__name__: f for f in (xen01_adapter, xen02_expression_store, xen03_catalogue_checks, xen04_qc,
                                   xen05_pseudobulk, xen06_integration, xen08_release, xen10_mixed_panels,
-                                  xen11_rna_protein)}
+                                  xen11_rna_protein, xen12_gui_views)}

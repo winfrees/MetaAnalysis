@@ -1,4 +1,4 @@
-"""A demo store: the synthetic atlas with tier S3, imported, frozen, ingested, with one
+"""A demo store: the synthetic atlas with tiers S3 (snRNA-seq) and S4 (Xenium), imported, frozen, ingested, with one
 experiment run (with statistics) and one integration run. For trying the GUI, its tests and
 the manual's screenshots.
 
@@ -51,6 +51,8 @@ def build(folder, spec=None) -> dict:
         shutil.rmtree(store)
     generate(truth, spec or quick_spec())
     omics.add(truth)
+    from . import xenium
+    xenium.add(truth)
     store.mkdir(parents=True)
     shutil.copy(truth / "rrid_cache.tsv", store / "rrid_cache.tsv")
     with Catalog.open(store) as cat:

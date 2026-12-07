@@ -237,7 +237,8 @@ class CohortsVM(ViewModel):
 
 class DatasetsVM(ViewModel):
     """Datasets: a filtered list, and one dataset's metadata, files, channels, object table
-    and results; "Open in IBIF napari" (M7.4)."""
+    and results; "Open in IBIF napari" (M7.4). For Xenium datasets (E1.8): QC, and the cells
+    at their positions coloured by cell type or by a gene."""
 
     def __init__(self, service):
         super().__init__(service)
@@ -247,6 +248,36 @@ class DatasetsVM(ViewModel):
         self.rows = []
         self.current = None
         self.objects = None
+        self.qc = None
+        self.spatial = None
+        self.genes = []
+        self.color = "cell_type"
+
+    @property
+    def is_xenium(self) -> bool:
+        return bool(self.current) and (self.current.get("record") or {}).get("modality") == "xenium"
+
+    def load_qc(self):
+        self.qc = self._try(self.service.dataset_qc, self.current["id"], release=self.release) if self.is_xenium else None
+        self.changed("qc")
+        return self.qc
+
+    def find_genes(self, q=""):
+        self.genes = (self._try(self.service.dataset_genes, self.current["id"], q=q or None, limit=50) or {}).get(
+            "genes", []) if self.is_xenium else []
+        self.changed("genes")
+        return self.genes
+
+    def colour_by(self, color="cell_type", max_points=20000):
+        """`color`: an object table column, or `gene:<symbol>`."""
+        if not self.current or not (self.current.get("objects")):
+            self.spatial = None
+        else:
+            self.color = color
+            self.spatial = self._try(self.service.dataset_spatial, self.current["id"], color=color,
+                                     max_points=max_points)
+        self.changed("spatial")
+        return self.spatial
 
     def search(self, where="", cohorts=(), release=None):
         self.where, self.cohorts, self.release = where, list(cohorts), release
@@ -258,7 +289,13 @@ class DatasetsVM(ViewModel):
         self.current = self._try(self.service.dataset, dataset, release=self.release)
         self.objects = self._try(self.service.dataset_objects, dataset, limit=50) if self.current and \
             self.current.get("objects") else None
+        self.qc = self.spatial = None
+        self.genes = []
+        self.color = "cell_type"
         self.changed("current")
+        if self.is_xenium:
+            self.load_qc()
+            self.colour_by("cell_type")
         return self.current
 
     def napari_request(self) -> dict:

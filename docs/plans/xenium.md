@@ -54,13 +54,27 @@ VV-XEN-05. It provides voom and nb-ql, matched to limma and edgeR, with TMM norm
 - RNA against protein at donor level (`rna_protein`), with shared-gene libraries;
 - VV-XEN-06 and VV-XEN-11 (the latter added to this plan).
 
+**Step 5 is built** (2026-12-07): E1.8, the GUI. It adds:
+- QC and Spatial tabs for Xenium datasets in Datasets, with a colour bar for gene counts and
+  binning for large sections;
+- the service endpoints `dataset_qc`, `dataset_genes` and `dataset_spatial`, with contract
+  cases;
+- Xenium (tier S4) in the demo store;
+- VV-XEN-12.
+
+Two parts wait on IBIF napari:
+- "Open in IBIF napari" shows Xenium cells as points; the bundle's images and boundaries need
+  its Xenium reader (X1).
+- Xenium datasets show in the coverage grid like any modality. A per-dataset QC column in the
+  grid is left for later.
+
 **E1.12 waits on IBIF napari's X4.** Registering the stains and measuring them in the Xenium
 cells belongs to IBIF napari, which has not started its Xenium milestones. Its export format
 is still to be agreed (§6).
 
 **Next:**
 - E1.12, once IBIF napari's X4 export exists or its format is agreed;
-- E1.8.
+- E1.0, once real bundles or the 10x page are available.
 
 ## 0. Answers that shape this plan (2026-11-29)
 

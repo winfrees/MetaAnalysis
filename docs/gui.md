@@ -53,7 +53,7 @@ metaatlas gui --server http://127.0.0.1:8765   # … and the desktop against it
 |---|---|---|
 | Atlas | `AtlasVM` | tree with counts and filters; coverage grid |
 | Cohorts | `CohortsVM` | cohorts; draft by query or list; covariate balance |
-| Datasets | `DatasetsVM` | metadata, channels, files, objects, results; Open in IBIF napari |
+| Datasets | `DatasetsVM` | metadata, channels, files, objects, results; for Xenium, QC and a spatial view coloured by cell type or gene (E1.8); Open in IBIF napari |
 | Pipelines | `PipelinesVM` | registry, spec and contract, version diff, import (spec or `.vtea.json`) |
 | Experiment designer | `DesignerVM` | step-by-step spec, check, plan, YAML, run |
 | Runs | `RunsVM` | jobs, pipeline runs, per-dataset progress, cancel |

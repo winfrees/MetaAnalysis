@@ -65,6 +65,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-XEN-06 | Xenium | Xenium composition and concordance recover the truth | validation | A | E1 | G5 | checked |
 | VV-XEN-08 | Xenium | Data releases are tracked: re-processed and dropped runs | verification | A | E1 | G1, G6 | checked |
 | VV-XEN-11 | Xenium | RNA and protein of the same gene agree across donors | validation | B | E1 | G5 | checked |
+| VV-XEN-12 | Xenium | The GUI's Xenium views show exactly the data | verification | B | E1 | G2 | checked |
 | VV-XEN-10 | Xenium | Mixed panels give missing values, never zeros | verification | A | E1 | G4, G5 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
 | VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
@@ -78,7 +79,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | Goal | Requirements |
 |---|---|
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
-| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-UX-01 |
+| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
 | G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-PERF-02 |
 | G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10 |
@@ -998,6 +999,25 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - donors measured in only one modality are counted, not used
 
 *kind: validation; risk class B; gate E1; goals G5*
+
+## VV-XEN-12: The GUI's Xenium views show exactly the data
+
+**Requirement.** The Datasets section's QC and Spatial views (through the service) shall show each Xenium cell once at its position, its cell type or a gene's exact counts, bins that keep every cell, and the QC as computed, and refuse what a dataset does not have.
+
+**Feature.** service (dataset_qc, dataset_genes, dataset_spatial); gui.plotspec.spatial; DatasetsVM / DatasetsSection
+
+**Method.** Test: tier S4 through LocalService, against the object tables, the expression store and io.xenium.qc. The endpoints' contract cases (in-process against REST) are part of VV-GUI-04.
+
+**Acceptance criteria.**
+
+- the spatial view shows every cell once, at its object table position, with its cell type
+- colouring by a gene shows exactly the expression store's counts
+- binned views keep every cell, with each bin's mean value or most common type
+- the QC view equals Xenium QC (status, reasons, every metric)
+- a gene off the panel, and QC or genes of a non-Xenium dataset, are refused with a reason
+- every spatial view is a valid plot specification
+
+*kind: verification; risk class B; gate E1; goals G2*
 
 ## VV-XEN-10: Mixed panels give missing values, never zeros
 

@@ -629,6 +629,7 @@ built:** the adapter, panels and releases, the expression store, QC, tier S4 and
 VV-XEN-05. **Step 3 is built:** data release provenance (re-processed and dropped runs, the
 per-dataset release diff) with VV-XEN-08. **Step 4 is built:** Xenium in integration, the panel
 family as a batch key, and RNA against protein at donor level, with VV-XEN-06 and VV-XEN-11.
+**Step 5 is built:** the GUI's Xenium QC and Spatial views, with VV-XEN-12.
 
 | # | Extension | Plan | Summary |
 |---|---|---|---|
