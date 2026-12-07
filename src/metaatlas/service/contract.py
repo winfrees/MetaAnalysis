@@ -20,6 +20,8 @@ def cases(service) -> list[tuple[str, dict, str]]:
     datasets = service.datasets()
     ds = next(d["id"] for d in datasets if d["modality"] == "multiplex-if")
     xen = next(d["id"] for d in datasets if d["modality"] == "xenium")
+    sn = next(d["id"] for d in datasets if d["modality"] == "snrnaseq")
+    sel = {"release": "r1", "modality": ["snrnaseq"], "cohorts": ["REF", "AKI"]}
     exp = service.experiments()[0]
     integ = service.integrations()[0]
     pipes = service.pipelines()
@@ -50,6 +52,18 @@ def cases(service) -> list[tuple[str, dict, str]]:
         ("dataset_spatial", {"dataset": xen}, "equal"),
         ("dataset_spatial", {"dataset": xen, "color": "gene:LRP2", "max_points": 50, "bins": 10}, "equal"),
         ("dataset_spatial", {"dataset": xen, "color": "gene:NOT-A-GENE"}, "error"),
+        ("dataset_qc", {"dataset": sn}, "equal"),
+        ("dataset_embedding", {"dataset": sn, "basis": "umap", "color": "cell_type"}, "equal"),
+        ("dataset_embedding", {"dataset": sn, "color": "gene:LRP2", "max_points": 100, "bins": 12}, "equal"),
+        ("dataset_embedding", {"dataset": sn, "basis": "tsne"}, "error"),
+        ("dataset_bin", {"dataset": sn, "view": "umap", "ix": 3, "iy": 3, "bins": 12, "limit": 20}, "equal"),
+        ("dataset_bin", {"dataset": sn, "view": "nope"}, "error"),
+        ("genes", {"q": "LRP", "limit": 5}, "equal"),
+        ("dotplot", {"body": {**sel, "genes": ["LRP2", "CD68"]}}, "equal"),
+        ("dotplot", {"body": {**sel}}, "error"),
+        ("heatmap", {"body": {**sel, "genes": ["LRP2", "CD68"], "type": "PT-S1"}}, "equal"),
+        ("violin", {"body": {**sel, "gene": "LRP2", "types": ["PT-S1"], "contrast": ["AKI", "REF"]}}, "equal"),
+        ("violin", {"body": {**sel, "gene": "NOT-A-GENE"}}, "error"),
         ("pipelines", {}, "equal"),
         ("pipeline", {"ref": ref_b}, "equal"),
         ("pipeline", {"ref": "nope@1"}, "error"),

@@ -276,3 +276,88 @@ def test_xenium_tabs(demo, qtbot):
     assert "gene:LRP2" in sec.spatial_note.text()
     sec.vm.open(next(r["id"] for r in sec.vm.rows if r["modality"] == "multiplex-if"))
     assert not sec.tabs.isTabEnabled(sec._qc_index) and not sec.tabs.isTabEnabled(sec._space_index)
+
+
+# ---- single-cell views (E2) ---------------------------------------------------------------------
+
+
+def _snrna(demo):
+    return [d["id"] for d in demo.datasets() if d["modality"] == "snrnaseq"]
+
+
+@pytest.mark.req("VV-VIZ-01", "VV-VIZ-02")
+def test_single_cell_endpoints(demo):
+    sn = _snrna(demo)
+    e = demo.dataset_embedding(sn[0])
+    assert e["mode"] == "points" and set(e["bases"]) == {"umap", "pca"} and ps.problems(e["spec"]) == []
+    b = demo.dataset_embedding(sn[0], color="gene:LRP2", max_points=100, bins=12)
+    assert b["mode"].startswith("bins") and sum(r["cells"] for r in b["rows"]) == e["cells"]
+    r = b["rows"][0]
+    cells = demo.dataset_bin(sn[0], view="umap", ix=r["ix"], iy=r["iy"], bins=12, limit=10000)
+    assert cells["cells"] == r["cells"] == len(cells["rows"])
+    with pytest.raises(ServiceError):
+        demo.dataset_embedding(sn[0], basis="tsne")
+    g = demo.genes("LRP")
+    assert g[0]["symbol"] == "LRP2" and g[0]["datasets"] > 0        # measured genes first
+    sel = {"release": "r1", "modality": ["snrnaseq"], "cohorts": ["REF", "AKI"]}
+    dp = demo.dotplot({**sel, "genes": ["LRP2", "CD68"]})
+    rows = {(x["gene"], x["type"]): x for x in dp["rows"]}
+    assert rows[("LRP2", "PT-S1")]["fraction"] > 0.9 > rows[("LRP2", "MAC")]["fraction"]
+    assert max(x["scaled"] for x in dp["rows"] if x["gene"] == "LRP2") == 1.0 and rows[("LRP2", "PT-S1")]["scaled"] > 0.9
+    assert ps.problems(dp["spec"]) == []
+    integ = demo.integrations()[0]
+    dpa = demo.dotplot({**sel, "genes": ["LRP2"], "integration": {"name": integ["integration"], "run": integ["run_id"]},
+                        "depth": 2})
+    assert {"PT", "Macrophage"} <= {x["type"] for x in dpa["rows"]}
+    hm = demo.heatmap({**sel, "genes": ["LRP2", "CD68"], "type": "PT-S1"})
+    assert {x["gene"] for x in hm["rows"]} == {"LRP2", "CD68"} and ps.problems(hm["spec"]) == []
+    v = demo.violin({**sel, "gene": "LRP2", "types": ["PT-S1"], "contrast": ["AKI", "REF"]})
+    assert {b["group"] for b in v["boxes"]} == {"REF", "AKI"} and v["tests"] and v["tests"][0]["model"] == "pseudobulk-voom"
+    assert len(v["donors"]) == len({d["donor"] for d in v["donors"]}) and ps.problems(v["spec"]) == []
+    with pytest.raises(ServiceError):
+        demo.violin({**sel, "gene": "NOT-A-GENE"})
+    with pytest.raises(ServiceError):
+        demo.dotplot({**sel})
+    q = demo.dataset_qc(sn[0])
+    assert {d["metric"] for d in q["distributions"]} >= {"total_counts", "doublet_score"} and q["qc"] is None
+    for name in ("dataset_embedding", "dataset_bin"):
+        assert ENDPOINTS[name].section == "datasets"
+    for name in ("genes", "dotplot", "heatmap", "violin"):
+        assert ENDPOINTS[name].section == "genes"
+
+
+def test_genes_viewmodel(demo):
+    g = vm.GenesVM(demo)
+    g.release, g.cohorts = "r1", ["REF", "AKI"]
+    assert "LRP2" in g.search("LRP")
+    assert g.dotplot(["LRP2", "CD68"])["rows"] and g.kind == "dotplot"
+    assert g.heatmap(["LRP2"], "PT-S1")["rows"]
+    r = g.violin("LRP2", ("AKI", "REF"))
+    assert r["tests"] and g.error is None
+    g.violin("NOT-A-GENE")
+    assert g.error
+
+
+def test_single_cell_tabs_and_genes_section(demo, qtbot):
+    pytest.importorskip("PySide6")
+    from metaatlas.gui.sections import AppContext, DatasetsSection, GenesSection
+    sec = DatasetsSection(AppContext(demo, release="r1"))
+    qtbot.addWidget(sec)
+    sec.activate()
+    sec.vm.open(_snrna(demo)[0])
+    assert sec.tabs.isTabEnabled(sec._emb_index) and sec.tabs.isTabEnabled(sec._qc_index)
+    assert not sec.tabs.isTabEnabled(sec._space_index)
+    assert sec.emb_plot.spec and sec.basis.count() == 2 and sec.qc_plot.spec
+    sec.vm.show_embedding(color="gene:LRP2", max_points=50)
+    row = next(r for r in sec.vm.embedding["rows"])
+    sec._emb_picked(row, {"field": "ix"})
+    assert sec.emb_cells.rowCount() >= 1
+    gs = GenesSection(AppContext(demo, release="r1"))
+    qtbot.addWidget(gs)
+    gs.activate()
+    assert gs.cohorts.count() >= 2 and gs.integration.count() >= 2
+    gs.genes.setText("LRP2, CD68")
+    gs._dot()
+    assert gs.plot.spec and gs.vm.kind == "dotplot"
+    gs._violin()
+    assert gs.vm.kind == "violin" and gs.plot.spec

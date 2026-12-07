@@ -244,3 +244,64 @@ def spatial(rows, kind="nominal", label="cell type", title="Cells") -> dict:
     return spec(rows, title, mark={"type": "circle", "size": 8}, width=420, height=420,
                 encoding={"x": q("x", "x (µm)"), "y": q("y", "y (µm)", scale={"reverse": True}), "color": color,
                           "tooltip": tooltip})
+
+
+def embedding(rows, kind="nominal", label="cell type", basis="UMAP", title="Embedding") -> dict:
+    """Cells (or bins of cells) in an embedding's first two dimensions (E2.1)."""
+    color = q("value", label) if kind == "quantitative" else n("value", label)
+    tooltip = [{**color}] + ([q("cells", "cells")] if rows and "cells" in rows[0] else [])
+    sel = {"field": "ix", "kind": "bin"} if rows and "ix" in rows[0] else None
+    return spec(rows, title, select=sel, mark={"type": "circle", "size": 6}, width=420, height=420,
+                encoding={"x": q("x", f"{basis} 1"), "y": q("y", f"{basis} 2"), "color": color, "tooltip": tooltip})
+
+
+def dotplot(rows, title="Dot plot") -> dict:
+    """Genes × types: dot size = fraction of cells detecting the gene, colour = scaled mean (E2.2)."""
+    return spec(rows, title, select={"field": "type", "kind": "cell_type"}, mark={"type": "circle"},
+                encoding={"x": n("gene", "gene"), "y": n("type", "type"),
+                          "size": q("fraction", "fraction detected", scale={"domain": [0, 1]}),
+                          "color": q("scaled", "mean (scaled)"),
+                          "tooltip": [n("gene"), n("type"), q("fraction"), q("mean", "mean log1p CP10k"),
+                                      q("cells")]})
+
+
+def heatmap(rows, column="type", value="scaled", title="Heat map") -> dict:
+    """Genes × types (or donors): a coloured cell per pair (E2.2)."""
+    return spec(rows, title, mark={"type": "rect"},
+                encoding={"x": n(column, column), "y": n("gene", "gene"), "color": q(value, value),
+                          "tooltip": [n("gene"), n(column), q(value)]})
+
+
+def violin(v: dict, gene: str, tests=()) -> dict:
+    """A gene per type × group: the cells' quartiles as boxes (rule min–max, bar q1–q3, tick at
+    the median) and one dot per donor (its mean) on top: donors are the replicates (E2.2)."""
+    boxes = [{**b, "where": f"{b['type']} · {b['group']}"} for b in v["boxes"]]
+    donors = [{**d, "where": f"{d['type']} · {d['group']}"} for d in v["donors"]]
+    title = f"{gene}: cells (boxes) and donor means (dots)"
+    if tests:
+        title += "\npseudobulk, donors as replicates: " + "; ".join(
+            f"{t['type']}: log FC {t['estimate']:.2f}, p {t['p']:.2g}" if t.get("estimate") is not None
+            and t.get("p") is not None else f"{t['type']}: not tested" for t in tests)
+    y = "log1p CP10k"
+    return spec([], title, select={"field": "donor", "kind": "donor"}, width=520, height=320, layer=[
+        {"data": {"values": boxes}, "mark": {"type": "rule"},
+         "encoding": {"x": n("where", "type · cohort"), "y": q("min", y), "y2": {"field": "max"}}},
+        {"data": {"values": boxes}, "mark": {"type": "tick"},
+         "encoding": {"x": n("where", "type · cohort"), "y": q("q1", y), "color": n("group", "cohort")}},
+        {"data": {"values": boxes}, "mark": {"type": "tick"},
+         "encoding": {"x": n("where", "type · cohort"), "y": q("q3", y), "color": n("group", "cohort")}},
+        {"data": {"values": boxes}, "mark": {"type": "tick", "thickness": 3},
+         "encoding": {"x": n("where", "type · cohort"), "y": q("median", y), "color": n("group", "cohort")}},
+        {"data": {"values": donors}, "mark": {"type": "point", "filled": True},
+         "encoding": {"x": n("where", "type · cohort"), "y": q("mean", y), "color": n("group", "cohort"),
+                      "tooltip": [n("donor"), q("mean"), q("cells")]}}])
+
+
+def histogram(d: dict) -> dict:
+    """One QC metric's histogram, with the median ± 3 MAD bounds as rules (E2.3)."""
+    rows = [{"mid": (h["from"] + h["to"]) / 2, "cells": h["cells"]} for h in d["histogram"]]
+    return spec(rows, f"{d['metric']}: {d['outside_3mad']} of {d['cells']} cells outside median ± 3 MAD",
+                width=380, height=220, layer=[
+                    {"mark": {"type": "bar"}, "encoding": {"x": q("mid", d["metric"]), "y": q("cells", "cells")}},
+                    {"data": {"values": [{"v": d["low"]}, {"v": d["high"]}]}, "mark": {"type": "rule", "strokeDash": [4, 4]},
+                     "encoding": {"x": q("v")}}])

@@ -76,6 +76,9 @@ class _Colors:
                 if v not in dom:
                     dom = [*dom, v]
             rng = scale.get("range") or GROUP_COLORS
+            if not scale.get("range") and len(dom) > len(GROUP_COLORS):     # many categories: tab20
+                import matplotlib
+                rng = [matplotlib.colors.to_hex(c) for c in matplotlib.colormaps["tab20"].colors]
             self.map = {v: rng[i % len(rng)] for i, v in enumerate(dom)}
         elif self.field:
             import matplotlib
@@ -150,9 +153,18 @@ def draw(spec: dict, fig) -> Drawn:
                 for x, y, r in pts:
                     ax.annotate(str(r.get(tf, "")), (x, y), fontsize=8)
                 continue
-            marker = "|" if mt == "tick" else "o"
-            art = ax.scatter(xs, ys, c=[colors.of(r) for r in prow], s=mopt.get("size", 36) if mt != "tick" else 120,
-                             marker=marker,
+            # a tick across a nominal x axis is horizontal (a box's quartiles), else vertical
+            marker = ("_" if ex and ex.get("type") in ("nominal", "ordinal") else "|") if mt == "tick" else "o"
+            es_ = enc.get("size")
+            if es_ and es_.get("field") and mt != "tick":       # dot size from a value (e.g. a dot plot's fraction)
+                sv = np.array([r.get(es_["field"]) if r.get(es_["field"]) is not None else np.nan for r in prow], float)
+                dom = (es_.get("scale") or {}).get("domain") or [np.nanmin(sv), np.nanmax(sv)]
+                span = (dom[1] - dom[0]) or 1.0
+                sizes = 8 + 180 * np.clip((np.nan_to_num(sv, nan=dom[0]) - dom[0]) / span, 0, 1)
+            else:
+                sizes = mopt.get("size", 36) if mt != "tick" else (60 * mopt.get("thickness", 1) + 140)
+            art = ax.scatter(xs, ys, c=[colors.of(r) for r in prow], s=sizes, marker=marker,
+                             linewidths=mopt.get("thickness", 1.5) if mt == "tick" else None,
                              picker=True, pickradius=5, zorder=3, edgecolors="none" if mt != "tick" else None)
             drawn.hits.append((art, prow))
         elif mt == "bar":

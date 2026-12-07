@@ -250,21 +250,63 @@ class DatasetsVM(ViewModel):
         self.objects = None
         self.qc = None
         self.spatial = None
+        self.embedding = None
         self.genes = []
         self.color = "cell_type"
+        self.basis = None
+
+    COUNT_MODALITIES = ("xenium", "snrnaseq", "scrnaseq", "visium")
 
     @property
     def is_xenium(self) -> bool:
         return bool(self.current) and (self.current.get("record") or {}).get("modality") == "xenium"
 
+    @property
+    def has_counts(self) -> bool:
+        return bool(self.current) and (self.current.get("record") or {}).get("modality") in self.COUNT_MODALITIES
+
+    def _quiet(self, fn, *a, **kw):
+        """A call whose 'not available' (404) answer is normal: None, without an error shown."""
+        from ..service import ServiceError
+        try:
+            return fn(*a, **kw)
+        except ServiceError as e:
+            if e.status == 404:
+                return None
+            self.error = str(e)
+            self.changed("error")
+            return None
+
     def load_qc(self):
-        self.qc = self._try(self.service.dataset_qc, self.current["id"], release=self.release) if self.is_xenium else None
+        self.qc = self._quiet(self.service.dataset_qc, self.current["id"], release=self.release) \
+            if self.has_counts else None
         self.changed("qc")
         return self.qc
 
+    def show_embedding(self, basis=None, color=None, max_points=50000):
+        """The dataset's embedding (E2.1), coloured by a column or `gene:<symbol>`."""
+        if not self.has_counts:
+            self.embedding = None
+        else:
+            self.basis = basis or self.basis or "umap"
+            self.color = color or self.color
+            self.embedding = self._try(self.service.dataset_embedding, self.current["id"], basis=self.basis,
+                                       color=self.color, max_points=max_points) if basis or color else \
+                self._quiet(self.service.dataset_embedding, self.current["id"], basis=self.basis, color=self.color,
+                            max_points=max_points)
+            if self.embedding is None and basis is None and color is None:
+                self.basis = None
+        self.changed("embedding")
+        return self.embedding
+
+    def bin_cells(self, ix, iy, bins=200):
+        """The cells behind a clicked bin of the embedding (drill-down)."""
+        return self._try(self.service.dataset_bin, self.current["id"], view=self.basis or "umap", ix=ix, iy=iy,
+                         bins=bins)
+
     def find_genes(self, q=""):
         self.genes = (self._try(self.service.dataset_genes, self.current["id"], q=q or None, limit=50) or {}).get(
-            "genes", []) if self.is_xenium else []
+            "genes", []) if self.has_counts else []
         self.changed("genes")
         return self.genes
 
@@ -289,12 +331,15 @@ class DatasetsVM(ViewModel):
         self.current = self._try(self.service.dataset, dataset, release=self.release)
         self.objects = self._try(self.service.dataset_objects, dataset, limit=50) if self.current and \
             self.current.get("objects") else None
-        self.qc = self.spatial = None
+        self.qc = self.spatial = self.embedding = None
         self.genes = []
         self.color = "cell_type"
+        self.basis = None
         self.changed("current")
-        if self.is_xenium:
+        if self.has_counts:
             self.load_qc()
+            self.show_embedding()
+        if self.is_xenium:
             self.colour_by("cell_type")
         return self.current
 
@@ -312,6 +357,58 @@ class DatasetsVM(ViewModel):
                 "workspace": (obj.get("napari") or {}).get("workspace") if isinstance(obj.get("napari"), dict) else obj.get("napari"),
                 "labels": obj.get("labels") or {}, "voxel_um": voxel,
                 "channels": [c["name"] for c in self.current["channels"]]}
+
+
+# ---- Genes (E2) ------------------------------------------------------------------------------
+
+
+class GenesVM(ViewModel):
+    """Genes across datasets (E2.2): a dot plot, a heat map (per type, or per donor within a
+    type) and a donor-aware violin with its pseudobulk test, over a selection of datasets;
+    types are the datasets' labels or atlas types through an integration run."""
+
+    def __init__(self, service):
+        super().__init__(service)
+        self.release = None
+        self.cohorts = []
+        self.modality = ["snrnaseq"]
+        self.integration = None          # {"name", "run"} or None
+        self.depth = None
+        self.types = []
+        self.suggestions = []
+        self.result = None
+        self.kind = None
+
+    def body(self, **extra) -> dict:
+        b = {"release": self.release, "modality": self.modality or None, "cohorts": self.cohorts or None}
+        if self.integration:
+            b.update(integration=self.integration, depth=self.depth)
+        if self.types:
+            b["types"] = self.types
+        return {k: v for k, v in {**b, **extra}.items() if v is not None}
+
+    def search(self, q):
+        self.suggestions = [g["symbol"] for g in (self._try(self.service.genes, q, limit=20) or [])] if q else []
+        self.changed("suggestions")
+        return self.suggestions
+
+    def dotplot(self, genes):
+        self.kind = "dotplot"
+        self.result = self._try(self.service.dotplot, self.body(genes=list(genes)))
+        self.changed("result")
+        return self.result
+
+    def heatmap(self, genes, type_=None):
+        self.kind = "heatmap"
+        self.result = self._try(self.service.heatmap, self.body(genes=list(genes), type=type_ or None))
+        self.changed("result")
+        return self.result
+
+    def violin(self, gene, contrast=None):
+        self.kind = "violin"
+        self.result = self._try(self.service.violin, self.body(gene=gene, contrast=list(contrast) if contrast else None))
+        self.changed("result")
+        return self.result
 
 
 # ---- Pipelines -----------------------------------------------------------------------------

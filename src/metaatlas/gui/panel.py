@@ -44,6 +44,8 @@ SECTIONS = (
             "(sex, age, site)"),
     Section("datasets", "Datasets", "A dataset's metadata, files and checksums, channels and markers, object table "
             "and results; open it in IBIF napari"),
+    Section("genes", "Genes", "Genes across datasets: dot plot and heat map of marker genes, and a gene per type and "
+            "cohort with one point per donor and its pseudobulk test"),
     Section("pipelines", "Pipelines", "The pipeline registry: versions, specs and input contracts, differences "
             "between versions; import from IBIF napari or vtea-core"),
     Section("designer", "Experiment designer", "Design a comparison experiment step by step, see the plan (datasets, "

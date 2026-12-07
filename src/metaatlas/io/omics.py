@@ -104,8 +104,15 @@ def _from_anndata(adata, options, objects, prefix):
                 else list(map(str, adata.var_names))
             feats = pd.DataFrame({"id": list(map(str, adata.var_names)), "name": names,
                                   "type": ["Gene Expression"] * len(names)})
+            emb = {}
+            for key in getattr(adata, "obsm", {}).keys():          # embeddings for the views (E2.1)
+                if key == "spatial":
+                    continue
+                arr = np.asarray(adata.obsm[key])
+                if arr.ndim == 2 and arr.shape[0] == adata.n_obs and arr.shape[1] >= 2 and arr.dtype.kind in "fiu":
+                    emb[key[2:] if key.startswith("X_") else key] = arr[:, : min(arr.shape[1], 50)].astype(np.float32)
             raw.expression = {"matrix": m, "features": feats, "cell_ids": list(frame["obs_name"]),
-                              "meta": {"layer": layer or "X"}}
+                              "meta": {"layer": layer or "X"}, "embeddings": emb}
             if m.nnz and not np.all(np.mod(m.data[: min(m.nnz, 10000)], 1) == 0):
                 notes.append(f"{layer or 'X'} holds non-integer values: stored as they are, but they are not counts "
                              "(give counts_layer=… for raw counts)")
@@ -114,7 +121,7 @@ def _from_anndata(adata, options, objects, prefix):
 
 class AnnDataAdapter:
     name = "anndata"
-    version = "3"       # 2: cell_type_source names the obs column; 3: counts to the expression store
+    version = "4"       # 2: cell_type_source names the obs column; 3: counts to the expression store; 4: embeddings
 
     def detect(self, path: Path) -> bool:
         return path.is_file() and path.suffix.lower() == ".h5ad"
@@ -126,7 +133,7 @@ class AnnDataAdapter:
 
 class SpatialDataAdapter:
     name = "spatialdata"
-    version = "3"
+    version = "4"
 
     def detect(self, path: Path) -> bool:
         return path.is_dir() and (path / "tables").is_dir() and (path / "zarr.json").exists() \

@@ -14,9 +14,28 @@ statistics guard-rails of the atlas:
 - cells are shown, but groups are compared per donor;
 - spots are mixtures, so cell types come from deconvolution, stated as such.
 
-**Status:** a plan, with the requester's first answer recorded (deconvolution, 2026-11-29).
-It is proposed as extension **E2**, after M7, and shares the expression store with E1
-(Xenium).
+**Status:** in progress (extension **E2**, after M7). It shares the expression store with E1
+(Xenium). The requester's answers are recorded in §0 (2026-11-29).
+
+**Step 1 is built** (2026-12-07): the single-cell views. It covers:
+- E2.1: embeddings from the files' `obsm` in the expression store, and the embedding view,
+  binned above 50,000 cells, with drill-down to a bin's cells;
+- E2.2: gene search, dot plot, heat map (per type, or per donor within a type), and the
+  donor-aware violin with its pseudobulk test;
+- E2.3: single-cell QC histograms with median ± 3 MAD bounds;
+- a new Genes section, Embedding and QC tabs in Datasets, and tier S3 with a planted UMAP,
+  PCA and doublet score;
+- VV-VIZ-01, 02, 06 and 07.
+
+The violin is drawn as a box with donor dots, because the plot subset has no density
+transform; a web client can draw true violins from the same data. The curator-set QC
+thresholds of E2.3 are replaced for now by median ± 3 MAD; thresholds stored in the catalogue
+come later.
+
+**Next:**
+1. Visium: E2.4, E2.7 and E2.8.
+2. Deconvolution: E2.10 and E2.5.
+3. Spatial statistics: E2.6.
 
 ## 0. Answer that shapes this plan (2026-11-29)
 

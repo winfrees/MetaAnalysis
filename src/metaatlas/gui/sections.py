@@ -291,8 +291,27 @@ class DatasetsSection(Section):
         # Xenium (E1.8): QC and the cells in space
         self.qc_state = QLabel()
         self.qc_table = RecordsTable(["metric", "value", "limit", "passed"])
+        self.qc_table.row_selected.connect(self._qc_histogram)
+        self.qc_plot = PlotView(size=(5.0, 2.6))          # single-cell QC: the metric's histogram (E2.3)
         qc_page = QWidget()
-        _vbox(qc_page, self.qc_state, self.qc_table, margins=0)
+        _vbox(qc_page, self.qc_state, self.qc_table, self.qc_plot, margins=0)
+        # single-cell embedding (E2.1)
+        self.basis = QComboBox()
+        self.basis.activated.connect(lambda i: self.vm.show_embedding(basis=self.basis.itemText(i)))
+        self.emb_gene = QLineEdit()
+        self.emb_gene.setPlaceholderText("a gene, e.g. LRP2")
+        self.emb_gene.returnPressed.connect(lambda: self.emb_gene.text().strip() and self.vm.show_embedding(
+            color=f"gene:{self.emb_gene.text().strip()}"))
+        self.emb_plot = PlotView(size=(5.5, 5.0))
+        self.emb_plot.picked.connect(self._emb_picked)
+        self.emb_note = QLabel()
+        self.emb_cells = RecordsTable(["id", "cell_type", "x", "y"])
+        emb_page = QWidget()
+        _vbox(emb_page, hbox(QLabel("Embedding"), self.basis,
+                             button("Cell type", "Colour the cells by cell type",
+                                    lambda: self.vm.show_embedding(color="cell_type")),
+                             QLabel("or gene"), self.emb_gene, stretch=False),
+              self.emb_plot, self.emb_note, self.emb_cells, margins=0)
         self.gene = QLineEdit()
         self.gene.setPlaceholderText("a gene on this dataset's panel, e.g. LRP2")
         self.gene.textEdited.connect(lambda t: self.vm.find_genes(t) if len(t) >= 2 else None)
@@ -311,9 +330,10 @@ class DatasetsSection(Section):
         tabs = QTabWidget()
         self.tabs = tabs
         for w, name in ((self.meta, "Metadata"), (self.channels, "Channels"), (self.files, "Files"),
-                        (self.types, "Objects"), (self.results, "Results"), (qc_page, "QC"), (space_page, "Spatial")):
+                        (self.types, "Objects"), (self.results, "Results"), (qc_page, "QC"), (space_page, "Spatial"),
+                        (emb_page, "Embedding")):
             tabs.addTab(w, name)
-        self._qc_index, self._space_index = tabs.count() - 2, tabs.count() - 1
+        self._qc_index, self._space_index, self._emb_index = tabs.count() - 3, tabs.count() - 2, tabs.count() - 1
         self.title = QLabel()
         right = QWidget()
         _vbox(right, self.title, tabs, self.napari, margins=0)
@@ -337,7 +357,7 @@ class DatasetsSection(Section):
 
     def _changed(self, what):
         self.report(self.vm)
-        if what in ("qc", "genes", "spatial"):
+        if what in ("qc", "genes", "spatial", "embedding"):
             self._xenium_changed(what)
             return
         if what == "rows":
@@ -351,22 +371,56 @@ class DatasetsSection(Section):
             self.files.set_rows(c["files"])
             self.types.set_rows((self.vm.objects or {}).get("cell_types", []))
             self.results.set_rows(c["results"])
-            for i in (self._qc_index, self._space_index):
-                self.tabs.setTabEnabled(i, self.vm.is_xenium)
+            self.tabs.setTabEnabled(self._space_index, self.vm.is_xenium)
+            self.tabs.setTabEnabled(self._qc_index, self.vm.has_counts)
+            self.tabs.setTabEnabled(self._emb_index, self.vm.has_counts)
             if not self.vm.is_xenium:
-                self.qc_table.set_rows([])
-                self.qc_state.setText("")
                 self.spatial_plot.clear()
                 self.spatial_note.setText("")
+            if not self.vm.has_counts:
+                self.qc_table.set_rows([])
+                self.qc_state.setText("")
+                self.qc_plot.clear()
+                self.emb_plot.clear()
+                self.emb_note.setText("")
             from .napari_bridge import napari_available
             self.napari.setEnabled(self.ctx.napari_viewer is not None or napari_available())
 
     def _xenium_changed(self, what):
-        if what == "qc" and self.vm.qc:
+        if what == "qc":
             q = self.vm.qc
-            self.qc_state.setText(f"<b>QC {q['qc']}</b>" + (": " + "; ".join(q["reasons"]) if q["reasons"] else "")
-                                  + f" (layout {q.get('layout')}, {(q.get('software') or {}).get('analysis_sw_version') or 'software unknown'})")
-            self.qc_table.set_rows(q["metrics"])
+            self.tabs.setTabEnabled(self._qc_index, bool(q))
+            self.qc_plot.clear()
+            if not q:
+                self.qc_table.set_rows([])
+                self.qc_state.setText("")
+            elif q.get("distributions"):                  # single-cell QC (E2.3)
+                self.qc_state.setText("<b>Cell QC</b>: per metric, its median and the cells outside median ± 3 MAD; "
+                                      "select a metric for its histogram")
+                self.qc_table.set_rows(q["metrics"])
+                first = q["distributions"][0]["metric"]
+                self.qc_plot.show_spec(q["specs"][first])
+            else:
+                self.qc_state.setText(f"<b>QC {q['qc']}</b>" + (": " + "; ".join(q["reasons"]) if q["reasons"] else "")
+                                      + f" (layout {q.get('layout')}, "
+                                      f"{(q.get('software') or {}).get('analysis_sw_version') or 'software unknown'})")
+                self.qc_table.set_rows(q["metrics"])
+        elif what == "embedding":
+            e = self.vm.embedding
+            self.tabs.setTabEnabled(self._emb_index, bool(e))
+            self.emb_cells.set_rows([])
+            if e:
+                self.basis.blockSignals(True)
+                self.basis.clear()
+                self.basis.addItems(e["bases"])
+                self.basis.setCurrentText(e["basis"])
+                self.basis.blockSignals(False)
+                self.emb_plot.show_spec(e["spec"])
+                self.emb_note.setText(f"{e['cells']} cells; {e['mode']}; coloured by {e['color']}"
+                                      + ("; click a bin for its cells" if e["mode"] != "points" else ""))
+            else:
+                self.emb_plot.clear()
+                self.emb_note.setText("")
         elif what == "genes":
             self.gene_list.clear()
             self.gene_list.addItems(self.vm.genes)
@@ -377,6 +431,19 @@ class DatasetsSection(Section):
                 self.spatial_note.setText(f"{sp['cells']} cells; {sp['mode']}; coloured by {sp['color']}")
             else:
                 self.spatial_plot.clear()
+
+    def _qc_histogram(self, row):
+        q = self.vm.qc or {}
+        if q.get("specs") and row.get("metric") in q["specs"]:
+            self.qc_plot.show_spec(q["specs"][row["metric"]])
+
+    def _emb_picked(self, row, select):
+        if "ix" in row and self.vm.embedding:
+            b = self.vm.bin_cells(row["ix"], row["iy"])
+            if b:
+                self.emb_cells.set_rows(b["rows"])
+                self.status_line.info(f"{b['cells']} cell(s) in this bin" + (f"; the first {len(b['rows'])} listed"
+                                                                           if b["cells"] > len(b["rows"]) else ""))
 
     def _colour_gene(self, gene=None):
         gene = (gene or self.gene.text()).strip()
@@ -403,6 +470,126 @@ class DatasetsSection(Section):
                 objects = None
         added = open_dataset(viewer, self.vm.napari_request(), objects=objects)
         self.status_line.info("opened in napari: " + (", ".join(added) or "nothing to show"))
+
+
+# ---- Genes (E2) ----------------------------------------------------------------------------
+
+
+class GenesSection(Section):
+    """Genes across datasets: dot plot, heat map and a donor-aware violin with its pseudobulk test."""
+
+    key = "genes"
+    MODALITIES = ("snrnaseq", "scrnaseq", "xenium")
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self.vm = vm.GenesVM(ctx.service)
+        self.cohorts = CheckList()
+        self.modalities = CheckList()
+        self.modalities.set_items(self.MODALITIES, checked=("snrnaseq",))
+        self.integration = QComboBox()
+        self.integration.setToolTip("Types: the datasets' own labels, or atlas types through an integration run")
+        self.depth = QSpinBox()
+        self.depth.setRange(1, 10)
+        self.depth.setValue(2)
+        self.depth.setToolTip("The atlas hierarchy's level (with an integration run)")
+        self.genes = QLineEdit()
+        self.genes.setPlaceholderText("genes, separated by commas, e.g. LRP2, NPHS1, CD68")
+        self.genes.textEdited.connect(self._suggest)
+        self.suggest = QComboBox()
+        self.suggest.activated.connect(self._add_suggestion)
+        self.type_ = QLineEdit()
+        self.type_.setPlaceholderText("heat map per donor: one type (empty: all types)")
+        self.contrast_a, self.contrast_b = QComboBox(), QComboBox()
+        self.plot = PlotView(size=(7.0, 4.6))
+        self.notes = QLabel()
+        self.notes.setWordWrap(True)
+        self.tests = RecordsTable(["type", "estimate", "p", "n_units", "warnings"])
+        left = QWidget()
+        _vbox(left, QLabel("Cohorts (each donor's group)"), self.cohorts, QLabel("Modalities"), self.modalities,
+              QLabel("Types"), self.integration, hbox(QLabel("Depth"), self.depth, stretch=False), margins=0)
+        right = QWidget()
+        _vbox(right, hbox(self.genes, self.suggest, stretch=False),
+              hbox(button("Dot plot", "Fraction of cells detecting each gene, and its mean, per type", self._dot),
+                   button("Heat map", "Mean expression per type, or per donor within one type", self._heat),
+                   self.type_, stretch=False),
+              hbox(button("Violin", "The first gene per type and cohort: cells as boxes, one dot per donor, and the "
+                                    "pseudobulk test of the two cohorts", self._violin),
+                   QLabel("compare"), self.contrast_a, QLabel("with"), self.contrast_b, stretch=False),
+              self.plot, self.notes, self.tests, margins=0)
+        split = QSplitter(Qt.Horizontal)
+        split.addWidget(left)
+        split.addWidget(right)
+        split.setSizes([260, 820])
+        _vbox(self, split, self.status_line)
+        self.vm.subscribe(self._changed)
+
+    def activate(self, **kw):
+        if not self.cohorts.count():
+            names = [c["id"] for c in (self.ctx.service.cohorts() or [])]
+            self.cohorts.set_items(names, checked=names)
+            for cb in (self.contrast_a, self.contrast_b):
+                cb.clear()
+                cb.addItems(names)
+            ref = "REF" if "REF" in names else (names[0] if names else "")
+            self.contrast_b.setCurrentText(ref)
+            self.contrast_a.setCurrentText(next((c for c in names if c != ref), ref))
+            self.integration.clear()
+            self.integration.addItem("the datasets' labels", None)
+            for r in self.ctx.service.integrations() or []:
+                self.integration.addItem(f"{r['integration']} ({r['run_id']})",
+                                         {"name": r["integration"], "run": r["run_id"]})
+
+    def _sync(self):
+        self.vm.release = self.ctx.release
+        self.vm.cohorts = self.cohorts.checked()
+        self.vm.modality = self.modalities.checked()
+        self.vm.integration = self.integration.currentData()
+        self.vm.depth = self.depth.value() if self.vm.integration else None
+
+    def _gene_list(self):
+        return [g.strip() for g in self.genes.text().replace(";", ",").split(",") if g.strip()]
+
+    def _suggest(self, text):
+        last = text.split(",")[-1].strip()
+        if len(last) >= 2:
+            self.vm.search(last)
+
+    def _add_suggestion(self, i):
+        parts = [p.strip() for p in self.genes.text().split(",")][:-1] + [self.suggest.itemText(i)]
+        self.genes.setText(", ".join(p for p in parts if p))
+
+    def _dot(self):
+        self._sync()
+        self.vm.dotplot(self._gene_list())
+
+    def _heat(self):
+        self._sync()
+        self.vm.heatmap(self._gene_list(), self.type_.text().strip() or None)
+
+    def _violin(self):
+        self._sync()
+        genes = self._gene_list()
+        if not genes:
+            self.status_line.fail("give a gene")
+            return
+        a, b = self.contrast_a.currentText(), self.contrast_b.currentText()
+        self.vm.violin(genes[0], (a, b) if a and b and a != b else None)
+
+    def _changed(self, what):
+        self.report(self.vm)
+        if what == "suggestions":
+            self.suggest.clear()
+            self.suggest.addItems(self.vm.suggestions)
+        elif what == "result":
+            r = self.vm.result
+            if not r:
+                return
+            self.plot.show_spec(r["spec"])
+            self.ctx.last_plot = r["spec"]
+            self.notes.setText("; ".join(r.get("notes") or []))
+            self.tests.set_rows(r.get("tests") or [])
+            self.status_line.info(f"{self.vm.kind}: {len(r.get('rows') or r.get('boxes') or [])} row(s)")
 
 
 # ---- Pipelines ---------------------------------------------------------------------------
@@ -1071,5 +1258,5 @@ class ExportSection(Section):
                 self.status_line.fail(str(e))
 
 
-SECTION_CLASSES = {c.key: c for c in (AtlasSection, CohortsSection, DatasetsSection, PipelinesSection, DesignerSection,
-                                      RunsSection, ResultsSection, IntegrationSection, ExportSection)}
+SECTION_CLASSES = {c.key: c for c in (AtlasSection, CohortsSection, DatasetsSection, GenesSection, PipelinesSection,
+                                      DesignerSection, RunsSection, ResultsSection, IntegrationSection, ExportSection)}

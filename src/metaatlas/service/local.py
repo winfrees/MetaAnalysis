@@ -13,6 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from .. import __version__
@@ -231,9 +232,13 @@ class LocalService:
 
     @endpoint("GET", "/datasets/{dataset}/qc", "datasets")
     def dataset_qc(self, dataset: str, release: str | None = None) -> dict:
-        """A Xenium dataset's QC: the metrics, their limits, passed or failed with the reasons, and the bundle summary."""
+        """A dataset's QC. Xenium: the metrics, their limits, passed or failed with the reasons, and the bundle summary. Single-cell: each QC column's histogram, median and cells outside median ± 3 MAD."""
         from ..io import AdapterError
         from ..io.xenium import DEFAULT_LIMITS, qc
+        rel = self._release(release)
+        if not any(f["dataset"] == dataset and f.get("format") == "xenium"
+                   for f in self.catalog.records("file", release=rel)):
+            return self._cell_qc(dataset, rel)
         path, f = self._xenium_bundle(dataset, release)
         try:
             q = qc(path)
@@ -257,6 +262,23 @@ class LocalService:
                          "layout": q.get("layout"), "software": q.get("software"),
                          "pixel_size_um": q.get("pixel_size_um"), "summary": f.get("xenium")})
 
+    def _cell_qc(self, dataset, rel):
+        """QC of a single-cell dataset: each QC column's histogram, median and cells outside
+        median ± 3 MAD (E2.3)."""
+        from .. import views
+        from ..gui import plotspec
+        if not any(d["id"] == dataset for d in self.catalog.records("dataset", release=rel)):
+            raise ServiceError(f"no dataset {dataset!r}", 404)
+        t = self._objects(dataset)
+        dist = views.qc_distributions(t)
+        if not dist:
+            raise ServiceError(f"{dataset} has no QC columns (Xenium bundles or single-cell QC metrics)", 404)
+        return jsonable({"dataset": dataset, "kind": "cells", "qc": None, "reasons": [], "distributions": dist,
+                         "metrics": [{"metric": d["metric"], "value": d["median"],
+                                      "limit": f"median; {d['outside_3mad']} cells outside 3 MAD", "passed": None}
+                                     for d in dist],
+                         "specs": {d["metric"]: plotspec.histogram(d) for d in dist}})
+
     def _expression(self):
         from ..expression import ExpressionStore
         if not self.catalog.store_dir:
@@ -276,24 +298,20 @@ class LocalService:
                                                                      and not g.lower().startswith(ql)]
         return {"dataset": dataset, "total": len(es.measured(dataset)), "genes": genes[:max(1, min(int(limit), 1000))]}
 
-    @endpoint("GET", "/datasets/{dataset}/spatial", "datasets")
-    def dataset_spatial(self, dataset: str, color: str = "cell_type", max_points: int = 20000,
-                        bins: int = 120) -> dict:
-        """Cells at their positions (µm), coloured by an object table column (default the cell type) or by a gene's counts (`gene:LRP2`). Above `max_points` cells the cells are binned on a square grid: each bin gives its cells and the mean value (or the most common type). Includes the plot specification."""
-        import numpy as np
-
-        from ..gui import plotspec
+    def _objects(self, dataset):
         from ..io import AdapterError
         from ..objects import ObjectStore
         if not self.catalog.store_dir:
             raise ServiceError("this catalogue has no store folder for object tables")
         try:
-            t = ObjectStore.of(self.catalog).read(dataset)
+            return ObjectStore.of(self.catalog).read(dataset)
         except AdapterError as e:
             raise ServiceError(str(e), 404) from e
-        if not {"centroid_x_um", "centroid_y_um"} <= set(t.columns) or t["centroid_x_um"].isna().all():
-            raise ServiceError(f"{dataset}: the object table has no positions", 404)
-        x, y = t["centroid_x_um"].to_numpy(float), t["centroid_y_um"].to_numpy(float)
+
+    def _colour(self, dataset, t, color):
+        """(values, kind, label) per object for `color`: an object table column, or `gene:<symbol>`
+        (counts from the expression store, never 0 for a gene off the dataset's panel)."""
+        import numpy as np
         if color.startswith("gene:"):
             gene = color[5:]
             es = self._expression()
@@ -301,47 +319,204 @@ class LocalService:
                 raise ServiceError(f"{dataset} has no counts in the expression store", 404)
             if gene not in es.measured(dataset):
                 raise ServiceError(f"{dataset} does not measure {gene!r} (not on its panel)", 404)
-            ids = [str(c) for c in es.cell_ids(dataset)]
-            obj_ids = t["cells: cell_id"].astype(str).tolist() if "cells: cell_id" in t.columns else ids
-            if obj_ids != ids:
+            if len(es.cell_ids(dataset)) != len(t):
                 raise ServiceError(f"{dataset}: the object table and the expression store disagree on the cells; "
                                    "ingest it again", 409)
-            v, kind, label = es.genes(dataset, [gene])[gene].to_numpy(float), "quantitative", f"{gene} counts"
-        else:
-            if color not in t.columns:
-                raise ServiceError(f"{dataset}: the object table has no column {color!r}", 404)
-            col = t[color]
-            if col.dtype.kind in "biuf":
-                v, kind = col.to_numpy(float), "quantitative"
-            else:
-                v, kind = col.fillna("(none)").astype(str).to_numpy(), "nominal"
-            label = color
-        n = len(t)
-        ok = np.isfinite(x) & np.isfinite(y)
-        if n <= max(1, int(max_points)):
-            rows = [{"x": float(a), "y": float(b), "value": (float(c) if kind == "quantitative" else c)}
-                    for a, b, c in zip(x[ok], y[ok], v[ok], strict=True)]
-            mode = "points"
-        else:
-            nb = max(2, min(int(bins), 1000))
-            x0, x1, y0, y1 = x[ok].min(), x[ok].max(), y[ok].min(), y[ok].max()
-            size = max(x1 - x0, y1 - y0) / nb or 1.0
-            ix, iy = np.floor((x[ok] - x0) / size).astype(int), np.floor((y[ok] - y0) / size).astype(int)
-            frame = pd.DataFrame({"ix": ix, "iy": iy, "v": v[ok]})
-            if kind == "quantitative":
-                g = frame.groupby(["ix", "iy"])["v"].agg(["size", "mean"]).reset_index()
-                vals = g["mean"].to_numpy(float)
-            else:
-                g = frame.groupby(["ix", "iy"])["v"].agg(["size", lambda s: s.value_counts().index[0]]).reset_index()
-                g.columns = ["ix", "iy", "size", "mode"]
-                vals = g["mode"].to_numpy()
-            rows = [{"x": float(x0 + (a + 0.5) * size), "y": float(y0 + (b + 0.5) * size), "cells": int(c),
-                     "value": (float(val) if kind == "quantitative" else val)}
-                    for a, b, c, val in zip(g["ix"], g["iy"], g["size"], vals, strict=True)]
-            mode = f"bins of {size:.1f} µm"
+            return es.genes(dataset, [gene])[gene].to_numpy(float), "quantitative", f"{gene} counts"
+        if color not in t.columns:
+            raise ServiceError(f"{dataset}: the object table has no column {color!r}", 404)
+        col = t[color]
+        if col.dtype.kind in "biuf":
+            return col.to_numpy(float), "quantitative", color
+        return np.asarray(col.fillna("(none)").astype(str)), "nominal", color
+
+    @endpoint("GET", "/datasets/{dataset}/spatial", "datasets")
+    def dataset_spatial(self, dataset: str, color: str = "cell_type", max_points: int = 20000,
+                        bins: int = 120) -> dict:
+        """Cells at their positions (µm), coloured by an object table column (default the cell type) or by a gene's counts (`gene:LRP2`). Above `max_points` cells the cells are binned on a square grid: each bin gives its cells and the mean value (or the most common type). Includes the plot specification."""
+        from .. import views
+        from ..gui import plotspec
+        t = self._objects(dataset)
+        if not {"centroid_x_um", "centroid_y_um"} <= set(t.columns) or t["centroid_x_um"].isna().all():
+            raise ServiceError(f"{dataset}: the object table has no positions", 404)
+        v, kind, label = self._colour(dataset, t, color)
+        rows, mode, _ = views.points_or_bins(t["centroid_x_um"], t["centroid_y_um"], v, kind, max_points, bins)
+        if mode != "points":
+            mode += " µm"
         spec = plotspec.spatial(rows, kind, label, f"{dataset}: {label}" + ("" if mode == "points" else f" ({mode})"))
-        return jsonable({"dataset": dataset, "color": color, "kind": kind, "mode": mode, "cells": int(n),
+        return jsonable({"dataset": dataset, "color": color, "kind": kind, "mode": mode, "cells": int(len(t)),
                          "rows": rows, "spec": spec})
+
+    # ---- single-cell views (E2) -------------------------------------------------------------
+
+    @endpoint("GET", "/datasets/{dataset}/embedding", "datasets")
+    def dataset_embedding(self, dataset: str, basis: str = "umap", color: str = "cell_type", max_points: int = 50000,
+                          bins: int = 200) -> dict:
+        """A dataset's embedding from its file (UMAP, PCA … the first two dimensions), coloured by an object table column or a gene's counts (`gene:LRP2`). Above `max_points` cells it is binned: each bin gives its cells and mean value or most common label (`/datasets/{dataset}/bin` lists a bin's cells). Includes the plot specification."""
+        from .. import views
+        from ..gui import plotspec
+        es = self._expression()
+        if not es.has(dataset):
+            raise ServiceError(f"{dataset} has no counts or embeddings in the expression store", 404)
+        if basis not in es.embeddings(dataset):
+            raise ServiceError(f"{dataset} has no embedding {basis!r} (it has: "
+                               f"{', '.join(es.embeddings(dataset)) or 'none'})", 404)
+        t = self._objects(dataset)
+        e = es.embedding(dataset, basis)
+        v, kind, label = self._colour(dataset, t, color)
+        rows, mode, _ = views.points_or_bins(e[:, 0], e[:, 1], v, kind, max_points, bins)
+        spec = plotspec.embedding(rows, kind, label, basis.upper(), f"{dataset}: {basis.upper()}, {label}"
+                                  + ("" if mode == "points" else f" ({mode})"))
+        return jsonable({"dataset": dataset, "basis": basis, "bases": es.embeddings(dataset), "color": color,
+                         "kind": kind, "mode": mode, "cells": int(len(t)), "rows": rows, "spec": spec})
+
+    @endpoint("GET", "/datasets/{dataset}/bin", "datasets")
+    def dataset_bin(self, dataset: str, view: str = "umap", ix: int = 0, iy: int = 0, bins: int = 200,
+                    limit: int = 500) -> dict:
+        """The cells in one bin of a binned view (`view`: an embedding's name, or `spatial`), with the same grid: their ids, types and positions (at most `limit` listed, all counted)."""
+        from .. import views
+        t = self._objects(dataset)
+        if view == "spatial":
+            x, y = t["centroid_x_um"].to_numpy(float), t["centroid_y_um"].to_numpy(float)
+        else:
+            es = self._expression()
+            if not es.has(dataset) or view not in es.embeddings(dataset):
+                raise ServiceError(f"{dataset} has no embedding {view!r}", 404)
+            e = es.embedding(dataset, view)
+            x, y = e[:, 0], e[:, 1]
+        idx = views.bin_members(x, y, int(ix), int(iy), int(bins))
+        idcol = next((c for c in t.columns if c.endswith(": cell_id") or c.endswith(": obs_name")), None)
+        lim = max(1, min(int(limit), 10000))
+        rows = [{"row": int(i), "id": str(t[idcol].iat[i]) if idcol else str(int(i)),
+                 "cell_type": None if "cell_type" not in t.columns or pd.isna(t["cell_type"].iat[i])
+                 else str(t["cell_type"].iat[i]), "x": float(x[i]), "y": float(y[i])} for i in idx[:lim]]
+        return jsonable({"dataset": dataset, "view": view, "ix": int(ix), "iy": int(iy), "cells": int(len(idx)),
+                         "rows": rows})
+
+    @endpoint("GET", "/genes", "genes")
+    def genes(self, q: str, limit: int = 20) -> list[dict]:
+        """Gene search: approved HGNC symbols starting with `q` (then containing it), with how many datasets in the store measure each."""
+        terms = self._onto.terms("HGNC") or {}
+        ql = q.strip().lower()
+        if not ql:
+            return []
+        lab = sorted((t.label, t.id) for t in terms.values() if not t.obsolete)
+        hits = [x for x in lab if x[0].lower().startswith(ql)] + [x for x in lab if ql in x[0].lower()
+                                                                  and not x[0].lower().startswith(ql)]
+        measured = {}
+        if self.catalog.store_dir:
+            es = self._expression()
+            for ds in es.datasets():
+                for g in es.measured(ds):
+                    measured[g] = measured.get(g, 0) + 1
+        # genes the store measures first, then the rest, each in prefix-then-substring order
+        hits = sorted(hits, key=lambda x: measured.get(x[0], 0) == 0)[: max(1, min(int(limit), 200))]
+        return [{"symbol": s, "hgnc": i, "datasets": measured.get(s, 0)} for s, i in hits]
+
+    def _selection(self, body: dict):
+        """Datasets, groups and the type mapping of a views request."""
+        from .. import views
+        from ..catalog.query import QueryError
+        rel = self._release(body.get("release"))
+        try:
+            view = self.catalog.datasets(where=body.get("where"), cohorts=body.get("cohorts") or None, release=rel)
+        except QueryError as e:
+            raise ServiceError(f"where: {e}") from e
+        if len(view) and body.get("modality"):
+            view = view[view["modality"].isin(body["modality"])]
+        if body.get("datasets"):
+            view = view[view["id"].isin(body["datasets"])] if len(view) else view
+        datasets = sorted(view["id"]) if len(view) else []
+        groups = None
+        if body.get("cohorts"):
+            want = list(body["cohorts"])
+            groups = {r["donor"]: next((c for c in want if c in r["cohorts"]), None) for _, r in view.iterrows()}
+        hierarchy = None
+        integ = body.get("integration")
+        if integ:
+            try:
+                hierarchy = views.integration_types(self.catalog.store_dir, integ["name"], integ["run"])
+            except KeyError as e:
+                raise ServiceError(str(e), 404) from e
+        cells, notes = views.select_cells(self.catalog, datasets, body.get("by", "cell_type"), hierarchy,
+                                          body.get("depth"), groups)
+        if cells.empty:
+            raise ServiceError("no cells with counts in this selection", 404)
+        types = body.get("types")
+        if types:
+            cells = cells[cells["type"].isin(types)]
+        return cells, notes
+
+    @endpoint("POST", "/dotplot", "genes")
+    def dotplot(self, body: dict) -> dict:
+        """Dot plot over a selection (`release`, `cohorts`, `modality`, `where`, `datasets`; types from `by`, or atlas types at `depth` of an `integration` {name, run}): per gene × type, the fraction of cells detecting it and its mean log1p CP10k, scaled per gene; cells of datasets that do not measure a gene are left out."""
+        from .. import views
+        from ..gui import plotspec
+        genes = list(body.get("genes") or [])
+        if not genes:
+            raise ServiceError("give genes")
+        cells, notes = self._selection(body)
+        vals = views.gene_values(self._expression(), cells, genes)
+        dp = views.dotplot(vals)
+        return jsonable({"rows": dp, "notes": notes, "cells": int(len(cells)), "spec": plotspec.dotplot(dp)})
+
+    @endpoint("POST", "/heatmap", "genes")
+    def heatmap(self, body: dict) -> dict:
+        """Heat map over a selection: genes × types (mean log1p CP10k, scaled per gene), or with `type` given, genes × donors (pseudobulk log2 CPM within that type)."""
+        from .. import views
+        from ..gui import plotspec
+        genes = list(body.get("genes") or [])
+        if not genes:
+            raise ServiceError("give genes")
+        cells, notes = self._selection(body)
+        es = self._expression()
+        if body.get("type"):
+            hm = views.heatmap_donors(es, cells, genes, body["type"])
+            spec = plotspec.heatmap(hm, "donor", "log2cpm", f"{body['type']}: pseudobulk log2 CPM per donor")
+        else:
+            hm = views.dotplot(views.gene_values(es, cells, genes))
+            spec = plotspec.heatmap(hm, "type", "scaled", "Mean expression per type (scaled per gene)")
+        return jsonable({"rows": hm, "notes": notes, "spec": spec})
+
+    @endpoint("POST", "/violin", "genes")
+    def violin(self, body: dict) -> dict:
+        """A gene's expression (log1p CP10k) per type and cohort over a selection: quartiles of cells, one mean per donor, a sample of cells; with `contrast` [a, b], the pseudobulk test (voom) of the gene per type, donors as replicates."""
+        from .. import views
+        from ..gui import plotspec
+        gene = body.get("gene")
+        if not gene:
+            raise ServiceError("give a gene")
+        if not body.get("cohorts"):
+            raise ServiceError("give the cohorts to compare (each donor's group)")
+        cells, notes = self._selection(body)
+        es = self._expression()
+        vals = views.gene_values(es, cells, [gene])
+        if vals["value"].notna().sum() == 0:
+            raise ServiceError(f"no dataset of this selection measures {gene!r}", 404)
+        v = views.violin(vals, int(body.get("max_cells", 2000)), int(body.get("seed", 0)))
+        tests = []
+        contrast = body.get("contrast")
+        if contrast:
+            from ..stats import pseudobulk as pbm
+            from ..stats.design import build
+            a, b = contrast
+            for t, part in cells.groupby("type", sort=True):
+                pb = es.pseudobulk(part.rename(columns={"donor": "unit", "type": "cell_type"})[
+                    ["dataset_id", "row", "unit", "cell_type"]])
+                d = part.drop_duplicates("donor")[["donor", "group"]].rename(columns={"donor": "unit"})
+                d = d[d["group"].isin([a, b])]
+                if d["group"].nunique() < 2:
+                    continue
+                try:
+                    design = build(d, [a, b], reference=b)
+                    r = pbm.fit(pb.assign(unit=pb["unit"].astype(str)), design, a, b, genes=[gene],
+                                min_cells=int(body.get("min_cells", 10)))
+                except (ValueError, np.linalg.LinAlgError) as e:
+                    notes.append(f"{t}: {e}")
+                    continue
+                tests += [{**row, "type": t} for row in jsonable(r)]
+        spec = plotspec.violin(v, gene, tests)
+        return jsonable({"gene": gene, **v, "tests": tests, "notes": notes, "spec": spec})
 
     def _results_for(self, dataset):
         """Experiment runs that used a dataset."""

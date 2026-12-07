@@ -67,6 +67,10 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-XEN-11 | Xenium | RNA and protein of the same gene agree across donors | validation | B | E1 | G5 | checked |
 | VV-XEN-12 | Xenium | The GUI's Xenium views show exactly the data | verification | B | E1 | G2 | checked |
 | VV-XEN-10 | Xenium | Mixed panels give missing values, never zeros | verification | A | E1 | G4, G5 | checked |
+| VV-VIZ-01 | Views | Every single-cell view's data equal an independent calculation | verification | A | E2 | G2 | checked |
+| VV-VIZ-02 | Views | Binning keeps every point | verification | A | E2 | G2 | checked |
+| VV-VIZ-06 | Views | Every new view keeps its web path | verification | B | E2 | G2 | checked |
+| VV-VIZ-07 | Views | Large data stay usable | verification | B | E2 | G2 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
 | VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
 | VV-PERF-02 | Performance | Aggregation scales | verification | B | M8 | G4 | planned |
@@ -79,7 +83,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | Goal | Requirements |
 |---|---|
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
-| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-UX-01 |
+| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-06, VV-VIZ-07, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
 | G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-PERF-02 |
 | G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10 |
@@ -1035,3 +1039,68 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - an experiment on a gene of one panel family uses only the units whose panel holds it, and says how many it left out
 
 *kind: verification; risk class A; gate E1; goals G4, G5*
+
+## VV-VIZ-01: Every single-cell view's data equal an independent calculation
+
+**Requirement.** The embedding, dot plot, heat map, violin and QC views shall show exactly what the files hold.
+
+**Feature.** service (dataset_embedding, dotplot, heatmap, violin, dataset_qc); metaatlas.views
+
+**Method.** Test: tier S3 (snRNA-seq with a planted UMAP, PCA and doublet score) through LocalService, against anndata and NumPy on the .h5ad files.
+
+**Acceptance criteria.**
+
+- the embedding view shows the file's embedding and labels, cell for cell
+- dot plot fractions and means equal NumPy on the files
+- heat map donor values (pseudobulk log2 CPM) and violin donor means equal NumPy
+- QC histograms equal NumPy's histograms of the file's QC columns
+
+*kind: verification; risk class A; gate E2; goals G2*
+
+## VV-VIZ-02: Binning keeps every point
+
+**Requirement.** Binned views shall keep every cell, give each bin its cells' value, and a clicked bin shall list exactly its cells.
+
+**Feature.** metaatlas.views (points_or_bins, bin_members); /datasets/{id}/bin
+
+**Method.** Test: tier S3 embeddings binned on 15 × 15 and 10 × 10 grids, against an independent floor of the coordinates.
+
+**Acceptance criteria.**
+
+- bin counts sum to the number of cells
+- a clicked bin lists exactly its cells
+- a binned gene view gives each bin its cells' mean count
+
+*kind: verification; risk class A; gate E2; goals G2*
+
+## VV-VIZ-06: Every new view keeps its web path
+
+**Requirement.** Each new view shall come through a declared endpoint with contract cases, as a valid plot specification, with the endpoint listed in its section's web-readiness note.
+
+**Feature.** service.ENDPOINTS, service.contract; gui.plotspec; gui/web/*.md
+
+**Method.** Test: the E2 endpoints' declarations and contract cases (run in-process against REST by VV-GUI-04), the specifications of every view on tier S3, and the notes.
+
+**Acceptance criteria.**
+
+- every new endpoint is declared and has contract cases (in-process against REST, run by VV-GUI-04)
+- every view is a valid plot specification
+- the web-readiness notes list every new endpoint
+
+*kind: verification; risk class B; gate E2; goals G2*
+
+## VV-VIZ-07: Large data stay usable
+
+**Requirement.** An embedding of 10⁶ cells shall be shown (binned) in under 3 s, and a gene read over 10⁶ cells in under 1 s.
+
+**Feature.** expression.ExpressionStore (embedding, genes); metaatlas.views.points_or_bins
+
+**Method.** Test: a synthetic store of {viz07_cells} cells × 30 genes (density 0.3) with a 2-D embedding; timed on the machine that runs the suite.
+
+**Acceptance criteria.**
+
+- the embedding of 10⁶ cells is binned in under 3 s
+- a gene over 10⁶ cells is read in under 1 s
+- and both are exact (every cell binned; the gene's counts)
+
+*kind: verification; risk class B; gate E2; goals G2*

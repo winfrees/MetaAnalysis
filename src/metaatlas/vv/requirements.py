@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 CURRENT_MILESTONE = "M6"
-MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "E1", "M8")
+MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "E1", "E2", "M8")
 
 # Acceptance limits. Names are stable: they are what --limits overrides.
 LIMITS = {
@@ -29,7 +29,8 @@ LIMITS = {
     "bayes_samples": 600,
     "pipe03_donors": 6,          # donors per group in the rendered atlas of VV-PIPE-03
     "int03_reps": 500,           # replicate snRNA-seq and imaging draws for the expected CCC (VV-INT-03)
-    "xen05_reps": 200,           # simulated pseudobulk studies per setting (VV-XEN-05)
+    "xen05_reps": 200,
+    "viz07_cells": 1_000_000,    # cells in the scale check of the single-cell views (VV-VIZ-07)           # simulated pseudobulk studies per setting (VV-XEN-05)
 }
 
 
@@ -616,6 +617,42 @@ REQUIREMENTS += [
        "an experiment on a gene of one panel family uses only the units whose panel holds it, and says how many it "
        "left out"),
       "verification", "A", "E1", ("G4", "G5"), "xen10_mixed_panels", needs=("anndata",)),
+    R("VV-VIZ-01", "Views", "Every single-cell view's data equal an independent calculation",
+      "The embedding, dot plot, heat map, violin and QC views shall show exactly what the files hold.",
+      "service (dataset_embedding, dotplot, heatmap, violin, dataset_qc); metaatlas.views",
+      "Test: tier S3 (snRNA-seq with a planted UMAP, PCA and doublet score) through LocalService, against "
+      "anndata and NumPy on the .h5ad files.",
+      ("the embedding view shows the file's embedding and labels, cell for cell",
+       "dot plot fractions and means equal NumPy on the files",
+       "heat map donor values (pseudobulk log2 CPM) and violin donor means equal NumPy",
+       "QC histograms equal NumPy's histograms of the file's QC columns"),
+      "verification", "A", "E2", ("G2",), "viz01_views_exact", needs=("anndata",)),
+    R("VV-VIZ-02", "Views", "Binning keeps every point",
+      "Binned views shall keep every cell, give each bin its cells' value, and a clicked bin shall list exactly "
+      "its cells.",
+      "metaatlas.views (points_or_bins, bin_members); /datasets/{id}/bin",
+      "Test: tier S3 embeddings binned on 15 × 15 and 10 × 10 grids, against an independent floor of the "
+      "coordinates.",
+      ("bin counts sum to the number of cells", "a clicked bin lists exactly its cells",
+       "a binned gene view gives each bin its cells' mean count"),
+      "verification", "A", "E2", ("G2",), "viz02_binning", needs=("anndata",)),
+    R("VV-VIZ-06", "Views", "Every new view keeps its web path",
+      "Each new view shall come through a declared endpoint with contract cases, as a valid plot specification, "
+      "with the endpoint listed in its section's web-readiness note.",
+      "service.ENDPOINTS, service.contract; gui.plotspec; gui/web/*.md",
+      "Test: the E2 endpoints' declarations and contract cases (run in-process against REST by VV-GUI-04), the "
+      "specifications of every view on tier S3, and the notes.",
+      ("every new endpoint is declared and has contract cases (in-process against REST, run by VV-GUI-04)",
+       "every view is a valid plot specification", "the web-readiness notes list every new endpoint"),
+      "verification", "B", "E2", ("G2",), "viz06_web_path", needs=("anndata",)),
+    R("VV-VIZ-07", "Views", "Large data stay usable",
+      "An embedding of 10⁶ cells shall be shown (binned) in under 3 s, and a gene read over 10⁶ cells in under 1 s.",
+      "expression.ExpressionStore (embedding, genes); metaatlas.views.points_or_bins",
+      "Test: a synthetic store of {viz07_cells} cells × 30 genes (density 0.3) with a 2-D embedding; timed on the "
+      "machine that runs the suite.",
+      ("the embedding of 10⁶ cells is binned in under 3 s", "a gene over 10⁶ cells is read in under 1 s",
+       "and both are exact (every cell binned; the gene's counts)"),
+      "verification", "B", "E2", ("G2",), "viz07_scale"),
 ]
 
 # Planned requirements of later milestones (VV_PLAN §3): listed for traceability.
