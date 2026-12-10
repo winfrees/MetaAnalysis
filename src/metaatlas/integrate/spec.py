@@ -19,6 +19,11 @@
       - {name: pca}
     rna_protein:                      # RNA against protein per gene, donor level (E1.7)
       - {rna: xenium, protein: imaging}   # genes: every gene both measure, unless listed
+    niches:                           # niche abundance per donor × modality (E3.6)
+      definition: kidney-niches@2     # a registered niche definition (name@version)
+      modalities: [imaging]           # default: every modality
+      depth: 2                        # atlas types at this depth (default: the table's)
+      window: {diameter_um: 55, spacing_um: 100, slab: whole}
 """
 from __future__ import annotations
 
@@ -62,6 +67,18 @@ class RnaProtein(BaseModel):
     min_cells: int = Field(20, ge=1)          # cells of the type a donor needs in each modality
 
 
+class Niches(BaseModel):
+    """Niche abundance (E3.6): each dataset's windows, assigned a registered definition's niches."""
+
+    model_config = ConfigDict(extra="forbid")
+    definition: str = Field(min_length=1)          # name@version (or name: the latest, resolved at run)
+    modalities: list[str] | None = None
+    depth: int | None = Field(None, ge=1)
+    window: dict[str, Any] = {}                    # WindowSpec settings
+    rule: Literal["likelihood", "centroid"] | None = None
+    pairs: list[tuple[str, str]] | None = None     # concordance pairs (default: concordance.pairs)
+
+
 class Plugin(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
@@ -88,6 +105,7 @@ class IntegrationSpec(BaseModel):
     concordance: Concordance = Concordance()
     plugins: list[Plugin] = []
     rna_protein: list[RnaProtein] = []
+    niches: Niches | None = None
 
     @model_validator(mode="after")
     def _checks(self):
@@ -112,6 +130,12 @@ class IntegrationSpec(BaseModel):
             for m in (rp.rna, rp.protein):
                 if m not in self.modalities:
                     raise ValueError(f"rna_protein ({rp.rna}, {rp.protein}): unknown modality {m!r}")
+        if self.niches is not None:
+            from .neighbourhoods import WindowSpec
+            WindowSpec(**self.niches.window)
+            for m in (self.niches.modalities or []) + [x for p in (self.niches.pairs or []) for x in p]:
+                if m not in self.modalities:
+                    raise ValueError(f"niches: unknown modality {m!r}")
         return self
 
     def hash(self) -> str:
@@ -119,6 +143,8 @@ class IntegrationSpec(BaseModel):
         d.pop("name")
         if not d.get("rna_protein"):      # added in E1.7: older specs keep their hash
             d.pop("rna_protein", None)
+        if d.get("niches") is None:       # added in E3.6
+            d.pop("niches", None)
         d.pop("description")
         return digest(d)
 

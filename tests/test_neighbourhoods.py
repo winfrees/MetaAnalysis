@@ -152,3 +152,83 @@ def test_registry(tmp_path):
     assert set(N.assign(reg.get("toy@1"), W["a"], "a")["definition"]) == {"toy@1"}
     with pytest.raises(KeyError):
         reg.get("toy@9")
+
+
+def test_disc_rect_areas_closed_form_matches_quadrature():
+    from scipy.integrate import quad
+    rng = np.random.default_rng(5)
+    r = 27.5
+    cx, cy = rng.uniform(-30, 130, 200), rng.uniform(-30, 130, 200)
+    got = nb.disc_rect_areas(cx, cy, r, 0, 100, 0, 80)
+
+    def ref(x0, y0):
+        def chord(x):
+            h = np.sqrt(max(r * r - (x - x0) ** 2, 0.0))
+            return max(0.0, min(80, y0 + h) - max(0, y0 - h))
+        a, b = max(0, x0 - r), min(100, x0 + r)
+        kinks = [x0 + sgn * np.sqrt(max(r * r - (yy - y0) ** 2, 0)) for yy in (0, 80) for sgn in (-1, 1)] + [x0]
+        pts = [p for p in kinks if a < p < b] or None     # the chord's kinks, for an accurate reference
+        return quad(chord, a, b, points=pts, limit=200, epsabs=1e-11, epsrel=1e-12)[0] if a < b else 0.0
+    want = np.array([ref(a, b) for a, b in zip(cx, cy, strict=True)])
+    assert np.allclose(got, want, rtol=1e-8, atol=1e-8)
+
+
+def test_mixture_and_rules():
+    from metaatlas.integrate import niches as N
+    W = _toy_windows(np.random.default_rng(6))
+    d, _ = N.define(W, ["X", "Y", "Z"], k=3, seed=1)
+    assert len(d.weights) == 3 and abs(sum(d.weights) - 1) < 1e-9
+    assert np.allclose(sorted(max(c) for c in d.mean_composition), [0.8] * 3, atol=0.05)
+    lik = N.assign(d, W["a"], "a")
+    cen = N.assign(d, W["a"], "a", rule="centroid")
+    assert set(lik["rule"]) == {"likelihood"} and set(cen["rule"]) == {"centroid"}
+    assert N.ari(lik["niche"], lik["truth"]) == 1.0 and lik["confidence"].between(0, 1).all()
+    plain, _ = N.define(W, ["X", "Y", "Z"], k=3, seed=1, refine=None)
+    assert plain.weights == [] and set(N.assign(plain, W["a"], "a")["rule"]) == {"centroid"}
+    with pytest.raises(ValueError):
+        N.assign(plain, W["a"], "a", rule="likelihood")
+
+
+def test_abundance_and_concordance():
+    from metaatlas.integrate import niches as N
+    d = N.NicheDefinition(name="t", types=["X"], centroids=[[0.0], [1.0]], p_unassigned=1e-3, modality_means={},
+                          names=["a", "b"], mean_composition=[[1.0], [1.0]], modality_share=[{}, {}], version=3)
+    w = pd.DataFrame({"donor": ["d1"] * 4 + ["d2"] * 2, "modality": ["m"] * 6, "cells": [2, 3, 4, 5, 1, 1],
+                      "n:X": [2, 3, 4, 5, 1, 1], "niche": ["a", "a", "b", "(unassigned)", "(unassigned)", "(unassigned)"]})
+    ab = N.abundance(w, d).set_index(["donor", "niche"])
+    assert ab.loc[("d1", "a"), "windows"] == 2 and ab.loc[("d1", "a"), "proportion"] == pytest.approx(2 / 3)
+    assert ab.loc[("d1", "b"), "cells"] == 4 and ab.loc[("d1", "a"), "unassigned"] == 1
+    assert np.isnan(ab.loc[("d2", "a"), "proportion"]) and set(ab["definition"]) == {"t@3"}   # NA, never 0
+    rng = np.random.default_rng(2)
+    rows = []
+    for i in range(12):
+        p = rng.uniform(0.2, 0.8)
+        for mod, q in (("A", p), ("B", p + 0.1)):
+            n = 100
+            k = int(round(q * n))
+            rows += [{"donor": f"d{i}", "modality": mod, "definition": "t@3", "niche": "a", "windows": k, "total": n,
+                      "proportion": k / n}, {"donor": f"d{i}", "modality": mod, "definition": "t@3", "niche": "b",
+                                             "windows": n - k, "total": n, "proportion": (n - k) / n}]
+    c = N.concordance(pd.DataFrame(rows), "A", "B").set_index("niche")
+    assert c.loc["a", "bias"] == pytest.approx(0.1, abs=0.011) and c.loc["b", "bias"] == pytest.approx(-0.1, abs=0.011)
+    assert set(c["definition"]) == {"t@3"} and c.loc["a", "n_donors"] == 12
+
+
+def test_niche_specs():
+    from pydantic import ValidationError
+
+    from metaatlas.experiments.spec import Design
+    from metaatlas.integrate.spec import IntegrationSpec
+    base = {"name": "x", "release": "r1", "select": {"cohorts": ["REF"]}, "modalities": {"im": ["multiplex-if"]},
+            "hierarchy": {"nodes": [{"name": "Cell", "cl": "CL:0000000"}]}}
+    plain = IntegrationSpec(**base)
+    with_n = IntegrationSpec(**base, niches={"definition": "k@1"})
+    assert plain.hash() != with_n.hash() and "niches" not in plain.model_dump(exclude_none=True)
+    with pytest.raises(ValidationError):
+        IntegrationSpec(**base, niches={"definition": "k@1", "modalities": ["nope"]})
+    with pytest.raises(ValidationError):
+        IntegrationSpec(**base, niches={"definition": "k@1", "window": {"layout": "grid"}})
+    d = Design(outcomes=[{"niche": {"definition": "k@1", "window": {"diameter_um": 40}}}])
+    assert d.parsed_outcomes()[0][0] == "niche"
+    with pytest.raises(ValidationError):
+        Design(outcomes=[{"niche": {"definition": "k@1", "window": {"slab": "thin"}}}])

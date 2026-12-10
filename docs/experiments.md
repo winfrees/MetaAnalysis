@@ -32,6 +32,7 @@ design:
     - composition: {types: [Macrophage, T cell]}             # proportions among these types
     - feature: {name: "cells: CD68 mean", by: cell_type}      # per type; by: null for all cells
     - expression: {genes: [HAVCR1, LRP2], types: [PT]}       # counts (Xenium, snRNA-seq): pseudobulk
+    - niche: {definition: kidney-niches@2}                   # niche proportions (docs/integration.md)
   contrasts: [[AKI, REF], [CKD, REF]]
   covariates: [sex, age_band]           # donor columns (cov.* too)
   batch: [site]                         # donor or dataset columns (batch.* too)

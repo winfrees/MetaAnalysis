@@ -30,6 +30,11 @@ LIMITS = {
     "pipe03_donors": 6,          # donors per group in the rendered atlas of VV-PIPE-03
     "int03_reps": 500,           # replicate snRNA-seq and imaging draws for the expected CCC (VV-INT-03)
     "xen05_reps": 200,
+    "nbh05_mae_margin": 0.03,    # niche abundance error beyond the oracle's (VV-NBH-05)
+    "nbh05_bias": 0.03,          # a niche's mean error beyond the oracle's (VV-NBH-05)
+    "nbh06_reps": 100,           # simulated studies per arm (VV-NBH-06)
+    "nbh06_donors": 30,          # donors per group in them (one 1 mm section each)
+    "nbh06_power_margin": 0.10,  # power below the oracle's (VV-NBH-06)
     "viz07_cells": 1_000_000,    # cells in the scale check of the single-cell views (VV-VIZ-07)           # simulated pseudobulk studies per setting (VV-XEN-05)
 }
 
@@ -674,7 +679,7 @@ REQUIREMENTS += [
     R("VV-NBH-03", "Neighbourhoods", "Niche types are recovered from windows",
       "Clustering window compositions shall find the planted number of niche types and recover them close to the "
       "best any method can do with windows that size.",
-      "integrate.niches (define: transform, k-means, stability choice of k, joint definition)",
+      "integrate.niches (define: transform, k-means, stability choice of k, multinomial mixture, joint definition)",
       "Test: the niche tier's lattice windows; windows wholly inside one planted niche scored by ARI against an "
       "oracle that knows the true compositions (multinomial likelihood). Visium spots join with E2's Visium step.",
       ("the stability rule finds the planted number of niche types",
@@ -683,8 +688,8 @@ REQUIREMENTS += [
        "each niche records the share of its windows from each modality"),
       "validation", "A", "E3", ("G5",), "nbh03_niches_recovered", needs=("anndata",)),
     R("VV-NBH-04", "Neighbourhoods", "Niches transfer to other modalities",
-      "Niches defined in one modality shall be recognised in another's windows by the nearest centroid, with a "
-      "confidence, and windows unlike any niche shall be unassigned.",
+      "Niches defined in one modality shall be recognised in another's windows (by the niche mixture's posterior, "
+      "or the nearest centroid), with a confidence, and windows unlike any niche shall be unassigned.",
       "integrate.niches (assign)",
       "Test: niches defined on the 2D sections, transferred to the 50 µm volumes; accuracy on pure windows against "
       "the oracle; planted windows unlike any niche (only T cells; podocytes and fibroblasts).",
@@ -692,6 +697,31 @@ REQUIREMENTS += [
        "transferred windows carry a confidence in [0, 1]",
        "windows unlike any niche are unassigned, not forced; ordinary windows are not"),
       "validation", "A", "E3", ("G5",), "nbh04_transfer", needs=("anndata",)),
+    R("VV-NBH-05", "Neighbourhoods", "Niche abundance agrees across modalities",
+      "Each donor's niche proportions shall be recovered in each modality as closely as the windows allow, join "
+      "the donor × modality table, and agree between modalities where no bias is planted.",
+      "integrate.niches (abundance, concordance); integrate.run (niches)",
+      "Test: an integration of the niche tier (2D sections, 50 µm volumes) with a registered definition; each "
+      "donor's proportions against the planted layout's, and against an oracle labelling of the same windows with "
+      "the true compositions. The Visium half (a planted deconvolution bias) comes with Visium spots (E3.2).",
+      ("per niche and modality, each donor's niche proportions are recovered as closely as the best possible "
+       "labelling of the same windows",
+       "no niche is systematically over- or under-counted beyond what the windows themselves give",
+       "concordance between two imaging modalities finds no bias where none is planted",
+       "niche abundance joins the donor × modality table, citing its definition"),
+      "validation", "A", "E3", ("G5",), "nbh05_abundance", needs=("anndata",)),
+    R("VV-NBH-06", "Neighbourhoods", "Cohort differences in niches are found and calibrated",
+      "A niche outcome shall run through an experiment, find the planted ×1.5 injury niche in AKI with the power "
+      "the data allow, and reject at the nominal rate without an effect.",
+      "experiments (niche outcome); stats.analyse (composition models over niche counts)",
+      "Test: the experiment on the niche tier; then {nbh06_reps} simulated studies per arm ({nbh06_donors} donors "
+      "per group, a 1 mm 2D section each, of the planted process), with and without the effect, through windows and the "
+      "definition; power against the same test on the cells' true niches (the oracle).",
+      ("a niche outcome runs through an experiment and every result cites the definition",
+       "the experiment counts the same windows as the integration (both through the definition)",
+       "the planted ×1.5 injury niche in AKI is detected with the power the truth allows",
+       "without a planted effect, niche tests reject at the nominal rate"),
+      "validation", "A", "E3", ("G4",), "nbh06_cohorts", needs=("anndata",)),
     R("VV-NBH-08", "Neighbourhoods", "Niche versions and provenance",
       "Niche definitions shall be versioned records: the same content keeps its version, a change gets the next, "
       "every result names the version it used, and earlier versions stay reproducible.",

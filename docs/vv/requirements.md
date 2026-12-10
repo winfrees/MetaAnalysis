@@ -75,6 +75,8 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-NBH-02 | Neighbourhoods | Virtual spots match the Visium geometry | verification | A | E3 | G5 | checked |
 | VV-NBH-03 | Neighbourhoods | Niche types are recovered from windows | validation | A | E3 | G5 | checked |
 | VV-NBH-04 | Neighbourhoods | Niches transfer to other modalities | validation | A | E3 | G5 | checked |
+| VV-NBH-05 | Neighbourhoods | Niche abundance agrees across modalities | validation | A | E3 | G5 | checked |
+| VV-NBH-06 | Neighbourhoods | Cohort differences in niches are found and calibrated | validation | A | E3 | G4 | checked |
 | VV-NBH-08 | Neighbourhoods | Niche versions and provenance | verification | A | E3 | G6 | checked |
 | VV-NBH-11 | Neighbourhoods | Slab thickness | validation | B | E3 | G5 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
@@ -91,8 +93,8 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-06, VV-VIZ-07, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
-| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-PERF-02 |
-| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-11 |
+| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-NBH-06, VV-PERF-02 |
+| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-11 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-NBH-08, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
 
@@ -1146,7 +1148,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 **Requirement.** Clustering window compositions shall find the planted number of niche types and recover them close to the best any method can do with windows that size.
 
-**Feature.** integrate.niches (define: transform, k-means, stability choice of k, joint definition)
+**Feature.** integrate.niches (define: transform, k-means, stability choice of k, multinomial mixture, joint definition)
 
 **Method.** Test: the niche tier's lattice windows; windows wholly inside one planted niche scored by ARI against an oracle that knows the true compositions (multinomial likelihood). Visium spots join with E2's Visium step.
 
@@ -1161,7 +1163,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 ## VV-NBH-04: Niches transfer to other modalities
 
-**Requirement.** Niches defined in one modality shall be recognised in another's windows by the nearest centroid, with a confidence, and windows unlike any niche shall be unassigned.
+**Requirement.** Niches defined in one modality shall be recognised in another's windows (by the niche mixture's posterior, or the nearest centroid), with a confidence, and windows unlike any niche shall be unassigned.
 
 **Feature.** integrate.niches (assign)
 
@@ -1174,6 +1176,40 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - windows unlike any niche are unassigned, not forced; ordinary windows are not
 
 *kind: validation; risk class A; gate E3; goals G5*
+
+## VV-NBH-05: Niche abundance agrees across modalities
+
+**Requirement.** Each donor's niche proportions shall be recovered in each modality as closely as the windows allow, join the donor × modality table, and agree between modalities where no bias is planted.
+
+**Feature.** integrate.niches (abundance, concordance); integrate.run (niches)
+
+**Method.** Test: an integration of the niche tier (2D sections, 50 µm volumes) with a registered definition; each donor's proportions against the planted layout's, and against an oracle labelling of the same windows with the true compositions. The Visium half (a planted deconvolution bias) comes with Visium spots (E3.2).
+
+**Acceptance criteria.**
+
+- per niche and modality, each donor's niche proportions are recovered as closely as the best possible labelling of the same windows
+- no niche is systematically over- or under-counted beyond what the windows themselves give
+- concordance between two imaging modalities finds no bias where none is planted
+- niche abundance joins the donor × modality table, citing its definition
+
+*kind: validation; risk class A; gate E3; goals G5*
+
+## VV-NBH-06: Cohort differences in niches are found and calibrated
+
+**Requirement.** A niche outcome shall run through an experiment, find the planted ×1.5 injury niche in AKI with the power the data allow, and reject at the nominal rate without an effect.
+
+**Feature.** experiments (niche outcome); stats.analyse (composition models over niche counts)
+
+**Method.** Test: the experiment on the niche tier; then {nbh06_reps} simulated studies per arm ({nbh06_donors} donors per group, a 1 mm 2D section each, of the planted process), with and without the effect, through windows and the definition; power against the same test on the cells' true niches (the oracle).
+
+**Acceptance criteria.**
+
+- a niche outcome runs through an experiment and every result cites the definition
+- the experiment counts the same windows as the integration (both through the definition)
+- the planted ×1.5 injury niche in AKI is detected with the power the truth allows
+- without a planted effect, niche tests reject at the nominal rate
+
+*kind: validation; risk class A; gate E3; goals G4*
 
 ## VV-NBH-08: Niche versions and provenance
 

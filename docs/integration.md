@@ -225,26 +225,91 @@ labels = N.assign(d, other_windows, "multiplex-if")           # niche, confidenc
 - **Clustering:** k-means (k-means++, fixed seed). For each k, the stability is the mean ARI
   between bootstrap clusterings. The suggested k is the largest with stability ≥ 0.8; the
   stability of every k is kept, and the curator can give k.
+- **The mixture** (`refine="em"`, the default): the k-means niches are refined as a multinomial
+  mixture, each niche a composition and a weight. A window's counts are scored as cells drawn
+  from a niche, so a 6-cell and a 20-cell window are weighed correctly. Without it, the nearest
+  CLR centroid moved about 0.1 of each donor's windows from healthy cortex to injury: one
+  macrophage makes a small healthy window look injured in CLR space.
 - **Several modalities** are defined jointly: each modality's features are centred on its own
   mean, and each niche records its share of windows from each modality.
-- **Transfer:** the nearest centroid, with confidence 1 − d₁/d₂. A window whose counts fail a
-  G-test against the niche's mean composition (p < 0.001) is **unassigned**, not forced into a
-  niche.
+- **Transfer:** the most probable niche under the mixture, with its posterior probability as
+  the confidence (`rule="centroid"`: the nearest centroid, confidence 1 − d₁/d₂). A window whose
+  counts fail a G-test against the niche's composition (p < 0.001) is **unassigned**, not
+  forced into a niche.
 - **Records:** the same content registers as the same version; new content under a name gets
   the next. Every assignment cites `name@version`.
 
 **Validation** (VV-NBH-03, 04, 08), judged against a multinomial classifier that knows the
-planted compositions (the best any method can do on windows of a few cells):
+planted compositions (the best any method can do on windows of a few cells), on the same
+windows:
 
 | Measure | metaatlas | The ceiling |
 |---|---|---|
 | k chosen | 4 (planted 4) | |
-| ARI, 2D sections | 0.72 | 0.78 |
-| ARI, joint definition, on the 3D volumes | 0.81 | 0.94 |
-| Transfer accuracy, held-out donors | 90.9% | 97.9% |
-| Ordinary windows left unassigned | 1.0% | |
+| ARI, 2D sections (windows of ≥ 5 cells) | 0.89 | 0.90 |
+| ARI, joint definition, on the 3D volumes | 0.95 | 0.95 |
+| Transfer accuracy, 2D definition on the 3D volumes | 97.7% | 97.9% |
+| Ordinary windows left unassigned | 0.7% | |
 
-Abundance and concordance come in step 3. Visium spots join once E2 imports Visium.
+Before the mixture (k-means and the nearest centroid alone) these were 0.72, 0.81 and 90.9%.
+
+## Niche abundance (E3, step 3)
+
+**In an integration** (E3.6), `niches:` assigns a registered definition's niches to each used
+dataset's windows, with cells typed by the run's hierarchy and mappings:
+
+```yaml
+niches:
+  definition: kidney-niches@2       # name@version; a name alone is the latest
+  modalities: [if2d, cyto3d]        # default: every modality
+  depth: 2                          # atlas types at this depth (default: the table's)
+  window: {diameter_um: 55, slab: whole}
+  pairs: [[if2d, cyto3d]]           # concordance pairs (default: concordance.pairs)
+```
+
+The run writes:
+- `niche_windows.csv`: each window's dataset, donor, modality, position, cells, niche,
+  confidence and definition;
+- `niches.csv`: per donor × modality × niche, the windows, the total of assigned windows, the
+  proportion, the unassigned windows, the cells, and the niche's mean composition there (a
+  donor without windows in a modality is NA, never 0);
+- columns `<modality>:niche:<niche>:windows` and `:proportion` in the donor table;
+- `niche_concordance.csv`: Lin's CCC, Bland–Altman and Pearson's r per niche, as for cell types.
+
+`run.json` records the definition (`name@version`), the window settings, depth and rule.
+
+**In an experiment** (E3.7), a `niche` outcome counts each unit's windows per niche and compares
+them with the composition models (propeller by default):
+
+```yaml
+outcomes:
+  - niche: {definition: kidney-niches@2, level: cell_type, window: {}, niches: [injury, fibrotic]}
+```
+
+Every result row cites the definition, and `run.json` records it per outcome. The windows are in
+`niche_windows.csv` of the variant.
+
+**Validation** (VV-NBH-05, 06):
+
+| Measure | metaatlas | The ceiling |
+|---|---|---|
+| Mean absolute error of a donor's niche proportion (worst niche and modality) | 0.054 | 0.062 |
+| Mean error beyond the windows' own (worst) | +0.017 | ≤ 0.03 |
+| Power for the planted ×1.5 injury niche in AKI (30 donors per group, 1 mm sections) | 0.51 | 0.49 (the cells' true niches) |
+| Type I error at α = 0.05, without an effect | 0.062 | [0.003, 0.097] |
+
+- **The ceiling for abundance** is the oracle labelling of the same windows. Windows sample area
+  on a lattice and straddle niche borders, so even the oracle's proportions are a little off
+  (up to 0.04 on average for healthy cortex in 2D).
+- **Concordance:** 2D sections and 3D volumes are different layouts of the same donor
+  proportions, with no bias between them, and none is found. Their CCC is low (0.04–0.45),
+  as it is for the planted layouts themselves (0.17–0.52): a 1 mm field holds only about 25
+  niche patches, so one section says little about a donor.
+- **Power** is limited by the same thing. The windows lose no power against the cells' true
+  niches.
+
+Gene-programme features, niche pseudobulk and niche protein profiles (E3.7's feature outcomes)
+come with the expression parts. Visium spots join once E2 imports Visium.
 
 ## Plug-ins
 

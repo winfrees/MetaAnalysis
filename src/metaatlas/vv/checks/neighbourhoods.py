@@ -1,5 +1,5 @@
-"""Checks for extension E3: the window engine (VV-NBH-01, 02, 11) and niche types (VV-NBH-03,
-04, 08).
+"""Checks for extension E3: the window engine (VV-NBH-01, 02, 11), niche types (VV-NBH-03,
+04, 08), and niche abundance and cohort differences (VV-NBH-05, 06).
 
 They use the niche tier (`vv.synth.niches`): imaging sections and 50 µm volumes laid out in
 planted niches. Window counts are checked against a brute-force count of every cell, covered
@@ -203,14 +203,24 @@ def _truth_windows(ctx):
     return ctx.memo["e3-windows"]
 
 
-def _oracle(W):
-    """The best any method can do: each pure window's niche by its multinomial likelihood under
-    the true compositions and proportions. Returns (ARI, accuracy)."""
+def _oracle_labels(W):
+    """Each window's niche by its multinomial likelihood under the true compositions and the
+    base proportions: the best any method can do with these windows."""
     from ...integrate import niches as N
     names = list(sn.NICHES)
     P = np.array([sn.NICHES[k] for k in names]) + 1e-4
     P /= P.sum(1, keepdims=True)
-    ok = W["truth"].notna().to_numpy()
+    C = N.counts_of(W, sn.TYPES)
+    return np.array(names)[(C @ np.log(P).T + np.log([sn.BASE[k] for k in names])).argmax(1)]
+
+
+def _oracle(W, min_cells=0):
+    """The oracle on the pure windows with at least `min_cells` cells. Returns (ARI, accuracy)."""
+    from ...integrate import niches as N
+    names = list(sn.NICHES)
+    P = np.array([sn.NICHES[k] for k in names]) + 1e-4
+    P /= P.sum(1, keepdims=True)
+    ok = (W["truth"].notna() & (W["cells"] >= min_cells)).to_numpy()
     C = N.counts_of(W[ok], sn.TYPES)
     lab = np.array(names)[(C @ np.log(P).T + np.log([sn.BASE[k] for k in names])).argmax(1)]
     return N.ari(lab, W.loc[ok, "truth"]), float((lab == W.loc[ok, "truth"].to_numpy()).mean())
@@ -225,11 +235,11 @@ def nbh03_niches_recovered(ctx: Context) -> Result:
             f"k = {d2.k}; stability {d2.stability}", f"{len(sn.NICHES)}")
     ok = t2["truth"].notna()
     a2 = N.ari(t2.loc[ok, "niche"], t2.loc[ok, "truth"])
-    o2, _ = _oracle(W["multiplex-if"])
+    o2, _ = _oracle(W["multiplex-if"], min_cells=5)      # the windows the definition is made from
     dj, tj = N.define(W, sn.TYPES, k=len(sn.NICHES), seed=ctx.spec.seed)
     okj = tj["truth"].notna() & (tj["modality"] == "3d-cytometry")
     aj = N.ari(tj.loc[okj, "niche"], tj.loc[okj, "truth"])
-    o3, _ = _oracle(W["3d-cytometry"])
+    o3, _ = _oracle(W["3d-cytometry"], min_cells=5)
     res.metrics.update(ari_2d=a2, oracle_2d=o2, ari_joint_3d=aj, oracle_3d=o3)
     res.add("niches defined on 2D windows recover the planted niches, close to the best possible", a2 >= o2 - 0.1,
             f"ARI {a2:.3f}; oracle {o2:.3f}", "≥ oracle − 0.10")
@@ -292,5 +302,196 @@ def nbh08_versions(ctx: Context) -> Result:
     return res
 
 
+# ---- abundance and cohort differences (step 3) ------------------------------------------------------
+
+IMAGING = {"if2d": ["multiplex-if"], "cyto3d": ["3d-cytometry"]}
+
+
+def _named_definition(W, seed, name="kidney-niches"):
+    """Niches defined on the 2D windows, named by their nearest planted composition (a curator's
+    naming)."""
+    from ...integrate import niches as N
+    d, _ = N.define({"multiplex-if": W["multiplex-if"]}, sn.TYPES, name=name, k=len(sn.NICHES), seed=seed)
+    P = np.array([sn.NICHES[k] for k in sn.NICHES])
+    names = [list(sn.NICHES)[int(np.argmin(((P - np.asarray(m)) ** 2).sum(1)))] for m in d.mean_composition]
+    if len(set(names)) < len(names):
+        raise RuntimeError(f"two niches match one planted niche: {names}")
+    return d.rename(names)
+
+
+def _e3_integration(ctx):
+    """The niche tier integrated with a registered, named definition (E3.6)."""
+    if "e3-int" in ctx.memo:
+        return ctx.memo["e3-int"]
+    from ...integrate import niches as N
+    from ...integrate.run import Integrations
+    from ...integrate.spec import IntegrationSpec
+    from ..synth import omics
+    folder, cat, ds, info = setup(ctx)
+    d = N.NicheRegistry.of(cat).register(_named_definition(_truth_windows(ctx), ctx.spec.seed))
+    spec = IntegrationSpec(name="vv-e3", release="r1", select={"cohorts": ["REF", "AKI", "CKD"],
+                                                               "datasets": ds},
+                           modalities=IMAGING, hierarchy={"nodes": omics.HIERARCHY, "mappings": omics.MAPPINGS},
+                           concordance={"pairs": [["if2d", "cyto3d"]]},
+                           niches={"definition": d.ref, "window": {}})
+    run = Integrations(cat).run(spec)
+    ctx.memo["e3-int"] = (d, run)
+    return ctx.memo["e3-int"]
+
+
+def nbh05_abundance(ctx: Context) -> Result:
+    import pathlib
+    res = Result()
+    folder, cat, ds, info = setup(ctx)
+    d, run = _e3_integration(ctx)
+    out = pathlib.Path(run["folder"])
+    ab = pd.read_csv(out / "niches.csv")
+    truth = pd.read_csv(folder / "truth" / "niche_donors.csv")
+    dsets = pd.read_csv(out / "datasets.csv")[["id", "donor", "modality_group"]]
+    truth = truth.merge(dsets, left_on=["dataset", "donor"], right_on=["id", "donor"])
+    m = ab.merge(truth, left_on=["donor", "modality", "niche"], right_on=["donor", "modality_group", "niche"])
+    m["error"] = m["proportion"] - m["realised"]
+    # the oracle: the same windows labelled with the planted compositions
+    W = _truth_windows(ctx)
+    orows = []
+    for w in W.values():
+        lab = _oracle_labels(w)
+        for dset in w["dataset"].unique():
+            vc = pd.Series(lab[(w["dataset"] == dset).to_numpy()]).value_counts(normalize=True)
+            orows += [{"dataset": dset, "niche": k, "oracle": float(vc.get(k, 0.0))} for k in sn.NICHES]
+    m = m.merge(pd.DataFrame(orows), on=["dataset", "niche"])
+    m["oracle_error"] = m["oracle"] - m["realised"]
+    t = m.groupby(["modality", "niche"]).agg(donors=("donor", "nunique"), bias=("error", "mean"),
+                                             mae=("error", lambda e: e.abs().mean()),
+                                             oracle_bias=("oracle_error", "mean"),
+                                             oracle_mae=("oracle_error", lambda e: e.abs().mean())).reset_index()
+    res.tables["nbh05_abundance"] = t
+    lim = ctx.limits
+    worst = (t["mae"] - t["oracle_mae"]).max()
+    res.add("per niche and modality, each donor's niche proportions are recovered as closely as the best "
+            "possible labelling of the same windows", worst <= lim["nbh05_mae_margin"],
+            f"largest mean absolute error {t['mae'].max():.3f} (oracle {t['oracle_mae'].max():.3f}); "
+            f"largest excess {worst:+.3f}", f"≤ oracle + {lim['nbh05_mae_margin']}")
+    # windows sample area on a lattice and straddle niche borders, so even the oracle's proportions are
+    # off by a little on average: the method adds no bias of its own beyond that
+    t["excess_bias"] = t["bias"] - t["oracle_bias"]
+    i = t["excess_bias"].abs().idxmax()
+    res.add("no niche is systematically over- or under-counted beyond what the windows themselves give",
+            t["excess_bias"].abs().max() <= lim["nbh05_bias"],
+            f"largest mean error beyond the oracle's {t.loc[i, 'excess_bias']:+.3f} ({t.loc[i, 'niche']}, "
+            f"{t.loc[i, 'modality']}; the method {t.loc[i, 'bias']:+.3f}, the oracle {t.loc[i, 'oracle_bias']:+.3f})",
+            f"≤ {lim['nbh05_bias']}")
+    conc = pd.read_csv(out / "niche_concordance.csv")
+    res.tables["nbh05_concordance"] = conc
+    # 2D sections and 3D volumes sample the same donor proportions, with no planted bias between them.
+    # Each is a different layout of a few patches, so even the planted layouts agree little (their CCC)
+    from ...integrate.concordance import lin_ccc
+    rt = truth.pivot_table(index="donor", columns=["modality_group", "niche"], values="realised")
+    true_ccc = {k: lin_ccc(rt[("if2d", k)], rt[("cyto3d", k)])["ccc"] for k in sn.NICHES}
+    covered = int(((conc["bias_low"] <= 0) & (conc["bias_high"] >= 0)).sum())
+    res.add("concordance between two imaging modalities finds no bias where none is planted",
+            covered >= len(conc) - 1 and len(conc) == d.k,
+            f"the 95 % CI of the bias holds 0 for {covered} of {len(conc)} niches; CCC "
+            + ", ".join(f"{r.niche} {r.ccc:.2f} (planted layouts {true_ccc[r.niche]:.2f})" for r in conc.itertuples()),
+            f"0 inside the CI (one miss allowed in {d.k})")
+    wide = pd.read_csv(out / "donor_table.csv")
+    cols = [c for c in wide.columns if ":niche:" in c and c.endswith(":proportion")]
+    res.add("niche abundance joins the donor × modality table, citing its definition",
+            len(cols) == 2 * d.k and run["niches"]["definition"] == d.ref and set(ab["definition"]) == {d.ref},
+            f"{len(cols)} niche columns; definition {run['niches']['definition']}", f"{2 * d.k} columns; {d.ref}")
+    res.notes.append("The Visium half of this requirement (recovering a planted deconvolution bias) comes "
+                     "with Visium spots (E3.2).")
+    return res
+
+
+def _study(rng, d, donors, effects, field):
+    """One simulated study of 2D sections: per donor, the planted layout, its windows, and their
+    niche counts by the definition and by the truth (the cells' own niches)."""
+    from ...integrate import niches as N
+    names = list(sn.NICHES)
+    rows, truth = [], []
+    for unit, cohort in donors:
+        p = {k: v * effects.get(cohort, {}).get(k, 1.0) for k, v in sn.BASE.items()}
+        s = sum(p.values())
+        props = dict(zip(names, rng.dirichlet([p[k] / s * sn.CONCENTRATION for k in names]), strict=True))
+        cells = sn.layout(rng, field, props)
+        w, _ = nb.windows(cells)
+        a = N.assign(d, w, "multiplex-if")
+        vc = a.loc[a["niche"] != N.UNASSIGNED, "niche"].value_counts()
+        rows.append({"unit": unit, **{k: int(vc.get(k, 0)) for k in names}})
+        tc = cells["niche"].value_counts()
+        truth.append({"unit": unit, **{k: int(tc.get(k, 0)) for k in names}})
+    return pd.DataFrame(rows).set_index("unit"), pd.DataFrame(truth).set_index("unit")
+
+
+def nbh06_cohorts(ctx: Context) -> Result:
+    import pathlib
+
+    from ...experiments.run import Experiments
+    from ...experiments.spec import ExperimentSpec
+    from ...stats import composition
+    from ...stats.design import build
+    from .statistics import band
+    res = Result()
+    folder, cat, ds, info = setup(ctx)
+    d, irun = _e3_integration(ctx)
+    lim = ctx.limits
+    # 1. The experiment path on the atlas: a niche outcome, compared between cohorts
+    spec = ExperimentSpec(name="vv-e3-niches", release="r1", source={"objects": "ingested"},
+                          select={"cohorts": ["REF", "AKI", "CKD"], "modality": ["multiplex-if", "3d-cytometry"],
+                                  "datasets": ds},
+                          design={"outcomes": [{"niche": {"definition": d.ref}}], "contrasts": [["AKI", "REF"]]},
+                          seed=ctx.spec.seed)
+    ex = Experiments(cat)
+    rec = ex.run(ex.plan(spec))
+    r = pd.read_csv(pathlib.Path(rec["folder"]) / "stats" / "results.csv")
+    res.tables["nbh06_experiment"] = r
+    inj = r[(r["cell_type"] == "injury") & (r["model"] == "propeller")]
+    res.add("a niche outcome runs through an experiment and every result cites the definition",
+            len(r) == d.k and set(r["definition"]) == {d.ref}
+            and rec["variants"]["base"]["niche_definitions"] == {"0": d.ref},
+            f"{len(r)} tests; {sorted(set(r['definition']))}", f"{d.k} tests; {d.ref}")
+    # the experiment's niche counts per donor are the integration's, summed over its modalities
+    en = pd.read_csv(pathlib.Path(rec["folder"]) / "base" / "niches.csv")
+    ia = pd.read_csv(pathlib.Path(irun["folder"]) / "niches.csv").groupby(["donor", "niche"])["windows"].sum()
+    got = en.set_index(["unit", "cell_type"])["count"]
+    same = got.index.size == ia.index.size and bool((got.sort_index().to_numpy() == ia.sort_index().to_numpy()).all())
+    res.add("the experiment counts the same windows as the integration (both through the definition)", same,
+            f"{len(got)} donor × niche counts; injury in AKI vs REF {inj['estimate'].iloc[0]:+.3f} "
+            f"(p = {inj['p'].iloc[0]:.2g}; {int(inj['n_AKI'].iloc[0])} AKI, {int(inj['n_REF'].iloc[0])} REF donors, "
+            "one small section each: the power is in part 2)", "identical")
+    # 2. Calibration: simulated studies of the planted process, through windows and the definition
+    reps, n = lim["nbh06_reps"], lim["nbh06_donors"]
+    rng = np.random.default_rng([ctx.spec.seed, 6])
+    donors = [(f"r{i}", "REF") for i in range(n)] + [(f"a{i}", "AKI") for i in range(n)]
+    dtab = pd.DataFrame({"unit": [u for u, _ in donors], "group": [g for _, g in donors]})
+    design = build(dtab, ["REF", "AKI"], reference="REF")
+    hits = {"method": [], "oracle": []}
+    null_p = []
+    for _ in range(reps):
+        c, t = _study(rng, d, donors, sn.EFFECTS, sn.FIELD_UM)
+        for key, tab in (("method", c), ("oracle", t)):
+            x = composition.propeller(tab, design, "AKI", "REF").set_index("cell_type")
+            hits[key].append(bool(x.loc["injury", "p"] < 0.05 and x.loc["injury", "estimate"] > 0))
+        c0, _ = _study(rng, d, donors, {}, sn.FIELD_UM)
+        null_p += list(composition.propeller(c0, design, "AKI", "REF")["p"])
+    hm, ho = np.array(hits["method"]), np.array(hits["oracle"])
+    pw, po = float(hm.mean()), float(ho.mean())
+    # paired over the same studies: the difference's SE from the discordant studies (McNemar)
+    se = float(np.sqrt((hm != ho).sum())) / reps
+    floor = -lim["nbh06_power_margin"] - 2.17 * se
+    res.metrics.update(power=pw, oracle_power=po)
+    res.add(f"the planted ×1.5 injury niche in AKI is detected with the power the truth allows "
+            f"({n} donors per group, {reps} studies)", pw - po >= floor,
+            f"power {pw:.2f}; with the cells' true niches {po:.2f} (difference {pw - po:+.2f}, SE {se:.2f})",
+            f"difference ≥ −{lim['nbh06_power_margin']} − 2.17 SE ({floor:+.2f})")
+    rate = float(np.mean(np.asarray(null_p) < 0.05))
+    lo, hi = band(0.05, len(null_p) // len(sn.NICHES))
+    res.add("without a planted effect, niche tests reject at the nominal rate", lo <= rate <= hi,
+            f"type I error {rate:.3f} over {len(null_p)} tests ({reps} studies × {len(sn.NICHES)} niches)",
+            f"[{lo:.3f}, {hi:.3f}] (VV-STAT-01's band)")
+    return res
+
+
 CHECKS = {f.__name__: f for f in (nbh01_windows_exact, nbh02_geometry, nbh11_slab_thickness, nbh03_niches_recovered,
-                                  nbh04_transfer, nbh08_versions)}
+                                  nbh04_transfer, nbh08_versions, nbh05_abundance, nbh06_cohorts)}

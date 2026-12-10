@@ -1,5 +1,6 @@
-"""Niche types (extension E3, tasks E3.3 and E3.4): defined from window compositions, transferred
-to other datasets, and kept as versioned records.
+"""Niche types (extension E3, tasks E3.3, E3.4 and E3.6): defined from window compositions,
+transferred to other datasets, kept as versioned records, and counted per donor (`abundance`,
+`concordance`).
 
 **Features.** Each window's composition (from `integrate.neighbourhoods`) at the chosen types,
 transformed:
@@ -15,14 +16,20 @@ were close:
 | ARI, defined on 2D windows, k = 4 | 0.72 | 0.67 |
 | ARI, defined jointly, on the 3D windows | 0.81 | 0.85 |
 
-The stability rule chose the planted k = 4 under CLR and 3 under Hellinger. A
-multinomial classifier that knows the true compositions (the best any method can do on
-these windows) reaches ARI 0.78 on 2D and 0.94 on 3D windows. VV-NBH-03 and 04 are judged
-against that ceiling. Windows with fewer than `min_cells` cells are left out of the
+(k-means alone, before the mixture refinement below). The stability rule chose the planted
+k = 4 under CLR and 3 under Hellinger. VV-NBH-03 and 04 are judged against a multinomial
+classifier that knows the true compositions, the best any method can do on these windows. Windows with fewer than `min_cells` cells are left out of the
 definition. Gene-programme scores (E3.3's second part)
 come with Visium and Xenium RNA, later.
 
-**Clustering.** k-means (k-means++ starts, `n_init` restarts, fixed seed) in the transformed space.
+**Clustering.** k-means (k-means++ starts, `n_init` restarts, fixed seed) in the transformed
+space, then refined (`refine="em"`, the default) as a **multinomial mixture**: each niche is a
+composition and a weight, fitted by EM from the k-means labels, with a window's niche its most
+probable one. The mixture models a window's counts as cells drawn from its niche, so it weighs
+a 6-cell window and a 20-cell one correctly; k-means in CLR space does not. On the niche tier,
+the nearest CLR centroid moved about 0.1 of each donor's windows from healthy cortex to injury
+(a healthy window with one macrophage looks injured in CLR). With the mixture, the niche
+abundances are as close to the truth as an oracle that knows the planted compositions (VV-NBH-05).
 
 **Choosing k.** For each k in `k`, the stability: the mean adjusted Rand index between
 clusterings of bootstrap resamples (each resample's centroids assign every window, so the ARI
@@ -41,9 +48,10 @@ is over all windows).
 modality's features are centred on their own mean before clustering, so the modality acts
 as a batch. Each niche records the share of its windows from each modality.
 
-**Transfer** (E3.4): a window gets the nearest centroid (in the same transform, centred like
-its modality), with a confidence of 1 − d₁ / d₂ (d₁, d₂ the nearest and second-nearest
-distances).
+**Transfer** (E3.4): with the mixture (`rule="likelihood"`, the default when the definition
+has one), a window gets its most probable niche, with the posterior probability as confidence.
+Without it (`rule="centroid"`), the nearest centroid in the same transform, centred like its
+modality, with a confidence of 1 − d₁ / d₂ (d₁, d₂ the nearest and second-nearest distances).
 - **Unassigned windows:** a window is **unassigned** when its counts do not fit the niche's
   mean composition: a G-test of its cell counts against that composition, p < `unassigned_alpha`
   (default 0.001). Windows unlike any niche are not forced into one.
@@ -164,6 +172,7 @@ class NicheDefinition:
     modality_share: list[dict]             # per niche: share of its windows from each modality
     settings: dict = field(default_factory=dict)
     stability: dict = field(default_factory=dict)
+    weights: list[float] = field(default_factory=list)   # the mixture's niche weights (refine="em")
     version: int | None = None
 
     @property
@@ -191,7 +200,7 @@ class NicheDefinition:
 
 def define(windows_by_modality: dict, types, name="niches", k=(3, 4, 5, 6), min_cells=5, seed=0, joint=True,
            resamples=10, min_stability=0.8, unassigned_alpha=1e-3,
-           transform_name="clr") -> tuple[NicheDefinition, pd.DataFrame]:
+           transform_name="clr", refine="em") -> tuple[NicheDefinition, pd.DataFrame]:
     """Define niche types from windows ({modality: windows frame}). Returns the definition and
     the training windows with their niche."""
     types = list(types)
@@ -217,12 +226,21 @@ def define(windows_by_modality: dict, types, name="niches", k=(3, 4, 5, 6), min_
     else:
         chosen = ks[0]
     c, lab, _ = kmeans(X, chosen, seed=seed)
-    props = counts_of(train, types)
-    props = props / props.sum(1, keepdims=True)
-    order = np.argsort(-np.bincount(lab, minlength=chosen))           # niche 1 = the commonest
+    counts = counts_of(train, types)
+    props = counts / counts.sum(1, keepdims=True)
+    weights = []
+    if refine == "em":
+        comp, weights, lab = mixture(counts, lab, chosen)
+    elif refine is not None:
+        raise ValueError(f"refine {refine!r}: em or None")
+    order = np.argsort(-np.bincount(lab, minlength=chosen), kind="stable")   # niche 1 = the commonest
     remap = {int(o): i for i, o in enumerate(order)}
     lab = np.array([remap[int(x)] for x in lab])
-    c = c[order]
+    c = np.array([X[lab == j].mean(0) if (lab == j).any() else c[order][j] for j in range(chosen)])
+    if refine == "em":
+        comp, weights = comp[order], np.asarray(weights)[order]
+    else:
+        comp = np.array([props[lab == j].mean(0) for j in range(chosen)])
     share = []
     for j in range(chosen):
         m = train.loc[lab == j, "modality"].value_counts(normalize=True)
@@ -230,16 +248,58 @@ def define(windows_by_modality: dict, types, name="niches", k=(3, 4, 5, 6), min_
     definition = NicheDefinition(
         name=name, types=types, centroids=c.tolist(), p_unassigned=unassigned_alpha, modality_means=means,
         names=[f"niche {j + 1}" for j in range(chosen)],
-        mean_composition=[props[lab == j].mean(0).tolist() for j in range(chosen)], modality_share=share,
+        mean_composition=comp.tolist(), modality_share=share,
         settings={"k": ks, "min_cells": min_cells, "seed": seed, "joint": joint, "pseudocount": PSEUDOCOUNT,
-                  "transform": transform_name, "method": "kmeans", "resamples": resamples,
+                  "transform": transform_name, "method": "kmeans", "refine": refine, "resamples": resamples,
                   "min_stability": min_stability},
-        stability={str(kk): v for kk, v in stab.items()})
+        stability={str(kk): v for kk, v in stab.items()}, weights=[float(x) for x in weights])
     return definition, train.assign(niche=[definition.names[j] for j in lab])
 
 
-def assign(definition: NicheDefinition, w: pd.DataFrame, modality=None) -> pd.DataFrame:
-    """Each window's niche (or "(unassigned)"), distance and confidence, by the nearest centroid."""
+SMOOTH = 1e-3     # added to a niche's composition, so a type never seen there is unlikely, not impossible
+
+
+def _log_composition(comp):
+    p = np.asarray(comp, float) + SMOOTH
+    return np.log(p / p.sum(1, keepdims=True))
+
+
+def posterior(counts, comp, weights) -> np.ndarray:
+    """windows × niches: each window's posterior probability of each niche under the mixture."""
+    L = np.asarray(counts, float) @ _log_composition(comp).T + np.log(np.clip(weights, 1e-12, None))
+    L -= L.max(1, keepdims=True)
+    R = np.exp(L)
+    return R / R.sum(1, keepdims=True)
+
+
+def mixture(counts, labels, k, iters=500, tol=1e-8):
+    """A multinomial mixture fitted by EM from hard labels. Returns (compositions k × types,
+    weights, the most probable niche of each window)."""
+    C = np.asarray(counts, float)
+    R = np.eye(k)[np.asarray(labels, int)]
+    for _ in range(iters):
+        w = R.mean(0)
+        P = R.T @ C
+        P = P / np.clip(P.sum(1, keepdims=True), 1e-12, None)
+        new = posterior(C, P, w)
+        done = np.abs(new - R).max() < tol
+        R = new
+        if done:
+            break
+    w = R.mean(0)
+    P = R.T @ C
+    P = P / np.clip(P.sum(1, keepdims=True), 1e-12, None)
+    return P, w, R.argmax(1)
+
+
+def assign(definition: NicheDefinition, w: pd.DataFrame, modality=None, rule=None) -> pd.DataFrame:
+    """Each window's niche (or "(unassigned)"), distance and confidence: by the mixture
+    (rule "likelihood", the default when the definition has one) or the nearest centroid."""
+    rule = rule or ("likelihood" if definition.weights else "centroid")
+    if rule not in ("likelihood", "centroid"):
+        raise ValueError(f"rule {rule!r}: likelihood or centroid")
+    if rule == "likelihood" and not definition.weights:
+        raise ValueError("this definition has no mixture (refine=None); use rule='centroid'")
     f = transform(counts_of(w, definition.types), definition.settings.get("transform", "clr"),
                   definition.settings.get("pseudocount", PSEUDOCOUNT))
     if definition.settings.get("joint", True):
@@ -251,11 +311,14 @@ def assign(definition: NicheDefinition, w: pd.DataFrame, modality=None) -> pd.Da
     d1 = d[np.arange(len(d)), o[:, 0]]
     d2 = d[np.arange(len(d)), o[:, 1]] if c.shape[0] > 1 else np.full(len(d), np.inf)
     near = o[:, 0]
-    # does each window's composition fit its niche? A G-test of its counts against the niche's mean
-    # composition (smoothed, so a type never seen there is unlikely, not impossible)
-    from scipy.stats import chi2
     counts = counts_of(w, definition.types)
-    comp = np.asarray(definition.mean_composition)[near] + 1e-3
+    if rule == "likelihood":
+        R = posterior(counts, definition.mean_composition, definition.weights)
+        near = R.argmax(1)
+    # does each window's composition fit its niche? A G-test of its counts against the niche's mean
+    # composition (smoothed)
+    from scipy.stats import chi2
+    comp = np.asarray(definition.mean_composition)[near] + SMOOTH
     comp = comp / comp.sum(1, keepdims=True)
     n = counts.sum(1, keepdims=True)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -265,9 +328,13 @@ def assign(definition: NicheDefinition, w: pd.DataFrame, modality=None) -> pd.Da
     out["niche"] = [definition.names[j] if p[i] >= definition.p_unassigned else "(unassigned)"
                     for i, j in enumerate(near)]
     out["fit_p"] = p
-    out["distance"] = d1
-    with np.errstate(divide="ignore", invalid="ignore"):
-        out["confidence"] = np.where(np.isfinite(d2) & (d2 > 0), 1 - d1 / d2, 1.0)
+    out["distance"] = d[np.arange(len(d)), near]
+    if rule == "likelihood":
+        out["confidence"] = R[np.arange(len(R)), near]
+    else:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            out["confidence"] = np.where(np.isfinite(d2) & (d2 > 0), 1 - d1 / d2, 1.0)
+    out["rule"] = rule
     out["definition"] = definition.ref if definition.version else definition.name
     return out
 
@@ -315,3 +382,78 @@ class NicheRegistry:
         d.pop("digest")
         d.pop("note", None)
         return NicheDefinition(**d, version=v)
+
+
+# ---- abundance (E3.6) -----------------------------------------------------------------------------
+
+UNASSIGNED = "(unassigned)"
+
+
+def abundance(assigned: pd.DataFrame, definition: NicheDefinition, by=("donor", "modality")) -> pd.DataFrame:
+    """Niche abundance per group of windows (default donor × modality), from assigned windows.
+
+    One row per group and niche (every niche of the definition, 0 where a group has none):
+    `windows`, `total` (the group's assigned windows), `proportion`, `unassigned` (the group's
+    unassigned windows), `cells` (in the niche's windows), and `comp:<type>`, the niche's mean
+    composition there (NA without windows). A group with no assigned window has NA proportions,
+    never 0 (D17)."""
+    by = list(by)
+    names = list(definition.names)
+    types = list(definition.types)
+    cols = by + ["definition", "niche", "windows", "total", "proportion", "unassigned", "cells"] + \
+        [f"comp:{t}" for t in types]
+    if assigned.empty:
+        return pd.DataFrame(columns=cols)
+    a = assigned.copy()
+    C = counts_of(a, types)
+    tot = C.sum(1, keepdims=True)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        F = np.where(tot > 0, C / tot, np.nan)
+    for j, t in enumerate(types):
+        a[f"comp:{t}"] = F[:, j]
+    rows = []
+    for key, part in a.groupby(by, sort=True, dropna=False):
+        key = key if isinstance(key, tuple) else (key,)
+        ok = part[part["niche"] != UNASSIGNED]
+        total = len(ok)
+        for n in names:
+            mine = ok[ok["niche"] == n]
+            row = dict(zip(by, key, strict=True))
+            row.update({"definition": definition.ref if definition.version else definition.name, "niche": n,
+                        "windows": len(mine), "total": total,
+                        "proportion": len(mine) / total if total else np.nan,
+                        "unassigned": int((part["niche"] == UNASSIGNED).sum()),
+                        "cells": int(mine["cells"].sum()) if len(mine) else 0})
+            for t in types:
+                row[f"comp:{t}"] = float(mine[f"comp:{t}"].mean()) if len(mine) else np.nan
+            rows.append(row)
+    return pd.DataFrame(rows, columns=cols)
+
+
+def as_long(ab: pd.DataFrame) -> pd.DataFrame:
+    """The abundance in the long form of `integrate.concordance` (donor, modality, depth, node,
+    count, total, proportion), niches as nodes at depth 0."""
+    out = ab.rename(columns={"niche": "node", "windows": "count"})
+    out = out[out["total"] > 0]
+    return out.assign(depth=0)[["donor", "modality", "depth", "node", "count", "total", "proportion"]]
+
+
+def concordance(ab: pd.DataFrame, a: str, b: str, scale="proportion", level=0.95) -> pd.DataFrame:
+    """Niche concordance between two modalities over the donors measured in both: Lin's CCC,
+    Bland–Altman and Pearson's r per niche (`integrate.concordance`)."""
+    from .concordance import concordance as conc
+    c = conc(as_long(ab), a, b, scale, level)
+    if len(c):
+        c = c.drop(columns="depth").rename(columns={"node": "niche"})
+        c.insert(0, "definition", ab["definition"].iloc[0])
+    return c
+
+
+def dataset_windows(frame: pd.DataFrame, spec, hierarchy=None, depth=None, column="cell_type", z_extent=None):
+    """The windows of one object table (`neighbourhoods.windows`), typed by `column` or by atlas
+    types at `depth` through (hierarchy, mappings)."""
+    from . import neighbourhoods as nb
+    f = frame if column == "cell_type" else frame.assign(cell_type=frame[column])
+    cells = nb.dataset_cells(f, hierarchy, depth)
+    w, _ = nb.windows(cells, spec, z_extent=z_extent)
+    return w

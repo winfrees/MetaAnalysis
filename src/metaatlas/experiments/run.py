@@ -188,6 +188,7 @@ class Experiments:
                          columns=["dataset", "problem"]).to_csv(out / "failed.csv", index=False)
             store = ObjectStore(v.store_root)
             comps, feats, dcomps, dfeats, spat, dspat, pbs, covs = [], [], [], [], [], [], [], []
+            nich, nwin, refs = [], [], {}
             expr_notes = []
             for i, (kind, o) in enumerate(outcomes):
                 if units.empty:
@@ -203,19 +204,29 @@ class Experiments:
                     pbs.append(pb.assign(outcome=i))
                     covs.append(cov.assign(outcome=i))
                     expr_notes += notes
+                elif kind == "niche":
+                    from ..integrate.niches import NicheRegistry
+                    reg = NicheRegistry.of(self.catalog)
+                    tab, win = aggregate.niche(store, units, o, reg)
+                    nich.append(tab.assign(outcome=i))
+                    nwin.append(win.assign(outcome=i))
+                    refs[str(i)] = reg.get(o.definition).ref
                 else:
                     u, dtab = aggregate.spatial(store, units, o, seed=spec.seed)
                     spat.append(u.assign(outcome=i))
                     dspat.append(dtab.assign(outcome=i))
             for name, parts in (("composition", comps), ("features", feats), ("spatial", spat),
                                 ("dataset_composition", dcomps), ("dataset_features", dfeats),
-                                ("dataset_spatial", dspat), ("pseudobulk", pbs), ("expression_coverage", covs)):
+                                ("dataset_spatial", dspat), ("pseudobulk", pbs), ("expression_coverage", covs),
+                                ("niches", nich), ("niche_windows", nwin)):
                 if parts:
                     pd.concat(parts, ignore_index=True).to_csv(out / f"{name}.csv", index=False)
             summary[v.id] = {"values": v.values, "datasets": len(units), "units": int(units["unit"].nunique()) if len(units) else 0,
                              "failed": len(failed)}
             if expr_notes:
                 summary[v.id]["expression_notes"] = expr_notes
+            if refs:
+                summary[v.id]["niche_definitions"] = refs      # outcome -> name@version used
         used_rel = sel.selected.get("source_release")
         data_releases = ({str(k): int(v) for k, v in used_rel.dropna().value_counts().sort_index().items()}
                          if used_rel is not None else {})

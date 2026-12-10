@@ -273,6 +273,15 @@ class Integrations:
             pd.concat(rp_long, ignore_index=True).to_csv(folder / "rna_protein.csv", index=False)
             pd.concat(rp_sum, ignore_index=True).to_csv(folder / "rna_protein_summary.csv", index=False)
         rp_sum = pd.concat(rp_sum, ignore_index=True) if rp_sum else pd.DataFrame()
+        niche_info = None
+        if spec.niches is not None:
+            niche_info = self._niches(spec, t, folder)
+            wide = t["donor_table"]
+            wide.to_csv(folder / "donor_table.csv", index=False)
+            try:
+                wide.to_parquet(folder / "donor_table.parquet", index=False)
+            except (ImportError, ValueError):
+                pass
         plug = {}
         for p in spec.plugins:
             out = folder / "plugins" / p.name
@@ -293,12 +302,56 @@ class Integrations:
                   "unmapped_objects": int(unmapped["objects"].sum()) if len(unmapped) else 0,
                   "hierarchy_issues": h.issues, "known_biases": spec.concordance.known_biases,
                   "modality_notes": _modality_notes(t, self._panel_families(spec, t)), "plugins": plug,
-                  "rna_protein": int(len(rp_sum)),
+                  "rna_protein": int(len(rp_sum)), **({"niches": niche_info} if niche_info else {}),
                   "environment": environment(), "metaatlas": __version__, "started": started, "finished": _now(),
                   "folder": str(folder)}
         (folder / "report.md").write_text(_report(record, t, conc, rp_sum), encoding="utf-8", newline="\n")
         (folder / "run.json").write_text(json.dumps(record, indent=1, default=str) + "\n", encoding="utf-8", newline="\n")
         return record
+
+    def _niches(self, spec, t, folder) -> dict:
+        """E3.6: windows of each used dataset, assigned the definition's niches; abundance per
+        donor × modality (`niches.csv`), niche columns in the donor table, and concordance."""
+        from . import niches as N
+        from .neighbourhoods import WindowSpec
+        ns = spec.niches
+        d = N.NicheRegistry.of(self.catalog).get(ns.definition)
+        wspec = WindowSpec(**ns.window)
+        depth = ns.depth or t["depth"]
+        mods = ns.modalities or list(spec.modalities)
+        per_window = []
+        for ds, (donor, mod) in sorted(t["frames"].items()):
+            if mod not in mods:
+                continue
+            w = N.dataset_windows(self.store.read(ds), wspec, (t["hierarchy"], t["mappings"]), depth)
+            if w.empty:
+                continue
+            a = N.assign(d, w, mod, rule=ns.rule)
+            per_window.append(a.assign(dataset=ds, donor=donor, modality=mod))
+        aw = pd.concat(per_window, ignore_index=True) if per_window else pd.DataFrame(
+            columns=["dataset", "donor", "modality", "window", "niche", "cells"])
+        keep = [c for c in ("dataset", "donor", "modality", "window", "slab", "x", "y", "thickness_um", "covered",
+                            "cells", "niche", "confidence", "fit_p", "rule", "definition") if c in aw.columns]
+        aw[keep].to_csv(folder / "niche_windows.csv", index=False)
+        ab = N.abundance(aw, d)
+        ab.to_csv(folder / "niches.csv", index=False)
+        wide = t["donor_table"].set_index("donor")
+        for mod in mods:
+            part = ab[ab["modality"] == mod]
+            for n in d.names:
+                p = part[part["niche"] == n].set_index("donor")
+                wide[f"{mod}:niche:{n}:windows"] = p["windows"].reindex(wide.index)
+                wide[f"{mod}:niche:{n}:proportion"] = p["proportion"].reindex(wide.index)
+        t["donor_table"] = wide.reset_index()
+        conc = []
+        for a, b in (ns.pairs if ns.pairs is not None else spec.concordance.pairs):
+            if a in mods and b in mods:
+                conc.append(N.concordance(ab, a, b, spec.concordance.scale, 1 - spec.concordance.alpha))
+        conc = pd.concat(conc, ignore_index=True) if conc else pd.DataFrame()
+        conc.to_csv(folder / "niche_concordance.csv", index=False)
+        return {"definition": d.ref, "window": wspec.record(), "depth": depth, "modalities": mods,
+                "windows": int(len(aw)), "unassigned": int((aw["niche"] == N.UNASSIGNED).sum()) if len(aw) else 0,
+                "rule": ns.rule or ("likelihood" if d.weights else "centroid")}
 
     def _panel_families(self, spec, t) -> list[str]:
         ds = t["datasets"]

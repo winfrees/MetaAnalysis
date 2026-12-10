@@ -70,23 +70,40 @@ def hex_lattice(x0, x1, y0, y1, spacing):
     return np.array(pts, float).reshape(-1, 2)
 
 
-def disc_rect_area(cx, cy, r, x0, x1, y0, y1):
-    """Area of the disc (cx, cy, r) inside the rectangle [x0, x1] × [y0, y1]: the integral of
-    the clipped chord over x (adaptive quadrature, ~1e-10 relative)."""
-    from scipy.integrate import quad
-    a, b = max(x0, cx - r), min(x1, cx + r)
-    if a >= b:
-        return 0.0
+def _H(x, r):
+    """An antiderivative of the half chord √(r² − x²)."""
+    x = np.clip(x, -r, r)
+    return 0.5 * (x * np.sqrt(np.maximum(r * r - x * x, 0.0)) + r * r * np.arcsin(x / r))
 
-    def chord(x):
-        h = np.sqrt(max(r * r - (x - cx) ** 2, 0.0))
-        return max(0.0, min(y1, cy + h) - max(y0, cy - h))
-    # the chord has kinks where it meets the rectangle's edges: give quad the break points
-    pts = [p for p in (cx, cx - np.sqrt(max(r * r - (y1 - cy) ** 2, 0)), cx + np.sqrt(max(r * r - (y1 - cy) ** 2, 0)),
-                       cx - np.sqrt(max(r * r - (y0 - cy) ** 2, 0)), cx + np.sqrt(max(r * r - (y0 - cy) ** 2, 0)))
-           if a < p < b]
-    val, _ = quad(chord, a, b, points=pts or None, limit=200, epsabs=1e-10, epsrel=1e-12)
-    return float(val)
+
+def _quadrant(a, b, r):
+    """Area of the disc (0, 0, r) where X ≤ a and Y ≤ b (arrays), in closed form."""
+    a, b = np.broadcast_arrays(np.asarray(a, float), np.asarray(b, float))
+    A = np.clip(a, -r, r)
+    c = np.sqrt(np.maximum(r * r - b * b, 0.0))
+    lo, hi = -c, np.minimum(c, A)                       # the part of [-r, A] with |x| < c
+    inner = np.where(hi > lo, _H(hi, r) - _H(lo, r), 0.0)
+    width = np.where(hi > lo, hi - lo, 0.0)
+    full = 2 * (_H(A, r) - _H(-r, r))                   # ∫ 2h over [-r, A]
+    pos = full - (inner - b * width)                    # b ≥ 0: the chord is cut at b where h > b
+    neg = inner + b * width                             # b < 0: only where h > −b, from −h to b
+    out = np.where(b >= r, full, np.where(b >= 0, pos, np.where(b <= -r, 0.0, neg)))
+    return np.where(a <= -r, 0.0, out)
+
+
+def disc_rect_areas(cx, cy, r, x0, x1, y0, y1) -> np.ndarray:
+    """Areas of discs (cx, cy arrays, radius r) inside the rectangle [x0, x1] × [y0, y1], exactly
+    (closed form: four quadrant areas, each from the antiderivative of the chord)."""
+    cx, cy = np.asarray(cx, float), np.asarray(cy, float)
+    q = lambda a, b: _quadrant(a - cx, b - cy, r)  # noqa: E731
+    return np.clip(q(x1, y1) - q(x0, y1) - q(x1, y0) + q(x0, y0), 0.0, np.pi * r * r)
+
+
+def disc_rect_area(cx, cy, r, x0, x1, y0, y1):
+    """Area of the disc (cx, cy, r) inside the rectangle [x0, x1] × [y0, y1]."""
+    if x0 <= cx - r and cx + r <= x1 and y0 <= cy - r and cy + r <= y1:
+        return float(np.pi * r * r)            # wholly inside
+    return float(disc_rect_areas([cx], [cy], r, x0, x1, y0, y1)[0])
 
 
 def _slabs(z, spec, z_extent=None):
@@ -123,28 +140,41 @@ def windows(cells: pd.DataFrame, spec: WindowSpec = WindowSpec(), extent=None, z
         centres = np.column_stack([x, y])
     r = spec.radius
     area = np.pi * r * r
-    covered = np.array([disc_rect_area(cx, cy, r, x0, x1, y0, y1) / area for cx, cy in centres])
+    covered = disc_rect_areas(centres[:, 0], centres[:, 1], r, x0, x1, y0, y1) / area
+    inside = ((centres[:, 0] - r >= x0) & (centres[:, 0] + r <= x1) & (centres[:, 1] - r >= y0)
+              & (centres[:, 1] + r <= y1))
+    covered[inside] = 1.0
     keep = covered >= spec.min_covered - 1e-12 if spec.edge == "drop" else np.ones(len(centres), bool)
     tree = cKDTree(np.column_stack([x, y]))
     found = tree.query_ball_point(centres[keep], r + 1e-9 * max(1.0, r))
     names = sorted(set(types))
-    rows, members = [], []
+    code = pd.Categorical(types, categories=names).codes
+    slabs = _slabs(z, spec, z_extent)
+    meta, mw, mc = [], [], []
     wid = 0
     for (cx, cy), cov, idx in zip(centres[keep], covered[keep], found, strict=True):
         idx = np.asarray(idx, int)
         if len(idx):     # exactly within the radius (the tree's tolerance only guards rounding)
             idx = idx[(x[idx] - cx) ** 2 + (y[idx] - cy) ** 2 <= r * r]
-        for s, (lo, hi) in enumerate(_slabs(z, spec, z_extent)):
+        for s_i, (lo, hi) in enumerate(slabs):
             sel = idx if lo is None else idx[(z[idx] >= lo) & (z[idx] < hi)]
-            counts = pd.Series(types[sel]).value_counts()
-            rows.append({"window": wid, "slab": s, "x": float(cx), "y": float(cy),
-                         "z_lo": None if lo is None else float(lo), "z_hi": None if hi is None else float(hi),
-                         "thickness_um": None if lo is None else float(hi - lo), "covered": float(cov),
-                         "cells": int(len(sel)), **{f"n:{t}": int(counts.get(t, 0)) for t in names}})
-            members.append(pd.DataFrame({"window": wid, "cell": sel}))
+            meta.append((wid, s_i, float(cx), float(cy), lo, hi, float(cov)))
+            mw.append(np.full(len(sel), wid))
+            mc.append(sel)
             wid += 1
-    w = pd.DataFrame(rows)
-    m = pd.concat(members, ignore_index=True) if members else pd.DataFrame(columns=["window", "cell"])
+    mw = np.concatenate(mw) if mw else np.zeros(0, int)
+    mc = np.concatenate(mc) if mc else np.zeros(0, int)
+    counts = np.zeros((wid, len(names)), int)
+    np.add.at(counts, (mw, code[mc]), 1)
+    w = pd.DataFrame(meta, columns=["window", "slab", "x", "y", "z_lo", "z_hi", "covered"])
+    lo_none = z is None
+    w["z_lo"] = None if lo_none else w["z_lo"].astype(float)
+    w["z_hi"] = None if lo_none else w["z_hi"].astype(float)
+    w.insert(6, "thickness_um", None if lo_none else w["z_hi"] - w["z_lo"])
+    w["cells"] = counts.sum(1)
+    for j, t in enumerate(names):
+        w[f"n:{t}"] = counts[:, j]
+    m = pd.DataFrame({"window": mw, "cell": mc})
     return w, m
 
 

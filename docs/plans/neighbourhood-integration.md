@@ -53,9 +53,22 @@ recorded in §0.
 - VV-NBH-03, 04 and 08.
 - Gene-programme features, and Xenium windows, come with the expression parts of E2.
 
+**Step 3 is built** (2026-12-10):
+- the niche definition is refined as a multinomial mixture, and transfer uses its posterior
+  (the nearest CLR centroid over-counted injury by about 0.1 per donor);
+- E3.6: niche abundance per donor × modality in integrations (`niches:`), in the donor table,
+  and niche concordance between modality pairs;
+- E3.7, the composition part: a `niche` outcome in experiments, fitted with the composition
+  models;
+- the window engine's edge coverage is now exact in closed form, and windowing is vectorised
+  (about 15× faster);
+- VV-NBH-05 (the imaging half) and VV-NBH-06.
+
 **Next:**
-1. Step 3: abundance, concordance and experiment outcomes (E3.6, E3.7).
-2. The Visium parts (E3.2, E3.5, E3.11) once E2 imports Visium.
+1. The Visium parts (E3.2, E3.5, E3.11) once E2 imports Visium, with VV-NBH-05's Visium half.
+2. With the expression parts: gene programmes (E3.3), niche pseudobulk and niche protein
+   profiles (E3.7), VV-NBH-07 and 12.
+3. The GUI (E3.8, VV-NBH-09).
 
 ## 0. Answers that shape this plan (2026-11-29)
 

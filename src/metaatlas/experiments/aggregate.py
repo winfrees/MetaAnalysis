@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from .spec import Composition, Expression, Feature, Spatial
+from .spec import Composition, Expression, Feature, Niche, Spatial
 
 UNASSIGNED = "(unassigned)"
 
@@ -135,3 +135,29 @@ def expression(objects_store, units: pd.DataFrame, ex: Expression) -> tuple[pd.D
     cov = pd.DataFrame([{"gene": g, "dataset": d, "unit": unit_of[d], "measured": g in measured[d]}
                         for g in genes for d in with_counts], columns=["gene", "dataset", "unit", "measured"])
     return pb[cols].reset_index(drop=True), cov, notes
+
+
+def niche(objects_store, units: pd.DataFrame, nc: Niche, registry, level="unit") -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Niche counts per unit (E3.7): unit, cell_type (the niche), count (windows), total,
+    proportion, definition; and the windows (dataset, unit, window, niche, confidence)."""
+    from ..integrate import niches as N
+    from ..integrate.neighbourhoods import WindowSpec
+    d = registry.get(nc.definition)
+    spec = WindowSpec(**nc.window)
+    parts = []
+    for ds, unit in sorted(zip(units["dataset_id"], units["unit"], strict=True)):
+        w = N.dataset_windows(objects_store.read(ds), spec, column=nc.level)
+        if w.empty:
+            continue
+        a = N.assign(d, w, None, rule=nc.rule)
+        parts.append(a.assign(dataset=ds, unit=unit if level == "unit" else ds))
+    cols = ["dataset", "unit", "window", "cells", "niche", "confidence", "definition"]
+    aw = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=cols)
+    ab = N.abundance(aw.assign(modality=""), d, by=["unit"])
+    names = list(nc.niches) if nc.niches else list(d.names)
+    ab = ab[ab["niche"].isin(names)].copy()
+    ab["total"] = ab.groupby("unit")["windows"].transform("sum")
+    ab["proportion"] = ab["windows"] / ab["total"].where(ab["total"] > 0)
+    out = ab.rename(columns={"niche": "cell_type", "windows": "count"})[
+        ["unit", "cell_type", "count", "total", "proportion", "definition"]]
+    return out.reset_index(drop=True), aw[cols]

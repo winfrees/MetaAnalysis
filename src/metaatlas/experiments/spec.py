@@ -17,6 +17,7 @@ selected cohorts → donor-level summaries, ready for the statistics of M5.
         - composition: {types: [Macrophage, T cell]}       # proportions (all types if omitted)
         - feature: {name: "cells: CD68 mean", by: cell_type}
         - expression: {genes: [HAVCR1], types: [PT]}       # counts (Xenium, snRNA-seq): pseudobulk
+        - niche: {definition: kidney-niches@2}             # niche proportions (E3.7)
       contrasts: [[AKI, REF], [CKD, REF]]
       covariates: [sex, age_band]
       batch: [site]
@@ -93,6 +94,24 @@ class Expression(BaseModel):
     normalize: Literal["TMM", "none"] = "TMM"   # library sizes scaled by edgeR's TMM factors
 
 
+class Niche(BaseModel):
+    """Niche proportions per unit (E3.7): each dataset's windows assigned a registered niche
+    definition, counted per unit and compared with the composition models."""
+
+    model_config = ConfigDict(extra="forbid")
+    definition: str = Field(min_length=1)       # name@version (name alone: the latest at run time)
+    level: str = "cell_type"                    # the object table column that types the cells
+    window: dict[str, Any] = {}                 # WindowSpec settings
+    rule: Literal["likelihood", "centroid"] | None = None
+    niches: list[str] | None = None             # the niches compared (default: all)
+
+    @model_validator(mode="after")
+    def _window(self):
+        from ..integrate.neighbourhoods import WindowSpec
+        WindowSpec(**self.window)
+        return self
+
+
 class Spatial(BaseModel):
     """Neighbourhood enrichment of `to` cells around `from` cells (M5)."""
 
@@ -118,7 +137,8 @@ class Models(BaseModel):
     bayesian: dict[str, Any] = {}       # warmup, samples, chains, reference, fdr
 
 
-OUTCOMES = {"composition": Composition, "feature": Feature, "spatial": Spatial, "expression": Expression}
+OUTCOMES = {"composition": Composition, "feature": Feature, "spatial": Spatial, "expression": Expression,
+            "niche": Niche}
 
 
 class Design(BaseModel):
@@ -138,7 +158,7 @@ class Design(BaseModel):
         for o in v:
             if len(o) != 1 or next(iter(o)) not in OUTCOMES:
                 raise ValueError("each outcome is one of {composition: …}, {feature: …}, {spatial: …}, "
-                                 "{expression: …}")
+                                 "{expression: …}, {niche: …}")
             kind, body = next(iter(o.items()))
             OUTCOMES[kind](**(body or {}))
         return v

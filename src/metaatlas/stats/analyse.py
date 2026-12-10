@@ -5,7 +5,9 @@ For every variant, outcome and contrast:
 - feature outcomes: the feature model, per cell type;
 - spatial outcomes: the unit-level z model;
 - expression outcomes: the pseudobulk model (`design.models.pseudobulk`: voom or nb-ql), per
-  cell type and gene (E1.6).
+  cell type and gene (E1.6);
+- niche outcomes: the composition models over niche counts per unit (E3.7), each row citing the
+  niche definition (`name@version`).
 
 Tests are adjusted for multiple testing within each family (one outcome, model, variant and
 contrast, across cell types or features). Writes:
@@ -57,9 +59,12 @@ def analyse(folder, spec: ExperimentSpec | None = None, models=None) -> dict:
                         "n_units": len(design.units)}
                 small = _warn_small(design, a, b, spec.design.unit)
                 notes = design.notes + small
-                if kind == "composition":
-                    c = pd.read_csv(vdir / "composition.csv")
-                    c = c[c["outcome"] == i].pivot(index="unit", columns="cell_type", values="count").fillna(0)
+                if kind in ("composition", "niche"):
+                    c = pd.read_csv(vdir / ("composition.csv" if kind == "composition" else "niches.csv"))
+                    c = c[c["outcome"] == i]
+                    if kind == "niche":
+                        base["definition"] = str(c["definition"].iloc[0]) if len(c) else ""
+                    c = c.pivot(index="unit", columns="cell_type", values="count").fillna(0)
                     for model in comp_models:
                         kw = {}
                         if model == "propeller":
