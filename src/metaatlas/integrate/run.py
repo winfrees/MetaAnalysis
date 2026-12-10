@@ -350,29 +350,95 @@ class Integrations:
         (folder / "run.json").write_text(json.dumps(record, indent=1, default=str) + "\n", encoding="utf-8", newline="\n")
         return record
 
+    def _windows_of(self, spec, t, ds, mod, depth, wspec, sspec, factors=None):
+        """One dataset's windows: its spots for a spot modality (E3.2), else windows of its cells."""
+        from . import niches as N
+        from . import spots as SP
+        if mod in spec.deconvolution:
+            return SP.spot_windows(self._deconv(), self.store, ds, spec.deconvolution[mod], t["hierarchy"], depth,
+                                   sspec, factors)
+        return N.dataset_windows(self.store.read(ds), wspec, (t["hierarchy"], t["mappings"]), depth), None
+
+    def windows(self, spec: IntegrationSpec, modalities=None, window=None, spots=None, depth=None) -> dict:
+        """{modality: windows of every used dataset} (with dataset and donor columns), to define
+        niches from (`niches.define`): cell windows for cell-resolved modalities, spots for spot
+        modalities. Settings as the integration's `niches:` (window, spots, depth)."""
+        from . import spots as SP
+        from .neighbourhoods import WindowSpec
+        ns = spec.niches
+        t = self.tables(spec)
+        wspec = WindowSpec(**(window if window is not None else (ns.window if ns else {})))
+        sspec = SP.SpotSpec(**(spots if spots is not None else (ns.spots if ns else {})))
+        depth = depth or (ns.depth if ns and ns.depth else t["depth"])
+        out = {}
+        for ds, (donor, mod) in sorted(t["frames"].items()):
+            if modalities and mod not in modalities:
+                continue
+            w, _ = self._windows_of(spec, t, ds, mod, depth, wspec, sspec)
+            if len(w):
+                out.setdefault(mod, []).append(w.assign(dataset=ds, donor=donor))
+        return {m: pd.concat(v, ignore_index=True) for m, v in out.items()}
+
     def _niches(self, spec, t, folder) -> dict:
         """E3.6: windows of each used dataset, assigned the definition's niches; abundance per
         donor × modality (`niches.csv`), niche columns in the donor table, and concordance."""
         from . import niches as N
+        from . import spots as SP
         from .neighbourhoods import WindowSpec
         ns = spec.niches
         d = N.NicheRegistry.of(self.catalog).get(ns.definition)
         wspec = WindowSpec(**ns.window)
+        sspec = SP.SpotSpec(**ns.spots)
         depth = ns.depth or t["depth"]
         mods = ns.modalities or list(spec.modalities)
-        per_window = []
+        spot_mods = [m for m in mods if m in spec.deconvolution]
+        # E3.5: the bias factors of each spot modality against a cell-resolved one
+        factors, fac_tables = {}, []
+        if isinstance(ns.correction, dict):                 # given factors
+            for m in spot_mods:
+                factors[m] = {str(k): float(v) for k, v in ns.correction.items()}
+                fac_tables.append(pd.DataFrame({"type": list(factors[m]), "factor": list(factors[m].values()),
+                                                "applied": True, "modality": m, "against": "(given)", "depth": depth}))
+        elif ns.correction:
+            if ns.correction in spec.deconvolution or ns.correction not in spec.modalities:
+                raise ValueError(f"niches.correction {ns.correction!r}: a cell-resolved modality of this integration")
+            for m in spot_mods:
+                by_donor = {}
+                for ds, (donor, mod) in sorted(t["frames"].items()):
+                    if mod == m:
+                        w, _ = self._windows_of(spec, t, ds, mod, depth, wspec, sspec)
+                        x = w[[c for c in w.columns if c.startswith("n:")]].div(w["cells"], axis=0)
+                        x.columns = [c[2:] for c in x.columns]
+                        by_donor[donor] = pd.concat([by_donor[donor], x]) if donor in by_donor else x
+                ft = SP.bias_factors(by_donor, t["proportions"], ns.correction, depth)
+                factors[m] = dict(zip(ft["type"], ft["factor"], strict=True))
+                fac_tables.append(ft.assign(modality=m, against=ns.correction, depth=depth))
+        if fac_tables:
+            pd.concat(fac_tables, ignore_index=True).to_csv(folder / "niche_bias_factors.csv", index=False)
+        per_window, spot_reports = [], []
         for ds, (donor, mod) in sorted(t["frames"].items()):
             if mod not in mods:
                 continue
-            w = N.dataset_windows(self.store.read(ds), wspec, (t["hierarchy"], t["mappings"]), depth)
+            if mod in spot_mods:
+                variants = [(mod, None)] + ([(f"{mod}:corrected", factors[mod])] if mod in factors else [])
+                for label, fac in variants:
+                    w, rep = self._windows_of(spec, t, ds, mod, depth, wspec, sspec, fac)
+                    spot_reports.append({**rep, "modality": label})
+                    if not w.empty:     # corrected spots are centred like the uncorrected ones
+                        a = N.assign(d, w, mod, rule=ns.rule)
+                        per_window.append(a.assign(dataset=ds, donor=donor, modality=label))
+                continue
+            w, _ = self._windows_of(spec, t, ds, mod, depth, wspec, sspec)
             if w.empty:
                 continue
             a = N.assign(d, w, mod, rule=ns.rule)
             per_window.append(a.assign(dataset=ds, donor=donor, modality=mod))
         aw = pd.concat(per_window, ignore_index=True) if per_window else pd.DataFrame(
             columns=["dataset", "donor", "modality", "window", "niche", "cells"])
-        keep = [c for c in ("dataset", "donor", "modality", "window", "slab", "x", "y", "thickness_um", "covered",
-                            "cells", "niche", "confidence", "fit_p", "rule", "definition") if c in aw.columns]
+        mods = mods + [f"{m}:corrected" for m in factors]
+        keep = [c for c in ("dataset", "donor", "modality", "window", "barcode", "slab", "x", "y", "thickness_um",
+                            "covered", "cells", "niche", "confidence", "fit_p", "rule", "definition")
+                if c in aw.columns]
         aw[keep].to_csv(folder / "niche_windows.csv", index=False)
         ab = N.abundance(aw, d)
         ab.to_csv(folder / "niches.csv", index=False)
@@ -385,14 +451,23 @@ class Integrations:
                 wide[f"{mod}:niche:{n}:proportion"] = p["proportion"].reindex(wide.index)
         t["donor_table"] = wide.reset_index()
         conc = []
-        for a, b in (ns.pairs if ns.pairs is not None else spec.concordance.pairs):
+        pairs = list(ns.pairs if ns.pairs is not None else spec.concordance.pairs)
+        pairs += [(f"{a}:corrected", b) for a, b in pairs if a in factors] + \
+                 [(a, f"{b}:corrected") for a, b in pairs if b in factors]
+        for a, b in pairs:
             if a in mods and b in mods:
                 conc.append(N.concordance(ab, a, b, spec.concordance.scale, 1 - spec.concordance.alpha))
         conc = pd.concat(conc, ignore_index=True) if conc else pd.DataFrame()
         conc.to_csv(folder / "niche_concordance.csv", index=False)
         return {"definition": d.ref, "window": wspec.record(), "depth": depth, "modalities": mods,
                 "windows": int(len(aw)), "unassigned": int((aw["niche"] == N.UNASSIGNED).sum()) if len(aw) else 0,
-                "rule": ns.rule or ("likelihood" if d.weights else "centroid")}
+                "rule": ns.rule or ("likelihood" if d.weights else "centroid"),
+                **({"spots": {"settings": sspec.record(), "datasets": spot_reports}} if spot_reports else {}),
+                **({"correction": {"against": ns.correction if isinstance(ns.correction, str) else "(given)",
+                                   "factors": factors,
+                                   "supported": {m: sorted(ft.loc[ft["supported"].astype(bool), "type"])
+                                                 for m, ft in zip(factors, fac_tables, strict=True)
+                                                 if "supported" in ft.columns}}} if factors else {})}
 
     def _panel_families(self, spec, t) -> list[str]:
         ds = t["datasets"]

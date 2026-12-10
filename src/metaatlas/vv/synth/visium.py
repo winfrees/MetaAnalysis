@@ -30,6 +30,14 @@ Clusters (`graphclust`) are each spot's majority niche.
 cells, the true proportions (`perfect`) and a noisy table with a known per-type bias
 (`BIAS`, then renormalised, with Dirichlet noise), in `manifest/data/visium-deconvolution/`.
 
+**A matched scRNA-seq reference** (for E2.10's reference building and E2.5's pipelines):
+`REF_DONORS` donors with a Visium section also get a scRNA-seq dataset
+(`<specimen>-<region>-scrnaseq`, an AnnData file), whose cells are drawn from that section's
+cells, with the same gene model (each cell's counts NB around its type's mean ×
+`REF_CAPTURE`). Labels are tier S3's (PT-S1 / PT-S3, EC-GC / EC-PTC, POD, MAC, T, FIB, and
+`Immune` for a share of immune cells), so S3's mappings apply; no planted effect. Written only
+when anndata is installed.
+
 Truth: `truth/visium.json` (the parameters), `truth/visium.csv` (per dataset),
 `truth/visium/<dataset>.spots.csv` (per spot: barcode, array and pixel positions, the
 position in the tissue in µm, cells per type, majority niche, purity, library factor).
@@ -59,6 +67,8 @@ GENES, QUICK_GENES = 2000, 400
 PLANTED = {"gene": "HAVCR1", "cell_type": "PT", "niche": "injury", "cohort": "AKI", "fold": 3.0}
 BIAS = {"Podocyte": 0.5, "Macrophage": 1.3}      # the noisy deconvolution's per-type bias
 NOISE_CONCENTRATION = 50.0
+REF_DONORS, REF_CELLS, QUICK_REF_CELLS = 6, 1500, 600
+REF_CAPTURE = 1.0
 
 
 def genes(quick=False):
@@ -123,7 +133,7 @@ def add(folder, seed=None, quick=None) -> dict:
     spots_xy = lattice(-MARGIN_UM, field + MARGIN_UM, -MARGIN_UM, field + MARGIN_UM)
     full = (field + 2 * OFFSET_UM) / MPP
     scalef = {"hires": HIRES_PX / full, "lowres": LOWRES_PX / full}
-    files, rows = [], []
+    files, rows, sections = [], [], []
     for k, r in enumerate(vis.itertuples()):
         did, donor, cohort = r.dataset, r.donor, r.cohort
         if known is not None and donor in known.index:
@@ -132,6 +142,7 @@ def add(folder, seed=None, quick=None) -> dict:
             planted = sn.cohort_proportions(cohort)
             props = dict(zip(names, rng.dirichlet([planted[n] * sn.CONCENTRATION for n in names]), strict=True))
         cells = sn.layout(rng, field, props)
+        sections.append((r, cells))
         tree = cKDTree(cells[["x", "y"]].to_numpy())
         found = tree.query_ball_point(spots_xy[:, :2], SPOT_UM / 2)
         ti = {t: i for i, t in enumerate(TYPES)}
@@ -210,6 +221,8 @@ def add(folder, seed=None, quick=None) -> dict:
         files.append((did, f"data/visium/{did}", "omics", "visium"))
         rows.append({"dataset": did, "donor": donor, "cohort": cohort, "layout": layout, "spots": n_spots,
                      "in_tissue": int(under.sum()), "cells": int(len(cells)), "field_um": field})
+    ref = _reference(man, truth, sections, gl, mu, seed, quick)
+    files += ref["files"]
     with open(man / "files.csv", "a", newline="", encoding="utf-8") as f:
         csv.writer(f, lineterminator="\n").writerows(files)
     pd.DataFrame(rows, columns=["dataset", "donor", "cohort", "layout", "spots", "in_tissue", "cells",
@@ -218,9 +231,61 @@ def add(folder, seed=None, quick=None) -> dict:
                "microns_per_pixel": MPP, "spot_um": SPOT_UM, "spacing_um": SPACING_UM, "scalefactors": scalef,
                "capture": CAPTURE, "library_sd": LIBRARY_SD, "dispersion": DISPERSION, "genes": len(gl),
                "planted": PLANTED, "deconvolution_bias": BIAS, "noise_concentration": NOISE_CONCENTRATION,
-               "niche_proportions": "niche tier" if known is not None else "drawn"}
+               "niche_proportions": "niche tier" if known is not None else "drawn",
+               "reference": {k: v for k, v in ref.items() if k != "files"}}
     (truth / "visium.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
     return summary
+
+
+def _reference(man, truth, sections, gl, mu, seed, quick) -> dict:
+    """The matched scRNA-seq reference datasets (see the module's description)."""
+    try:
+        import anndata
+    except ImportError:
+        return {"datasets": [], "files": [], "note": "anndata is not installed: no reference written"}
+    import scipy.sparse as sp
+
+    from .omics import IMMUNE_COARSE, SUBTYPES
+    rng = np.random.default_rng([seed, 12])
+    n_cells = QUICK_REF_CELLS if quick else REF_CELLS
+    chosen, seen = [], set()
+    for r, cells in sections:                   # one section per donor, the first REF_DONORS donors
+        if r.donor not in seen and len(chosen) < REF_DONORS:
+            seen.add(r.donor)
+            chosen.append((r, cells))
+    dsv = pd.read_csv(man / "datasets.csv", dtype=str, keep_default_na=False)
+    new_rows, files, out = [], [], []
+    for r, cells in chosen:
+        base = dsv[dsv["id"] == r.dataset].iloc[0].to_dict()
+        did = r.dataset[: -len("-visium")] + "-scrnaseq"
+        new_rows.append({**base, "id": did, "modality": "scrnaseq", "qc": "passed"})
+        pick = rng.choice(len(cells), size=min(n_cells, len(cells)), replace=False)
+        types = cells["type"].to_numpy()[pick]
+        ti = np.array([TYPES.index(t) for t in types])
+        lib = rng.lognormal(0.0, LIBRARY_SD, len(pick))
+        X = _nb(rng, mu[ti] * REF_CAPTURE * lib[:, None]).astype(np.float32)
+        labels = []
+        for t in types:
+            subs = SUBTYPES[t]
+            lab = subs[rng.choice(len(subs), p=[w for _, w in subs])][0]
+            if t in ("Macrophage", "T cell") and rng.random() < IMMUNE_COARSE:
+                lab = "Immune"
+            labels.append(lab)
+        obs = pd.DataFrame({"cell_type": pd.Categorical(labels), "true_type": types, "total_counts": X.sum(1),
+                            "n_genes_by_counts": (X > 0).sum(1).astype(np.int64)},
+                           index=[f"{did}-{i + 1}" for i in range(len(pick))])
+        a = anndata.AnnData(X=sp.csr_matrix(X), obs=obs, var=pd.DataFrame(index=gl))
+        name = f"data/{did}.h5ad"
+        a.write_h5ad(man / name)
+        files.append((did, name, "table", "anndata"))
+        out.append({"dataset": did, "donor": r.donor, "cells": len(pick),
+                    **{f"n:{t}": int((types == t).sum()) for t in TYPES}})
+    if new_rows:
+        pd.concat([dsv, pd.DataFrame(new_rows)], ignore_index=True)[list(dsv.columns)].to_csv(
+            man / "datasets.csv", index=False, lineterminator="\n")
+    pd.DataFrame(out).to_csv(truth / "visium_reference.csv", index=False, lineterminator="\n")
+    return {"datasets": [o["dataset"] for o in out], "files": files, "cells_per_dataset": n_cells,
+            "capture": REF_CAPTURE}
 
 
 def _barcode(k, s):

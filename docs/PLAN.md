@@ -636,7 +636,8 @@ VV-NBH-01, 02 and 11. **E3 step 2 is built:** niche definition, transfer and ver
 records, with VV-NBH-03, 04 and 08. **E3 step 3 is built:** niche abundance and concordance in
 integrations, and niche outcomes in experiments, with VV-NBH-05 and 06. **The E2 Visium step
 is built:** the Space Ranger adapter, the spot map and image tiles, tier S3b and Visium in
-IBIF napari, with VV-VIZ-03 ([`visium.md`](visium.md)).
+IBIF napari, with VV-VIZ-03 ([`visium.md`](visium.md)). **Deconvolution is built:** import (VV-VIZ-04, 05),
+references and method pipelines (VV-VIZ-08, 09; [`deconvolution.md`](deconvolution.md)).
 
 | # | Extension | Plan | Summary |
 |---|---|---|---|

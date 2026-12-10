@@ -6,7 +6,7 @@ A `PipelineSpec` is a dataset-level analysis defined once and applied to many da
     name: cortex-immune-3d
     version: 3
     description: nuclei, whole cells, measurements
-    adapter: ibif-napari                 # or vtea-core, external-command
+    adapter: ibif-napari                 # or vtea-core, external-command, deconvolution (E2.5)
     requires:                            # the input contract (see contract.py)
       modality: [3d-cytometry]
       qc: [passed]
@@ -33,7 +33,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 FORMAT_VERSION = 1
-ADAPTERS = ("ibif-napari", "vtea-core", "external-command")
+ADAPTERS = ("ibif-napari", "vtea-core", "external-command", "deconvolution")
 INFORMATIONAL_PROTOCOL_KEYS = ("created", "environment", "source")
 
 

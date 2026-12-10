@@ -59,9 +59,37 @@ See [`../visium.md`](../visium.md).
 Pies per spot are left for the web client, because Vega-Lite's arc mark has no data-unit
 size; the dominant type is drawn instead.
 
+**References and deconvolution pipelines are built** (2026-12-10): E2.10 and the second half of E2.5.
+- `metaatlas reference build`: references from the catalogue's single-cell datasets.
+  - Types are taken at a hierarchy depth.
+  - Unresolved cells are counted.
+  - Weak types are coarsened by `min_cells` and `min_donors`, with the merges reported.
+  - Signatures are per-dataset scaled.
+  - The cells are written as MEX and as h5ad.
+  - Versions are immutable and content-addressed.
+- The `deconvolution` pipeline adapter.
+  - It runs on each Visium dataset through the engine, with the method, settings, reference
+    and data checksums in the cache key.
+  - Results are stored with their provenance.
+  - Methods: `nnls` built in; RCTD, cell2location and ENIGMA through shipped wrappers, with
+    environment files and a `dry_run` setting.
+- VV-VIZ-08 and 09.
+- How-to: [`../deconvolution.md`](../deconvolution.md).
+
+Two departures from the table in §4:
+- **The reference builder is a command, not an engine step.** It reads many datasets at once
+  and writes one artefact, while engine steps run per dataset. It is versioned and
+  content-hashed all the same, and the deconvolution step names its version.
+- **Deconvolution is an adapter of its own**, `deconvolution`, rather than a bare
+  `external-command`. The adapter prepares the spots and the reference, and stores the result;
+  the methods still run as external commands.
+
+The wrappers have been dry-run, but not yet run against installed RCTD, cell2location and
+ENIGMA packages (see the status note in deconvolution.md).
+
 **Next:**
-1. Deconvolution pipelines: E2.10 (references) and E2.5's method steps.
-2. Spatial statistics: E2.6.
+1. Spatial statistics: E2.6.
+2. E3's Visium parts: spots as probabilistic neighbourhoods (E3.2), and bias correction (E3.5).
 
 ## 0. Answer that shapes this plan (2026-11-29)
 

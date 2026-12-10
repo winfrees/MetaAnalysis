@@ -399,8 +399,8 @@ def nbh05_abundance(ctx: Context) -> Result:
     res.add("niche abundance joins the donor × modality table, citing its definition",
             len(cols) == 2 * d.k and run["niches"]["definition"] == d.ref and set(ab["definition"]) == {d.ref},
             f"{len(cols)} niche columns; definition {run['niches']['definition']}", f"{2 * d.k} columns; {d.ref}")
-    res.notes.append("The Visium half of this requirement (recovering a planted deconvolution bias) comes "
-                     "with Visium spots (E3.2).")
+    res.notes.append("The Visium half of this requirement (spots, and a planted deconvolution bias) is "
+                     "VV-NBH-13.")
     return res
 
 

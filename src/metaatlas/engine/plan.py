@@ -136,6 +136,9 @@ def make_plan(catalog, spec: PipelineSpec, datasets=None, seed=0, image_axes=Non
             "channels": [{"index": c["index"], "name": c["name"], "marker": c.get("marker")} for c in dch],
             "roles": fit.channels,
         }
+        omics = sorted((f["path"], f["sha256"]) for f in dfiles if f.get("role") == "omics")
+        if omics:                       # spot and count data (E2.5): their checksums are inputs too
+            inputs["omics"] = omics
         inputs_digest = digest(inputs)
         steps, keys = [], {}
         for i, name in enumerate(names):

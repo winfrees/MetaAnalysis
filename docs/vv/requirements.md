@@ -72,6 +72,8 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-VIZ-03 | Views | Spots are drawn at the right place and size over the image | verification | A | E2 | G2 | checked |
 | VV-VIZ-04 | Views | Deconvolution results are imported and mapped exactly | verification | A | E2 | G2, G4 | checked |
 | VV-VIZ-05 | Views | Spot-based proportions recover the truth | validation | A | E2 | G2, G4 | checked |
+| VV-VIZ-08 | Views | Deconvolution references are built as specified, and versioned | verification | A | E2 | G2, G4 | checked |
+| VV-VIZ-09 | Views | Deconvolution runs as a pipeline step | verification | A | E2 | G2, G4 | checked |
 | VV-VIZ-06 | Views | Every new view keeps its web path | verification | B | E2 | G2 | checked |
 | VV-VIZ-07 | Views | Large data stay usable | verification | B | E2 | G2 | checked |
 | VV-NBH-01 | Neighbourhoods | Window compositions are exact | verification | A | E3 | G5 | checked |
@@ -79,6 +81,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-NBH-03 | Neighbourhoods | Niche types are recovered from windows | validation | A | E3 | G5 | checked |
 | VV-NBH-04 | Neighbourhoods | Niches transfer to other modalities | validation | A | E3 | G5 | checked |
 | VV-NBH-05 | Neighbourhoods | Niche abundance agrees across modalities | validation | A | E3 | G5 | checked |
+| VV-NBH-13 | Neighbourhoods | Visium spots are neighbourhoods, and their deconvolution bias can be corrected | validation | A | E3 | G5 | checked |
 | VV-NBH-06 | Neighbourhoods | Cohort differences in niches are found and calibrated | validation | A | E3 | G4 | checked |
 | VV-NBH-08 | Neighbourhoods | Niche versions and provenance | verification | A | E3 | G6 | checked |
 | VV-NBH-11 | Neighbourhoods | Slab thickness | validation | B | E3 | G5 | checked |
@@ -94,10 +97,10 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | Goal | Requirements |
 |---|---|
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
-| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-06, VV-VIZ-07, VV-UX-01 |
+| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-08, VV-VIZ-09, VV-VIZ-06, VV-VIZ-07, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
-| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-NBH-06, VV-PERF-02 |
-| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-11 |
+| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-VIZ-08, VV-VIZ-09, VV-NBH-06, VV-PERF-02 |
+| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-11 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-NBH-08, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
 
@@ -1140,6 +1143,48 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 *kind: validation; risk class A; gate E2; goals G2, G4*
 
+## VV-VIZ-08: Deconvolution references are built as specified, and versioned
+
+**Requirement.** A reference built from the catalogue's single-cell datasets shall have every resolved cell in its type, signatures equal to an independent computation, coarsening of weak types into their parent as specified, and immutable versions.
+
+**Feature.** references (ReferenceSpec, ReferenceRegistry.build)
+
+**Method.** Test: tier S3b's matched scRNA-seq datasets (sub-type labels; some immune cells labelled only Immune), read independently from their .h5ad files; rebuilt with min_cells just above the T cell count and with min_donors above the donor count.
+
+**Acceptance criteria.**
+
+- the types are the hierarchy's leaves, with every resolved cell, and unresolved cells are counted
+- signatures equal an independent computation (per-dataset library scaling, then type means)
+- the cells files (MEX for R, h5ad for Python) hold the same cells, counts and labels
+- a type below min_cells is merged with its siblings into the parent, which takes the unresolved cells
+- min_donors coarsens likewise, up to the root at most
+- a rebuild of the same content returns its version; other content gets the next; none is rewritten
+- a selection without single-cell data is refused
+
+*kind: verification; risk class A; gate E2; goals G2, G4*
+
+## VV-VIZ-09: Deconvolution runs as a pipeline step
+
+**Requirement.** A deconvolution pipeline shall run through the engine on every Visium dataset, cache and store its results with their provenance, give an external method its documented inputs, and fail a dataset (storing nothing) when the method fails.
+
+**Feature.** pipelines.deconvolve (DeconvolutionAdapter, nnls); engine (collect); deconvolution.DeconvolutionStore
+
+**Method.** Test: tier S3b with the reference of VV-VIZ-08; the built-in nnls method against the truth; a stand-in external method that records its inputs and returns the truth, or fails as told. (The RCTD, cell2location and ENIGMA wrappers use the same contract; their dry runs are tested in tests/test_deconvolve.py.)
+
+**Acceptance criteria.**
+
+- a deconvolution pipeline runs on every Visium dataset, and stores each result with its provenance
+- a rerun is taken from the cache, and the stored results are not rewritten
+- nnls recovers the spots' compositions far better than no information
+- nnls recovers each section's mean composition
+- an external method is given every spot under tissue, its counts over the shared genes, and positions in µm
+- its table comes back to the store as written
+- the stored result records the method, settings, reference and pipeline
+- a failing method, a stray barcode, a missing reference or program fail the dataset, with the reason, and store nothing
+- an abundance table is stored as abundances
+
+*kind: verification; risk class A; gate E2; goals G2, G4*
+
 ## VV-VIZ-06: Every new view keeps its web path
 
 **Requirement.** Each new view shall come through a declared endpoint with contract cases, as a valid plot specification, with the endpoint listed in its section's web-readiness note.
@@ -1242,7 +1287,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 **Feature.** integrate.niches (abundance, concordance); integrate.run (niches)
 
-**Method.** Test: an integration of the niche tier (2D sections, 50 µm volumes) with a registered definition; each donor's proportions against the planted layout's, and against an oracle labelling of the same windows with the true compositions. The Visium half (a planted deconvolution bias) comes with Visium spots (E3.2).
+**Method.** Test: an integration of the niche tier (2D sections, 50 µm volumes) with a registered definition; each donor's proportions against the planted layout's, and against an oracle labelling of the same windows with the true compositions. The Visium half (spots, and a planted deconvolution bias) is VV-NBH-13.
 
 **Acceptance criteria.**
 
@@ -1250,6 +1295,26 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - no niche is systematically over- or under-counted beyond what the windows themselves give
 - concordance between two imaging modalities finds no bias where none is planted
 - niche abundance joins the donor × modality table, citing its definition
+
+*kind: validation; risk class A; gate E3; goals G5*
+
+## VV-NBH-13: Visium spots are neighbourhoods, and their deconvolution bias can be corrected
+
+**Requirement.** Visium spots shall be niche windows with their deconvolved compositions, give each donor's niche proportions as closely as the spots allow, and the optional correction shall measure a planted deconvolution bias and remove most of its effect on niche abundance, reported beside the uncorrected results (the Visium half of VV-NBH-05).
+
+**Feature.** integrate.spots (spot_windows, correction_factors, correct); integrate.run (niches: spots, correction)
+
+**Method.** Test: the niche tier and tier S3b in one catalogue (S3b's sections follow the same donors' niche proportions); niches defined on the 2D windows, transferred to the spots through integrations with S3b's perfect and noisy tables; against the spots' true majority niches, an oracle labelling of their true cell counts, and the planted bias.
+
+**Acceptance criteria.**
+
+- every spot under tissue is a window at its position, its expected counts the deconvolved proportions × cells per spot
+- with the perfect table, each donor's niche proportions from spots are as close to the spots' true majority niches as the best possible labelling
+- the factors measured by concordance are the planted bias times the sections' own difference
+- where no bias is planted, no factor is reported as supported (its donor-bootstrap interval holds 1)
+- with the planted factors, the correction brings the spots' composition back to the perfect table's
+- and the niche abundance with it
+- results are reported with and without the correction (abundance, donor table, concordance), with the factors
 
 *kind: validation; risk class A; gate E3; goals G5*
 

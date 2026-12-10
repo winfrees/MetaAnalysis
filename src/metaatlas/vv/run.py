@@ -15,10 +15,12 @@ from .. import __version__
 from ..ontology import Ontologies
 from .checks import Context
 from .checks.catalog import CHECKS as _CATALOG
+from .checks.deconv import CHECKS as _DEC
 from .checks.experiments import CHECKS as _EXP
 from .checks.gui import CHECKS as _GUI
 from .checks.integration import CHECKS as _INT
 from .checks.io import CHECKS as _IO
+from .checks.nbh_visium import CHECKS as _NBHV
 from .checks.neighbourhoods import CHECKS as _NBH
 from .checks.pipelines import CHECKS as _PIPE
 from .checks.statistics import CHECKS as _STAT
@@ -28,7 +30,7 @@ from .checks.xenium import CHECKS as _XEN
 from .requirements import CURRENT_MILESTONE, LIMITS, REQUIREMENTS, gated
 from .synth.atlas import AtlasSpec, CohortSpec
 
-CHECKS = {**_CATALOG, **_IO, **_PIPE, **_EXP, **_STAT, **_INT, **_GUI, **_XEN, **_VIZ, **_VIS, **_NBH}
+CHECKS = {**_CATALOG, **_IO, **_PIPE, **_EXP, **_STAT, **_INT, **_GUI, **_XEN, **_VIZ, **_VIS, **_DEC, **_NBH, **_NBHV}
 
 
 def load_spec(truth: Path) -> AtlasSpec:

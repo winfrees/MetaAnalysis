@@ -327,7 +327,99 @@ Every result row cites the definition, and `run.json` records it per outcome. Th
   niches.
 
 Gene-programme features, niche pseudobulk and niche protein profiles (E3.7's feature outcomes)
-come with the expression parts. Visium spots join once E2 imports Visium.
+come with the expression parts.
+
+## Visium spots as neighbourhoods (E3.2, E3.5)
+
+A spot modality, one with a `deconvolution:` entry, takes part in `niches:` through its spots.
+Each spot under tissue is a window: a 55 µm disc in a 10 µm section, at its position.
+
+Its composition is the deconvolved one: a **probability**, not counted cells. A spot window
+carries **expected counts**, the proportions × `cells` per spot. The niche mixture reads those
+as it reads counted cells:
+- it weighs a spot by its cells;
+- its test of fit uses them.
+
+```yaml
+deconvolution:
+  visium: {result: rctd@atlas-snrna@1}
+niches:
+  definition: kidney-niches@2
+  spots:
+    cells: 8              # expected cells per spot; or "abundance" (the result's per-spot total, e.g. cell2location)
+    smooth: 0.0           # 0..1: each spot becomes (1 − s) × its own + s × its neighbours' mean composition
+    smooth_um: 150        # neighbours: centres within this distance (Visium's six nearest are 100 µm away)
+  correction: if2d        # optional (E3.5): calibrate the deconvolution bias against this modality
+  # correction: {Podocyte: 0.5, Macrophage: 1.3}   # or give the factors (e.g. from a larger study)
+```
+
+**Cells per spot** sets how much one spot weighs against the niches' prior. Count nuclei in
+the H&E of your tissue to choose it; 8 is a common kidney value.
+
+**Smoothing** borrows strength from neighbouring spots against deconvolution noise, at the cost
+of blurred niche borders. It is off by default.
+
+**Types.** Deconvolved columns are mapped onto the hierarchy and summed to the niches' depth.
+A column mapped to a coarser node (a reference type "Immune" when the niches split immune
+cells) cannot be split. Its share is reported per dataset (`unresolved_share` in `run.json`).
+
+**Defining niches with spots** (the joint definition, the plan's default):
+`Integrations(catalog).windows(spec)` returns every used dataset's windows by modality, with
+spots for spot modalities, for `niches.define`.
+
+### The bias correction (E3.5)
+
+Deconvolution under- or over-recovers some types; fragile podocytes are one example. The
+correction divides each spot's proportion of a type by that type's **factor**, then
+renormalises the spot.
+
+**Calibrated factors** (`correction: <modality>`) make the corrected spots' mean composition
+equal that modality's, over the donors measured in both. They are found by a fixed-point
+iteration.
+
+A plain ratio of the two modalities' means is not the bias. Each spot is renormalised after
+the bias acts, so a type that clusters in some spots shows a weaker bias in the means than it
+has per spot. On tier S3b, a planted ×0.5 for podocytes shows as 0.70 in the means. The ratio
+is reported beside the factor.
+
+**What the factors carry.** Calibrated factors measure the deconvolution bias **and the
+sections' own differences**: Visium and imaging are different sections, laid out differently.
+With few donors, those differences are large for patchy types. On S3b's 10 donors with no bias
+planted, the factor for podocytes is 0.43. So each factor has a donor-bootstrap interval (95 %,
+100 resamples). It is **supported** only when the interval excludes 1. `run.json` lists the
+supported types under `correction.supported`.
+
+Apply a correction only where its factors are supported, or use factors from a study designed
+to measure them (`correction: {type: factor}`), such as adjacent sections of many donors.
+
+**Reporting.** Results are always given with and without the correction. The corrected spots
+are a modality of their own, `<modality>:corrected`, in:
+- `niche_windows.csv`;
+- `niches.csv`;
+- the donor table;
+- niche concordance, where every pair with the spot modality is repeated with the corrected one.
+
+`niche_bias_factors.csv` has, for each type: the factors, their intervals and support, the
+spot and target means, and the corrected mean.
+
+### Validation (VV-NBH-13, the Visium half of VV-NBH-05)
+
+This runs on the niche tier and tier S3b in one catalogue. S3b's sections follow the same
+donors' niche proportions. The niches are defined on the 2D windows, then transferred to the
+spots.
+
+| Measure | Result |
+|---|---|
+| Spots as windows: positions, expected counts | all 580 spots; 2e-4 µm; exact |
+| Mean absolute error of a donor's niche proportion, perfect table (worst niche) | 0.047, against 0.042 for the oracle labelling of the spots' true cells |
+| Calibrated factors, noisy table ÷ perfect table, against the planted bias | Podocyte 0.60 (0.54), Macrophage 1.32 (1.40) |
+| Factors supported where no bias is planted (10 donors) | none: every interval holds 1 |
+| Mean-composition error after correcting with the planted factors | 0.017 → 0.004 |
+| Largest niche-abundance shift from the perfect table, after correcting | 0.019 → 0.006 |
+
+The noisy table's deconvolution bias moves niche abundance only a little (0.02). The mixture
+assigns niches from the whole composition, and a ×0.5 on one rare type seldom changes the most
+likely niche.
 
 ## Plug-ins
 

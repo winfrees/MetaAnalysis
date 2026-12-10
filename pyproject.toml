@@ -49,7 +49,8 @@ where = ["src"]
 [tool.setuptools.package-data]
 metaatlas = ["ontology/data/*", "catalog/migrations/*.ini", "catalog/migrations/*.mako",
              "vv/fixtures/adapters/*", "vv/fixtures/adapters/*/*", "vv/fixtures/adapters/*/*/*",
-             "vv/fixtures/adapters/*/*/*/*", "vv/fixtures/stats/*", "vv/fixtures/stats/*/*", "gui/manual/*", "gui/manual/images/*", "gui/web/*"]
+             "vv/fixtures/adapters/*/*/*/*", "vv/fixtures/stats/*", "vv/fixtures/stats/*/*", "gui/manual/*", "gui/manual/images/*", "gui/web/*",
+             "pipelines/deconv_scripts/*", "pipelines/deconv_scripts/envs/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

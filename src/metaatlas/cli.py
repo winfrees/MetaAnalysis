@@ -31,6 +31,8 @@
     metaatlas deconvolution import STORE DATASET FILE --method M --reference R [--mapping FILE] [--replace]
     metaatlas deconvolution import STORE --folder DIR --suffix .rctd.csv --method M --reference R
     metaatlas deconvolution list STORE [DATASET]
+    metaatlas reference build STORE REFERENCE.yaml       a deconvolution reference (E2.10)
+    metaatlas reference list STORE | reference show STORE NAME[@V]
     metaatlas xenium qc BUNDLE ... | --store STORE [DATASET ...]  [--limits FILE] [--csv FILE] [--json]
     metaatlas experiment plan STORE EXPERIMENT.yaml [--csv FILE]       selection, groups, confounding, cost
     metaatlas experiment run STORE EXPERIMENT.yaml [--executor …] [--workers N] [--retries N]
@@ -250,6 +252,13 @@ def main(argv=None):
     sp.add_argument("--replace", action="store_true", help="replace a stored result of the same method and reference")
     sp = store(dsub.add_parser("list"))
     sp.add_argument("dataset", nargs="?")
+    ref = sub.add_parser("reference", help="deconvolution references from single-cell datasets (E2.10)")
+    rsub = ref.add_subparsers(dest="rcmd", required=True)
+    sp = store(rsub.add_parser("build", help="build (or find) a reference from a spec"))
+    sp.add_argument("spec", help="a reference spec (YAML)")
+    store(rsub.add_parser("list"))
+    sp = store(rsub.add_parser("show", help="a reference's types, coverage and merges"))
+    sp.add_argument("name", help="name@version, or name for its latest version")
     for sp in dsub.choices.values():
         sp.add_argument("--store-dir", help="folder for the stores when STORE is a database URL")
     xen = sub.add_parser("xenium", help="Xenium bundles: QC (E1)")
@@ -304,6 +313,8 @@ def _run(a):
             return _run_integrate(a, cat)
         if a.cmd == "deconvolution":
             return _run_deconvolution(a, cat)
+        if a.cmd == "reference":
+            return _run_reference(a, cat)
         return _run_catalog(a, cat)
 
 
@@ -377,6 +388,27 @@ def _read_mapping(path) -> dict:
     if not {"column", "node"} <= set(df.columns):
         raise ValueError(f"{p.name}: a mapping CSV needs columns column, node")
     return {r["column"]: (r["node"] or None) for _, r in df.iterrows()}
+
+
+def _run_reference(a, cat):
+    from .references import ReferenceRegistry, load
+    reg = ReferenceRegistry.of(cat)
+    if a.rcmd == "list":
+        rows = [dict(r, types=len(r["types"])) for r in reg.list()]
+        _out(pd.DataFrame(rows, columns=["ref", "release", "built", "types", "cells", "genes", "content_hash"]))
+        return 0
+    rec = reg.build(cat, load(a.spec)) if a.rcmd == "build" else reg.get(a.name)
+    if a.rcmd == "build":
+        print(f"{rec['ref']}: " + ("unchanged, the existing version" if rec.get("reused") else "built"))
+    print(f"{rec['ref']}  release {rec['release']}  {rec['cells']} cells  {rec['genes']} genes  "
+          f"{len(rec['datasets'])} datasets")
+    _out(pd.DataFrame([{"type": t, **v} for t, v in rec["types"].items()]))
+    for m in rec.get("merges", []):
+        print(f"coarsened {m['type']} -> {m['into']} (because {m['because']}: {m['reason']})")
+    if rec.get("missing_leaves"):
+        print(f"hierarchy leaves without cells: {', '.join(rec['missing_leaves'])}")
+    print(f"unresolved cells (left out): {rec['unresolved_cells']}; unmapped cells: {rec['unmapped_cells']}")
+    return 0
 
 
 def _run_deconvolution(a, cat):

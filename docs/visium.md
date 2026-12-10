@@ -7,7 +7,8 @@ tasks E2.4, E2.7 and E2.8). This page covers:
 - Visium in IBIF napari;
 - the synthetic tier S3b.
 
-- deconvolution results: import, mapping, spot maps and integration (E2.5).
+- deconvolution results: import, mapping, spot maps and integration (E2.5). Running the
+  methods and building references is in [deconvolution.md](deconvolution.md).
 
 A Visium dataset's own labels are Space Ranger's clusters, which are tissue domains, not cell
 types. Cell types per spot come from deconvolution.

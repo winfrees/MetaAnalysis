@@ -64,11 +64,27 @@ recorded in §0.
   (about 15× faster);
 - VV-NBH-05 (the imaging half) and VV-NBH-06.
 
+**The Visium parts are built** (2026-12-10): E3.2 and E3.5 (`integrate.spots`).
+- **E3.2:** spots are niche windows, from deconvolution (run as a pipeline or imported). The
+  composition is a probability: a spot carries expected counts, its proportions × cells per
+  spot (a setting, or the abundance result's total). Smoothing over lattice neighbours is
+  optional. `Integrations.windows` gives spots for a joint definition.
+- **E3.5:** an optional bias correction. Its factors are either calibrated against a
+  cell-resolved modality of the same donors (a fixed point on the corrected spots' mean, not a
+  ratio of means) or given. Each factor has a donor-bootstrap interval, and is "supported"
+  only when the interval excludes 1. Results are reported with and without the correction
+  (`<modality>:corrected`).
+- VV-NBH-13, the Visium half of VV-NBH-05.
+- **What the validation found:** a factor calibrated against different sections also carries
+  those sections' differences. With 10 donors, podocytes get 0.43 with no bias planted, and
+  no factor is supported. Use factors from a study built to measure them, or many donors.
+- See [`../integration.md`](../integration.md#visium-spots-as-neighbourhoods-e32-e35).
+
 **Next:**
-1. The Visium parts (E3.2, E3.5, E3.11) once E2 imports Visium, with VV-NBH-05's Visium half.
-2. With the expression parts: gene programmes (E3.3), niche pseudobulk and niche protein
+1. The GUI (E3.8, VV-NBH-09).
+2. Adjacent sections (E3.11), when sections are linked in a manifest.
+3. With the expression parts: gene programmes (E3.3), niche pseudobulk and niche protein
    profiles (E3.7), VV-NBH-07 and 12.
-3. The GUI (E3.8, VV-NBH-09).
 
 ## 0. Answers that shape this plan (2026-11-29)
 
