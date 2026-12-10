@@ -133,6 +133,9 @@ row** puts the cohort on the clipboard as a row of `cohorts.csv`.
 - **Colouring:** **Cell type** colours the spots by Space Ranger's cluster. These clusters
   are tissue domains, not cell types: a spot holds several cells. Gene colouring works as for
   Xenium.
+- **Deconvolution:** when deconvolution results are stored for the dataset
+  (`metaatlas deconvolution import`), **Deconvolution** colours the spots by a type's
+  proportion, or by each spot's dominant type. The method and reference are named on the plot.
 - **In napari:** **Open in IBIF napari** adds the hires H&E, scaled to µm, and the spots as
   points 55 µm across, with every spot's columns as properties.
 

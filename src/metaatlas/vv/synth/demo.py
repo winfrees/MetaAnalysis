@@ -65,6 +65,10 @@ def build(folder, spec=None) -> dict:
         for p in PIPELINES:
             cat.register_pipeline(PipelineSpec(**p), "demo")
         ObjectStore.of(cat).ingest(cat)
+        from ...deconvolution import DeconvolutionStore  # S3b's noisy tables, as an imported result
+        dst = DeconvolutionStore.of(cat)
+        for f in sorted((truth / "manifest" / "data" / "visium-deconvolution").glob("*.noisy.csv")):
+            dst.import_table(cat, f.name[: -len(".noisy.csv")], f, "synthetic", "noisy")
         ex = Experiments(cat)
         run = ex.run(ex.plan(ExperimentSpec(**EXPERIMENT)))
         integ = Integrations(cat).run(IntegrationSpec(**INTEGRATION))

@@ -310,8 +310,12 @@ class LocalService:
 
     def _colour(self, dataset, t, color):
         """(values, kind, label) per object for `color`: an object table column, or `gene:<symbol>`
-        (counts from the expression store, never 0 for a gene off the dataset's panel)."""
+        (counts from the expression store, never 0 for a gene off the dataset's panel), or
+        `deconv:<method>@<reference>:<type>` (a spot's deconvolved proportion; `:dominant`
+        for its largest type; spots without a row have none, E2.5)."""
         import numpy as np
+        if color.startswith("deconv:"):
+            return self._deconv_colour(dataset, t, color)
         if color.startswith("gene:"):
             gene = color[5:]
             es = self._expression()
@@ -329,6 +333,25 @@ class LocalService:
         if col.dtype.kind in "biuf":
             return col.to_numpy(float), "quantitative", color
         return np.asarray(col.fillna("(none)").astype(str)), "nominal", color
+
+    def _deconv_colour(self, dataset, t, color):
+        import numpy as np
+
+        from ..deconvolution import DeconvolutionError, DeconvolutionStore
+        k, _, col = color[len("deconv:"):].rpartition(":")
+        if not k or not col:
+            raise ServiceError(f"{color!r}: deconv:<method>@<reference>:<type or dominant>")
+        try:
+            p = DeconvolutionStore.of(self.catalog).proportions(dataset, k).set_index("barcode")
+        except DeconvolutionError as e:
+            raise ServiceError(str(e), 404) from e
+        bc = (t["spots: barcode"] if "spots: barcode" in t.columns else t["object_id"]).astype(str)
+        if col == "dominant":
+            dom = p.idxmax(axis=1)
+            return np.asarray([dom.get(b, "(no row)") for b in bc], dtype=object), "nominal", f"{k}: dominant type"
+        if col not in p.columns:
+            raise ServiceError(f"{dataset}: {k} has no type {col!r} (it has {', '.join(p.columns)})", 404)
+        return p[col].reindex(bc).to_numpy(float), "quantitative", f"{k}: {col} proportion"
 
     @endpoint("GET", "/datasets/{dataset}/spatial", "datasets")
     def dataset_spatial(self, dataset: str, color: str = "cell_type", max_points: int = 20000,
@@ -405,7 +428,7 @@ class LocalService:
 
     @endpoint("GET", "/datasets/{dataset}/spots", "datasets")
     def dataset_spots(self, dataset: str, color: str = "cell_type", res: str = "lowres") -> dict:
-        """A Visium dataset's spot map: every spot at its centre (µm) with its true diameter, coloured by an object table column (default the Space Ranger cluster) or a gene's counts (`gene:HAVCR1`), over its tissue image (`res` lowres or hires; `none` for no image). Includes the plot specification."""
+        """A Visium dataset's spot map: every spot at its centre (µm) with its true diameter, coloured by an object table column (default the Space Ranger cluster), a gene's counts (`gene:HAVCR1`) or a deconvolved proportion (`deconv:rctd@atlas-snrna@1:PT`, or `:dominant`), with the method named, over its tissue image (`res` lowres or hires; `none` for no image). Includes the plot specification."""
         from ..gui import plotspec
         geo = self._visium(dataset)
         t = self._objects(dataset)
@@ -419,7 +442,11 @@ class LocalService:
         image = None if res in ("", "none") else self.dataset_image(dataset, res)
         diam = float(geo["spot_diameter_um"])
         spec = plotspec.spot_map(rows, diam, kind, label, image, f"{dataset}: {label}")
+        from ..deconvolution import DeconvolutionStore
+        decs = [{"key": m["key"], "method": m["method"], "reference": m["reference"], "kind": m["kind"],
+                 "types": m["types"]} for m in DeconvolutionStore.of(self.catalog).results(dataset)]
         return jsonable({"dataset": dataset, "color": color, "kind": kind, "spots": len(rows),
+                         "deconvolutions": decs,
                          "spot_diameter_um": diam, "microns_per_pixel": geo["microns_per_pixel"],
                          "image": None if image is None else {k: image[k] for k in
                                                              ("res", "extent_um", "width", "height", "um_per_px")},

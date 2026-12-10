@@ -16,7 +16,7 @@ A dataset's metadata, files, channels and markers, object table and results.
 | GET | `/datasets/{dataset}/embedding` | A dataset's embedding from its file (UMAP, PCA …), coloured by a column or a gene's counts; binned above `max_points`, with its plot specification (E2.1). |
 | GET | `/datasets/{dataset}/bin` | The cells of one bin of a binned view (an embedding or `spatial`): drill-down (E2.1). |
 | GET | `/datasets/{dataset}/spatial` | The cells at their positions, coloured by a column or a gene's counts; binned above `max_points`, with its plot specification (E1.8). |
-| GET | `/datasets/{dataset}/spots` | A Visium dataset's spots at their centres (µm) and true diameter, coloured by cluster, a column or a gene's counts, over its tissue image, with its plot specification (E2.4). |
+| GET | `/datasets/{dataset}/spots` | A Visium dataset's spots at their centres (µm) and true diameter, coloured by cluster, a column, a gene's counts or a deconvolved proportion or dominant type (`deconv:method@reference:type`), over its tissue image, with its plot specification and the stored deconvolution results (E2.4, E2.5). |
 | GET | `/datasets/{dataset}/image` | A Visium dataset's tissue image (`lowres` or `hires`) as a PNG `data:` URL with its extent in µm; `x0`–`x1`, `y0`–`y1` crop it and `max_px` caps its size (a tile, E2.4). |
 
 ## Plot specifications

@@ -24,6 +24,8 @@
       modalities: [imaging]           # default: every modality
       depth: 2                        # atlas types at this depth (default: the table's)
       window: {diameter_um: 55, spacing_um: 100, slab: whole}
+    deconvolution:                    # spot modalities: types from a deconvolution result (E2.5)
+      visium: {result: rctd@atlas-snrna@1, weight: spots}
 """
 from __future__ import annotations
 
@@ -79,6 +81,18 @@ class Niches(BaseModel):
     pairs: list[tuple[str, str]] | None = None     # concordance pairs (default: concordance.pairs)
 
 
+class Deconvolution(BaseModel):
+    """Where a spot modality's cell types come from: a stored deconvolution result
+    (`metaatlas.deconvolution`), named `method@reference`."""
+
+    model_config = ConfigDict(extra="forbid")
+    result: str = Field(min_length=3, pattern=r"^[^@/\\]+@.+$")
+    # spots: each spot counts once (the donor's proportion is the mean over spots);
+    # total: each spot weighs its estimated cells (abundance results only, e.g. cell2location)
+    weight: Literal["spots", "total"] = "spots"
+    mapping: dict[str, str | None] = {}          # type column -> atlas node (None: not a cell type)
+
+
 class Plugin(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
@@ -106,6 +120,7 @@ class IntegrationSpec(BaseModel):
     plugins: list[Plugin] = []
     rna_protein: list[RnaProtein] = []
     niches: Niches | None = None
+    deconvolution: dict[str, Deconvolution] = {}
 
     @model_validator(mode="after")
     def _checks(self):
@@ -130,6 +145,9 @@ class IntegrationSpec(BaseModel):
             for m in (rp.rna, rp.protein):
                 if m not in self.modalities:
                     raise ValueError(f"rna_protein ({rp.rna}, {rp.protein}): unknown modality {m!r}")
+        for m in self.deconvolution:
+            if m not in self.modalities:
+                raise ValueError(f"deconvolution: unknown modality {m!r}")
         if self.niches is not None:
             from .neighbourhoods import WindowSpec
             WindowSpec(**self.niches.window)
@@ -145,6 +163,8 @@ class IntegrationSpec(BaseModel):
             d.pop("rna_protein", None)
         if d.get("niches") is None:       # added in E3.6
             d.pop("niches", None)
+        if not d.get("deconvolution"):    # added in E2.5
+            d.pop("deconvolution", None)
         d.pop("description")
         return digest(d)
 

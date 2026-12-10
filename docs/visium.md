@@ -7,8 +7,10 @@ tasks E2.4, E2.7 and E2.8). This page covers:
 - Visium in IBIF napari;
 - the synthetic tier S3b.
 
-Deconvolution (cell types per spot: E2.10 and E2.5) comes next. Until then, a Visium dataset's
-labels are Space Ranger's clusters, which are tissue domains, not cell types.
+- deconvolution results: import, mapping, spot maps and integration (E2.5).
+
+A Visium dataset's own labels are Space Ranger's clusters, which are tissue domains, not cell
+types. Cell types per spot come from deconvolution.
 
 ## In the manifest
 
@@ -88,6 +90,87 @@ web client can ask for tiles of the view it shows.
 
 In the desktop app (Datasets → Spatial), **Image** picks the lowres or hires image, or none.
 
+## Deconvolution results (E2.5)
+
+A deconvolution result gives each spot a value per cell type. It is named by its **method**
+and its **reference** (the single-cell reference it was deconvolved against), and stored per
+dataset as `method@reference`. Results made elsewhere are imported; the deconvolution
+pipelines (E2.5, with references built by E2.10) store theirs the same way.
+
+### Importing a result
+
+The table is a CSV, TSV or Parquet file with one row per spot: a barcode column (`barcode`,
+`spot`, or the first column) and one numeric column per type.
+
+```
+barcode,PT,Podocyte,Endothelial,Macrophage,T cell,Fibroblast
+AACGTCAT...-1,0.62,0.00,0.18,0.05,0.03,0.12
+```
+
+```
+metaatlas deconvolution import STORE D0003-S1-glomerulus-visium rctd.csv --method rctd --reference atlas-snrna@1
+metaatlas deconvolution import STORE --folder results/ --suffix .rctd.csv --method rctd --reference atlas-snrna@1
+metaatlas deconvolution list STORE [DATASET]
+```
+
+With `--folder`, each file `<dataset><suffix>` is imported for its dataset. Before importing,
+ingest the dataset (`metaatlas objects ingest`): its spots are the barcodes a table is checked
+against.
+
+**Checks.** The import is refused when:
+- a value is negative, missing or not a number;
+- a barcode appears twice;
+- a barcode is not a spot of the dataset.
+
+Spots without a row, and rows that are all 0, are counted and reported. The import is also
+refused when the same method and reference are already stored; `--replace` replaces the
+result, and the old one's provenance (file, checksum, date) is kept in its history.
+
+**Proportions or abundances.** A table whose rows all sum to 1 (within 10⁻³) holds
+proportions, as RCTD and ENIGMA give. Any other table holds abundances (estimated cells, as
+cell2location gives). Abundances are kept as given; their proportions are each row over its
+total.
+
+### Mapping onto the hierarchy
+
+A type column maps to the atlas node of the same name. Other names need a mapping: a CSV with
+columns `column, node`, or a YAML of `column: node`. An empty node means "not a cell type",
+e.g. a background column.
+
+```
+metaatlas deconvolution import STORE DATASET c2l.csv --method cell2location --reference atlas-snrna@1 --mapping c2l-map.csv
+```
+
+A column that maps to nothing is listed as unmapped, with the reason, and left out. Each spot
+is then renormalised over its mapped types: an unmapped type is never folded into another one.
+Mappings can also be given in the integration spec (below), which add to the import's.
+
+### In integrations
+
+An integration names the result for its spot modality:
+
+```yaml
+modalities: {imaging: [3d-cytometry, multiplex-if], visium: [visium]}
+deconvolution:
+  visium: {result: rctd@atlas-snrna@1, weight: spots}
+concordance: {pairs: [[imaging, visium]]}
+```
+
+- **A donor's count of a node** is the sum, over its spots, of the node's proportion. This
+  count is in spot-equivalents.
+- **A donor's proportion** is that count over the donor's total, i.e. the mean over spots.
+- **`weight: total`** (abundance results only) weighs each spot by its estimated cells.
+- **Coarser levels** are sums over the hierarchy, as for every modality.
+- **`labels.csv`** lists each type column in spot-equivalents, mapped or not.
+- **Missing results:** a Visium dataset without the named result is not used, and
+  `datasets.csv` says why.
+
+### On the spot map
+
+In the spot map, `color` can be `deconv:<method>@<reference>:<type>` for a type's proportion,
+or `deconv:<method>@<reference>:dominant` for each spot's largest type. Both name the method
+on the plot. The desktop's Spatial tab lists every stored result under **Deconvolution**.
+
 ## In IBIF napari (E2.8)
 
 **Open in IBIF napari** adds two layers:
@@ -113,7 +196,19 @@ library factor. Perfect and noisy deconvolution tables are written for E2.5's im
 
 ## Verification
 
-VV-VIZ-03 ("Spots are drawn at the right place and size over the image") checks these
+**VV-VIZ-04** ("Deconvolution results are imported and mapped exactly") checks:
+- import of every S3b table;
+- donor sums against an independent sum of the files;
+- the listing of unmapped and background columns;
+- that four invalid tables are refused;
+- abundance tables.
+
+**VV-VIZ-05** ("Spot-based proportions recover the truth") checks:
+- with the perfect table, donor proportions equal the truth;
+- with the noisy table, concordance recovers the planted bias of every type within 0.02;
+- Podocyte and Macrophage are flagged.
+
+**VV-VIZ-03** ("Spots are drawn at the right place and size over the image") checks these
 points, on tier S3b through the service:
 - **Positions:** spot centres are within 1 image pixel of Space Ranger's pixel × scale factor,
   on both images and in both layouts.

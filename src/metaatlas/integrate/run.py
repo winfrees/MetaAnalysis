@@ -11,7 +11,7 @@ A run folder (`<store>/integrations/<name>/<run id>/`) holds:
 |---|---|
 | `integration.yaml`, `run.json` | the spec; provenance (release, catalogue hash, versions) |
 | `hierarchy.csv`, `mappings.csv` | the atlas hierarchy (with CL terms and paths) and the label mappings |
-| `labels.csv` | every (source, label) found, the node it maps to, objects, and why a label is unmapped |
+| `labels.csv` | every (source, label) found, the node it maps to, objects, and why a label is unmapped (for a deconvolution result: its type columns, in spot-equivalents) |
 | `datasets.csv` | every dataset of the release, its integration modality, used or why not |
 | `proportions.csv` | long: donor, modality, depth, node, count, total, proportion, resolved |
 | `features.csv` | long: donor, modality, node, feature, n_cells, mean |
@@ -21,6 +21,13 @@ A run folder (`<store>/integrations/<name>/<run id>/`) holds:
 | `rna_protein.csv`, `rna_protein_summary.csv` | RNA against protein per gene, donor and node; per gene and node: Pearson r of the logs (with CI), Spearman ρ, log–log slope (E1.7) |
 | `plugins/<name>/` | each plug-in's output |
 | `report.md` | the summary |
+
+**Spot modalities** (`deconvolution:` in the spec, E2.5): a Visium dataset's types come from a
+stored deconvolution result. A donor's count of a node is the sum, over its spots, of the
+node's proportion (spot-equivalents, `weight: spots`) or of the estimated cells
+(`weight: total`, abundance results); its proportion is that over the donor's total. Unmapped
+type columns are left out, each spot renormalised over the mapped ones, and listed in
+`labels.csv`. A dataset without the named result is not used, with the reason.
 
 Missing is never 0: a donor without a modality has NA for every value of that modality, and
 its row in `missingness.csv` says why. A donor measured in a modality without any cell of a type
@@ -79,8 +86,11 @@ class Integrations:
         for i, r in ds[ds["selected"]].iterrows():
             meta = self.store.meta(r["id"])
             why = None
+            dec = spec.deconvolution.get(r["modality_group"])
             if meta is None:
                 why = "no object table (run metaatlas objects ingest)"
+            elif dec is not None and self._deconv().meta(r["id"], dec.result) is None:
+                why = f"no deconvolution {dec.result} (metaatlas deconvolution import)"
             elif not {(s["path"], s["sha256"]) for s in meta["sources"]} <= files.get(r["id"], set()):
                 why = "its object table was read from files that differ from the release"
             if why:
@@ -104,6 +114,17 @@ class Integrations:
         mapped_nodes = set()
         frames = {}
         for _, r in used.iterrows():
+            dec = spec.deconvolution.get(r["modality_group"])
+            if dec is not None:                       # a spot modality: types from deconvolution (E2.5)
+                c, rep = self._deconvolved(r["id"], dec, h)
+                rep.insert(0, "dataset", r["id"])
+                rep.insert(1, "modality", r["modality_group"])
+                labels.append(rep)
+                frames[r["id"]] = (r["donor"], r["modality_group"])
+                mapped_nodes |= set(c.index)
+                counts.append(pd.DataFrame({"donor": r["donor"], "modality": r["modality_group"], "dataset": r["id"],
+                                            "node": c.index, "count": c.to_numpy()}))
+                continue
             frame = self.store.read(r["id"])
             cols = READ + [f.name for f in feats if f.modality == r["modality_group"] and f.name in frame.columns]
             frame, rep = apply(frame[list(dict.fromkeys(cols))], maps, h)
@@ -135,6 +156,25 @@ class Integrations:
                 "proportions": long, "features": ftab, "missingness": miss, "donor_table": wide,
                 "frames": frames, "donors": donors}
 
+    def _deconv(self):
+        from ..deconvolution import DeconvolutionStore
+        return DeconvolutionStore.of(self.catalog)
+
+    def _deconvolved(self, dataset, dec, h):
+        """(per node: spot-equivalents or estimated cells, label report) of one dataset."""
+        from ..deconvolution import spot_nodes
+        store = self._deconv()
+        nodes, rep = spot_nodes(store, dataset, dec.result, h, dec.mapping)
+        x = nodes.drop(columns="barcode")
+        if dec.weight == "total":
+            meta = store.meta(dataset, dec.result)
+            if meta["kind"] != "abundances":
+                raise ValueError(f"{dataset}: weight 'total' needs an abundance result; {dec.result} gives proportions")
+            raw = store.values(dataset, dec.result).set_index("barcode")
+            mapped = [c for c in rep.loc[rep["mapped"], "label"]]
+            x = x.mul(raw.loc[nodes["barcode"], mapped].sum(1).to_numpy(), axis=0)
+        return x.sum(0), rep
+
     def _missingness(self, spec, ds, donors, counts):
         rows = []
         for d in donors.index:
@@ -142,7 +182,7 @@ class Integrations:
             for mod in spec.modalities:
                 part = mine[mine["modality_group"] == mod]
                 n_used = int(part["selected"].sum())
-                n_obj = int(counts.loc[(counts["donor"] == d) & (counts["modality"] == mod), "count"].sum())
+                n_obj = int(round(float(counts.loc[(counts["donor"] == d) & (counts["modality"] == mod), "count"].sum())))
                 if part.empty:
                     status, why = "missing", "no dataset of this modality"
                 elif n_used == 0:
@@ -183,7 +223,8 @@ class Integrations:
             rows.append(x)
         long = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(
             columns=["donor", "modality", "node", "count", "depth", "resolved"])
-        long["count"] = long["count"].astype("int64")
+        cnt = long["count"].astype(float)
+        long["count"] = cnt.astype("int64") if np.all(cnt == np.round(cnt)) else cnt   # spot-equivalents
         long["total"] = long.groupby(["donor", "modality", "depth"])["count"].transform("sum")
         long["proportion"] = long["count"] / long["total"].where(long["total"] > 0)
         return long[["donor", "modality", "depth", "node", "resolved", "count", "total", "proportion"]] \

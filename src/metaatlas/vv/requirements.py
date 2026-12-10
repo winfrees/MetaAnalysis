@@ -659,6 +659,30 @@ REQUIREMENTS += [
        "spacing off it does not",
        "gene colours are the matrix's counts (h5py)"),
       "verification", "A", "E2", ("G2",), "viz03_spot_geometry", needs=("h5py",)),
+    R("VV-VIZ-04", "Views", "Deconvolution results are imported and mapped exactly",
+      "A deconvolution table shall be checked at import, stored with its method and reference, mapped onto the "
+      "hierarchy, and summed per donor exactly; unmapped types shall be listed, never folded into another type.",
+      "metaatlas.deconvolution (DeconvolutionStore, spot_nodes); integrate.run (deconvolution:); "
+      "metaatlas deconvolution import",
+      "Test: tier S3b's perfect tables for every Visium dataset; a table with an unknown and a background column; "
+      "four invalid tables; an abundance table (cells per spot), against an independent pandas sum of the files.",
+      ("every table imports, and every spot's proportions sum to 1",
+       "donor sums (spot-equivalents) equal an independent sum of the files",
+       "unmapped type columns are listed with the reason, and left out of the proportions",
+       "invalid tables are refused",
+       "abundance tables are recognised, and their proportions are the rows over their totals"),
+      "verification", "A", "E2", ("G2", "G4"), "viz04_deconvolution_import", needs=("h5py",)),
+    R("VV-VIZ-05", "Views", "Spot-based proportions recover the truth",
+      "Donor proportions from Visium deconvolution shall equal the truth with a perfect table, and concordance "
+      "shall recover a known deconvolution bias.",
+      "integrate.run (deconvolution:); integrate.concordance",
+      "Test: tier S3b; the perfect table (each spot's true composition) and the noisy one (Podocyte × 0.5, "
+      "Macrophage × 1.3, renormalised, Dirichlet noise); the planted bias is the donor mean of the biased "
+      "composition minus the true one.",
+      ("with the perfect table, every donor's proportions are the truth",
+       "with the noisy table, concordance recovers the planted bias of every type",
+       "the biased types are flagged: the bias CI excludes 0 for Podocyte and Macrophage"),
+      "validation", "A", "E2", ("G2", "G4"), "viz05_deconvolution_truth", needs=("h5py",)),
     R("VV-VIZ-06", "Views", "Every new view keeps its web path",
       "Each new view shall come through a declared endpoint with contract cases, as a valid plot specification, "
       "with the endpoint listed in its section's web-readiness note.",

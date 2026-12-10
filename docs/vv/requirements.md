@@ -70,6 +70,8 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-VIZ-01 | Views | Every single-cell view's data equal an independent calculation | verification | A | E2 | G2 | checked |
 | VV-VIZ-02 | Views | Binning keeps every point | verification | A | E2 | G2 | checked |
 | VV-VIZ-03 | Views | Spots are drawn at the right place and size over the image | verification | A | E2 | G2 | checked |
+| VV-VIZ-04 | Views | Deconvolution results are imported and mapped exactly | verification | A | E2 | G2, G4 | checked |
+| VV-VIZ-05 | Views | Spot-based proportions recover the truth | validation | A | E2 | G2, G4 | checked |
 | VV-VIZ-06 | Views | Every new view keeps its web path | verification | B | E2 | G2 | checked |
 | VV-VIZ-07 | Views | Large data stay usable | verification | B | E2 | G2 | checked |
 | VV-NBH-01 | Neighbourhoods | Window compositions are exact | verification | A | E3 | G5 | checked |
@@ -92,9 +94,9 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | Goal | Requirements |
 |---|---|
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
-| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-06, VV-VIZ-07, VV-UX-01 |
+| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-06, VV-VIZ-07, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
-| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-NBH-06, VV-PERF-02 |
+| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-NBH-06, VV-PERF-02 |
 | G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-11 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-NBH-08, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
@@ -1103,6 +1105,40 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - gene colours are the matrix's counts (h5py)
 
 *kind: verification; risk class A; gate E2; goals G2*
+
+## VV-VIZ-04: Deconvolution results are imported and mapped exactly
+
+**Requirement.** A deconvolution table shall be checked at import, stored with its method and reference, mapped onto the hierarchy, and summed per donor exactly; unmapped types shall be listed, never folded into another type.
+
+**Feature.** metaatlas.deconvolution (DeconvolutionStore, spot_nodes); integrate.run (deconvolution:); metaatlas deconvolution import
+
+**Method.** Test: tier S3b's perfect tables for every Visium dataset; a table with an unknown and a background column; four invalid tables; an abundance table (cells per spot), against an independent pandas sum of the files.
+
+**Acceptance criteria.**
+
+- every table imports, and every spot's proportions sum to 1
+- donor sums (spot-equivalents) equal an independent sum of the files
+- unmapped type columns are listed with the reason, and left out of the proportions
+- invalid tables are refused
+- abundance tables are recognised, and their proportions are the rows over their totals
+
+*kind: verification; risk class A; gate E2; goals G2, G4*
+
+## VV-VIZ-05: Spot-based proportions recover the truth
+
+**Requirement.** Donor proportions from Visium deconvolution shall equal the truth with a perfect table, and concordance shall recover a known deconvolution bias.
+
+**Feature.** integrate.run (deconvolution:); integrate.concordance
+
+**Method.** Test: tier S3b; the perfect table (each spot's true composition) and the noisy one (Podocyte × 0.5, Macrophage × 1.3, renormalised, Dirichlet noise); the planted bias is the donor mean of the biased composition minus the true one.
+
+**Acceptance criteria.**
+
+- with the perfect table, every donor's proportions are the truth
+- with the noisy table, concordance recovers the planted bias of every type
+- the biased types are flagged: the bias CI excludes 0 for Podocyte and Macrophage
+
+*kind: validation; risk class A; gate E2; goals G2, G4*
 
 ## VV-VIZ-06: Every new view keeps its web path
 

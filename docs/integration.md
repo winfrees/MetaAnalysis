@@ -176,6 +176,24 @@ genes **every** RNA dataset measures, so v1 and 5K sections are on one scale.
 This is an association across donors: RNA and protein come from different sections and cells.
 A per-cell comparison needs a stain registered to the Xenium cells (E1.12).
 
+## Visium (E2.5)
+
+A spot modality takes its cell types from a stored deconvolution result:
+
+```yaml
+modalities: {imaging: [3d-cytometry, multiplex-if], visium: [visium]}
+deconvolution:
+  visium: {result: rctd@atlas-snrna@1, weight: spots}   # or weight: total (abundance results)
+```
+
+- **Counts:** a donor's count of a node is the sum of its spots' proportions, in
+  spot-equivalents.
+- **Proportions:** a donor's proportion is the mean over its spots.
+- **Unmapped columns** are listed in `labels.csv` and left out.
+- **Missing results:** a dataset without the result is not used, with the reason.
+
+Importing results, mappings and the checks are in [visium.md](visium.md).
+
 ## Neighbourhoods: windows (E3, step 1)
 
 The niche analyses of E3 (`docs/plans/neighbourhood-integration.md`) describe every modality

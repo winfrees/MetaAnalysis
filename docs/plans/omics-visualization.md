@@ -47,8 +47,20 @@ come later.
 
 See [`../visium.md`](../visium.md).
 
+**Deconvolution import is built** (2026-12-10), the first half of E2.5:
+- results stored per dataset as `method@reference`, checked at import, proportions or
+  abundances;
+- mapping onto the hierarchy, with unmapped columns listed and left out;
+- spot modalities in integrations (`deconvolution:`), so Visium joins the donor table and
+  concordance;
+- spot maps coloured by a deconvolved proportion or dominant type;
+- VV-VIZ-04 and 05.
+
+Pies per spot are left for the web client, because Vega-Lite's arc mark has no data-unit
+size; the dominant type is drawn instead.
+
 **Next:**
-1. Deconvolution: E2.10 and E2.5 (VV-VIZ-04 and 05, on S3b's deconvolution tables).
+1. Deconvolution pipelines: E2.10 (references) and E2.5's method steps.
 2. Spatial statistics: E2.6.
 
 ## 0. Answer that shapes this plan (2026-11-29)

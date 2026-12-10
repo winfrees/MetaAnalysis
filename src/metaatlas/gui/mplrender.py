@@ -274,10 +274,11 @@ def draw(spec: dict, fig) -> Drawn:
         cb.set_label(quant_colors.e.get("title") or quant_colors.field, fontsize=7)
         cb.ax.tick_params(labelsize=7)
     for sc in ("x", "y"):
-        e = next((enc.get(sc) for enc in enc_list if enc.get(sc) and enc.get(sc).get("type") == "quantitative"), None)
+        quant = [enc.get(sc) for enc in enc_list if enc.get(sc) and enc.get(sc).get("type") == "quantitative"]
+        e = next((x for x in quant if (x.get("scale") or {}).get("domain")), quant[0] if quant else None)
         if e and (e.get("scale") or {}).get("domain"):
             getattr(ax, f"set_{sc}lim")(*e["scale"]["domain"])
-        if e and (e.get("scale") or {}).get("reverse"):        # image coordinates: y grows downwards
+        if any((x.get("scale") or {}).get("reverse") for x in quant):        # image coordinates: y grows downwards
             lo, hi = sorted(getattr(ax, f"get_{sc}lim")())
             getattr(ax, f"set_{sc}lim")(hi, lo)
     if meta.get("aspect") == "equal":

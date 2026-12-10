@@ -325,12 +325,15 @@ class DatasetsSection(Section):
         self.image_res.setToolTip("Visium: the tissue image under the spots")
         self.image_res.activated.connect(lambda i: self.vm.colour_by(self.vm.color,
                                                                      image_res=self.image_res.itemText(i)))
+        self.deconv = QComboBox()                           # Visium: a deconvolved proportion or dominant type (E2.5)
+        self.deconv.setToolTip("Visium: colour the spots by a deconvolution result (method@reference: type)")
+        self.deconv.activated.connect(lambda i: self.deconv.itemData(i) and self.vm.colour_by(self.deconv.itemData(i)))
         space_page = QWidget()
         _vbox(space_page, hbox(button("Cell type", "Colour the cells (Visium: the spots) by cell type (cluster)",
                                       lambda: self.vm.colour_by("cell_type")),
                                QLabel("or gene"), self.gene, self.gene_list,
                                button("Colour", "Colour the cells by this gene's counts", self._colour_gene),
-                               QLabel("Image"), self.image_res, stretch=False),
+                               QLabel("Image"), self.image_res, QLabel("Deconvolution"), self.deconv, stretch=False),
               self.spatial_plot, self.spatial_note, margins=0)
         tabs = QTabWidget()
         self.tabs = tabs
@@ -433,6 +436,16 @@ class DatasetsSection(Section):
         elif what == "spatial":
             sp = self.vm.spatial
             if sp and "spots" in sp:                       # Visium (E2.4)
+                self.deconv.blockSignals(True)
+                self.deconv.clear()
+                for d in sp.get("deconvolutions") or []:
+                    self.deconv.addItem(f"{d['key']}: dominant type", f"deconv:{d['key']}:dominant")
+                    for ty in d["types"]:
+                        self.deconv.addItem(f"{d['key']}: {ty}", f"deconv:{d['key']}:{ty}")
+                i = self.deconv.findData(sp["color"])
+                self.deconv.setCurrentIndex(i)
+                self.deconv.setEnabled(self.deconv.count() > 0)
+                self.deconv.blockSignals(False)
                 self.spatial_plot.show_spec(sp["spec"])
                 im = sp.get("image")
                 self.spatial_note.setText(f"{sp['spots']} spots of {sp['spot_diameter_um']:.0f} µm, at their true size; "

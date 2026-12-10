@@ -231,3 +231,79 @@ def test_view_model_and_napari(s3b_cat):
     u = img.kw["scale"][0]
     assert np.allclose(np.sort(np.asarray(pts.data)[:, 1] / u),
                        np.sort(t["pxl_col_in_fullres"].to_numpy() * info["scalefactors"]["hires"]), atol=1e-6)
+
+
+# ---- deconvolution (E2.5) -----------------------------------------------------------------------
+
+
+def _deconv_csv(folder, ds, which="perfect"):
+    return folder / "manifest" / "data" / "visium-deconvolution" / f"{ds}.{which}.csv"
+
+
+def test_deconvolution_import_checks(s3b_cat, tmp_path):
+    from metaatlas.deconvolution import DeconvolutionError, DeconvolutionStore, read_table
+    folder, cat, vs = s3b_cat
+    st = DeconvolutionStore.of(cat)
+    m = st.import_table(cat, vs[0], _deconv_csv(folder, vs[0]), "synthetic", "perfect")
+    assert m["kind"] == "proportions" and m["key"] == "synthetic@perfect" and len(m["types"]) == 6
+    assert m["source"]["sha256"] and m["spots"] >= m["rows"]
+    with pytest.raises(DeconvolutionError, match="already has"):
+        st.import_table(cat, vs[0], _deconv_csv(folder, vs[0]), "synthetic", "perfect")
+    m2 = st.import_table(cat, vs[0], _deconv_csv(folder, vs[0]), "synthetic", "perfect", replace=True)
+    assert len(m2["history"]) == 1
+    p = st.proportions(vs[0], "synthetic@perfect")
+    assert np.allclose(p.drop(columns="barcode").sum(1), 1)
+    t = read_table(_deconv_csv(folder, vs[0]))
+    for bad, why in ((t.assign(PT=-1.0), "negative"), (t.assign(PT=np.nan), "missing"),
+                     (pd.concat([t, t.iloc[[0]]]), "twice"), (t.assign(PT="x"), "not numeric"),
+                     (pd.concat([t, t.iloc[[0]].assign(barcode="NOPE")]), "not spots")):
+        f = tmp_path / "bad.csv"
+        bad.to_csv(f, index=False)
+        with pytest.raises(DeconvolutionError, match=why):
+            st.import_table(cat, vs[0], f, "synthetic", "bad", replace=True)
+    for method in ("a/b", "a:b", ""):
+        with pytest.raises(DeconvolutionError):
+            st.import_table(cat, vs[0], _deconv_csv(folder, vs[0]), method, "perfect")
+    with pytest.raises(DeconvolutionError, match="mapping names"):
+        st.import_table(cat, vs[0], _deconv_csv(folder, vs[0]), "synthetic", "m", mapping={"Nope": None})
+
+
+def test_deconvolution_cli_integration_and_spot_colours(s3b_cat, capsys):
+    from metaatlas.cli import main
+    from metaatlas.integrate import Integrations, IntegrationSpec
+    from metaatlas.vv.synth.omics import HIERARCHY
+    folder, cat, vs = s3b_cat
+    if str(cat.url).startswith("sqlite"):          # the command line, on a store folder
+        rc = main(["deconvolution", "import", str(cat.store_dir), "--folder", str(_deconv_csv(folder, vs[0]).parent),
+                   "--suffix", ".noisy.csv", "--method", "synthetic", "--reference", "noisy"])
+        assert rc == 0, capsys.readouterr().err
+        assert capsys.readouterr().out.count("synthetic@noisy") == len(vs)
+        assert main(["deconvolution", "list", str(cat.store_dir), vs[0]]) == 0
+        assert "synthetic@noisy" in capsys.readouterr().out
+    else:
+        from metaatlas.deconvolution import DeconvolutionStore
+        for d in vs:
+            DeconvolutionStore.of(cat).import_table(cat, d, _deconv_csv(folder, d, "noisy"), "synthetic", "noisy")
+    cat.freeze("synthetic-kidney", "r1")
+    donors = pd.read_csv(folder / "truth" / "donors.csv")
+    spec = IntegrationSpec(name="vis", release="r1", select={"cohorts": sorted(donors["cohort"].unique())},
+                           modalities={"visium": ["visium"]}, hierarchy={"nodes": HIERARCHY, "mappings": []},
+                           deconvolution={"visium": {"result": "synthetic@noisy"}})
+    run = Integrations(cat).run(spec)
+    long = pd.read_csv(f"{run['folder']}/proportions.csv")
+    at2 = long[long["depth"] == 2]
+    assert run["present"]["visium"] > 0
+    assert np.allclose(at2.groupby("donor")["proportion"].sum(), 1)
+    # the spot map: a type's proportion, or the dominant type
+    svc = LocalService(cat)
+    r = svc.dataset_spots(vs[0], color="deconv:synthetic@noisy:Podocyte", res="none")
+    assert r["kind"] == "quantitative" and r["deconvolutions"][0]["key"] == "synthetic@noisy"
+    d = svc.dataset_spots(vs[0], color="deconv:synthetic@noisy:dominant", res="none")
+    assert d["kind"] == "nominal" and {x["value"] for x in d["rows"]} <= set(sv.TYPES) | {"(no row)"}
+    with pytest.raises(ServiceError):
+        svc.dataset_spots(vs[0], color="deconv:synthetic@noisy:Nope")
+    # weight: total needs an abundance result
+    bad = spec.model_copy(update={"name": "vis2", "deconvolution": {"visium": {"result": "synthetic@noisy",
+                                                                                "weight": "total"}}})
+    with pytest.raises(ValueError, match="abundance"):
+        Integrations(cat).run(IntegrationSpec(**bad.model_dump()))

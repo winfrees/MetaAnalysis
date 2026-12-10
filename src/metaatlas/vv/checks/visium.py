@@ -1,4 +1,5 @@
-"""Checks for extension E2, the Visium step (E2.4, E2.7, E2.8): VV-VIZ-03.
+"""Checks for extension E2, the Visium steps: VV-VIZ-03 (E2.4, E2.7, E2.8), and VV-VIZ-04 and
+05 (deconvolution import, mapping and recovery, E2.5).
 
 They use tier S3b (Space Ranger output folders over the synthetic donors, in both position
 file layouts), imported and ingested, through `LocalService`, against the truth written by
@@ -10,6 +11,7 @@ import base64
 import io
 import json
 import shutil
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -219,4 +221,163 @@ def cat_geometry(cat, dataset):
     return nap.get("visium") if isinstance(nap, dict) else None
 
 
-CHECKS = {f.__name__: f for f in (viz03_spot_geometry,)}
+# ---- deconvolution (E2.5): VV-VIZ-04 and 05 ------------------------------------------------
+
+
+def _types():
+    from ..synth import niches as sn
+    return list(sn.TYPES)
+
+
+def _deconv_import(ctx, which):
+    """Import S3b's `perfect` or `noisy` tables for every Visium dataset (once)."""
+    from ...deconvolution import DeconvolutionStore
+    folder, cat, ds, svc = setup(ctx)
+    memo = f"e2v-deconv-{which}"
+    if memo not in ctx.memo:
+        st = DeconvolutionStore.of(cat)
+        metas = [st.import_table(cat, d, folder / "manifest" / "data" / "visium-deconvolution" / f"{d}.{which}.csv",
+                                 "synthetic", which, replace=True) for d in ds]
+        ctx.memo[memo] = metas
+    return ctx.memo[memo]
+
+
+def _integration(ctx, result, name, mapping=None):
+    from ...integrate import Integrations, IntegrationSpec
+    from ..synth.omics import HIERARCHY
+    folder, cat, ds, svc = setup(ctx)
+    donors = pd.read_csv(folder / "truth" / "donors.csv")
+    cohorts = sorted(donors["cohort"].unique())
+    spec = IntegrationSpec(name=name, release="r1", select={"cohorts": cohorts},
+                           modalities={"visium": ["visium"]}, hierarchy={"nodes": HIERARCHY, "mappings": []},
+                           deconvolution={"visium": {"result": result, "mapping": mapping or {}}})
+    run = Integrations(cat).run(spec)
+    return run, pd.read_csv(Path(run["folder"]) / "proportions.csv"), pd.read_csv(Path(run["folder"]) / "labels.csv")
+
+
+def viz04_deconvolution_import(ctx: Context) -> Result:
+    from ...deconvolution import DeconvolutionError, DeconvolutionStore
+    res = Result()
+    folder, cat, ds, svc = setup(ctx)
+    metas = _deconv_import(ctx, "perfect")
+    st = DeconvolutionStore.of(cat)
+    tables = {d: pd.read_csv(folder / "manifest" / "data" / "visium-deconvolution" / f"{d}.perfect.csv") for d in ds}
+    worst = max(float(np.max(np.abs(st.proportions(d, "synthetic@perfect").drop(columns="barcode").sum(1) - 1)))
+                for d in ds)
+    res.add("every table imports, and every spot's proportions sum to 1",
+            len(metas) == len(ds) and all(m["kind"] == "proportions" for m in metas) and worst <= 1e-9,
+            f"{len(metas)} tables; max |Σ − 1| {worst:.1e}", "all; ≤ 1e-9")
+    # donor sums against an independent sum of the files
+    run, long, labels = _integration(ctx, "synthetic@perfect", "vv-viz04")
+    donor_of = {d["id"]: d["donor"] for d in svc.datasets()}
+    indep = pd.concat([t.assign(donor=donor_of[d]) for d, t in tables.items()])
+    tys = _types()
+    norm = indep[tys].div(indep[tys].sum(1), axis=0)
+    ind = norm.assign(donor=indep["donor"].to_numpy()).groupby("donor")[tys].sum()
+    got = long[(long["modality"] == "visium") & long["node"].isin(tys)].pivot_table(index="donor", columns="node",
+                                                                                   values="count")
+    diff = float(np.max(np.abs(got.reindex(index=ind.index, columns=tys).to_numpy() - ind.to_numpy())))
+    res.add("donor sums (spot-equivalents) equal an independent sum of the files", diff <= 1e-9,
+            f"{len(ind)} donors; max |Δ| {diff:.1e}", "≤ 1e-9")
+    # unmapped types are listed, and left out (not folded into another type)
+    d0 = ds[0]
+    t = tables[d0].copy()
+    rng = np.random.default_rng(4)
+    t["Mystery"] = rng.uniform(0, 0.2, len(t))
+    t["background"] = rng.uniform(0, 0.1, len(t))
+    t[[*tys, "Mystery", "background"]] = t[[*tys, "Mystery", "background"]].div(
+        t[[*tys, "Mystery", "background"]].sum(1), axis=0)
+    path = ctx.scratch("viz04") / f"{d0}.extra.csv"
+    t.to_csv(path, index=False)
+    st.import_table(cat, d0, path, "synthetic", "extra", mapping={"background": None}, replace=True)
+    for d in ds[1:]:
+        st.import_table(cat, d, folder / "manifest" / "data" / "visium-deconvolution" / f"{d}.perfect.csv",
+                        "synthetic", "extra", replace=True)
+    _, long_x, lab = _integration(ctx, "synthetic@extra", "vv-viz04-extra")
+    lab = lab[lab["dataset"] == d0].set_index("label")
+    listed = (not bool(lab.loc["Mystery", "mapped"]) and lab.loc["Mystery", "reason"] == "no mapping"
+              and not bool(lab.loc["background", "mapped"]) and "not a cell type" in lab.loc["background", "reason"])
+    a = long[(long["depth"] == 2)].set_index(["donor", "node"])["proportion"]
+    b = long_x[(long_x["depth"] == 2)].set_index(["donor", "node"])["proportion"]
+    same = float(np.nanmax(np.abs(a - b.reindex(a.index))))
+    res.add("unmapped type columns are listed with the reason, and left out of the proportions",
+            listed and same <= 1e-9, f"listed: {listed}; proportions unchanged within {same:.1e}", "listed; ≤ 1e-9")
+    # invalid tables are refused
+    bad = {"a negative value": t.assign(PT=-t["PT"]), "a barcode not of the dataset": pd.concat(
+        [t, t.iloc[[0]].assign(barcode="NOT-A-SPOT")]), "a barcode twice": pd.concat([t, t.iloc[[0]]]),
+        "a non-numeric column": t.assign(PT="x")}
+    refused = []
+    for why, frame in bad.items():
+        p = ctx.scratch("viz04") / "bad.csv"
+        frame.to_csv(p, index=False)
+        try:
+            st.import_table(cat, d0, p, "synthetic", "bad", replace=True)
+        except DeconvolutionError:
+            refused.append(why)
+    res.add("invalid tables are refused", len(refused) == len(bad), f"{len(refused)} of {len(bad)} refused",
+            "all")
+    # abundances (estimated cells, as cell2location gives): the kind, proportions, and weight: total
+    cells = pd.read_csv(folder / "truth" / "visium" / f"{d0}.spots.csv").set_index("barcode")
+    ab = tables[d0].set_index("barcode")[tys].mul(cells["cells"].reindex(tables[d0]["barcode"]).to_numpy(), axis=0)
+    p_ab = ctx.scratch("viz04") / f"{d0}.abundance.csv"
+    ab.reset_index().to_csv(p_ab, index=False)
+    m = st.import_table(cat, d0, p_ab, "synthetic", "abundance", replace=True)
+    pa = st.proportions(d0, "synthetic@abundance").set_index("barcode")
+    pp = st.proportions(d0, "synthetic@perfect").set_index("barcode").loc[pa.index]
+    ok_ab = m["kind"] == "abundances" and float(np.max(np.abs(pa[tys].to_numpy() - pp[tys].to_numpy()))) <= 1e-6
+    res.add("abundance tables are recognised, and their proportions are the rows over their totals", ok_ab,
+            f"kind {m['kind']}", "abundances; ≤ 1e-6")
+    res.metrics.update(datasets=len(ds), donors=int(len(ind)), spots=int(sum(m["rows"] for m in metas)))
+    return res
+
+
+def viz05_deconvolution_truth(ctx: Context) -> Result:
+    from ...integrate.concordance import concordance
+    res = Result()
+    folder, cat, ds, svc = setup(ctx)
+    _deconv_import(ctx, "perfect")
+    _deconv_import(ctx, "noisy")
+    tys = _types()
+    donor_of = {d["id"]: d["donor"] for d in svc.datasets()}
+    # the truth: each donor's mean over its spots under tissue (with cells) of the true composition
+    rows, exp_rows = [], []
+    for d in ds:
+        t = pd.read_csv(folder / "truth" / "visium" / f"{d}.spots.csv")
+        t = t[(t["in_tissue"] == 1) & (t["cells"] > 0)]
+        p = t[[f"n:{ty}" for ty in tys]].to_numpy(float)
+        p = p / p.sum(1, keepdims=True)
+        b = p * np.array([sv.BIAS.get(ty, 1.0) for ty in tys])
+        b = b / b.sum(1, keepdims=True)
+        rows.append(pd.DataFrame(p, columns=tys).assign(donor=donor_of[d]))
+        exp_rows.append(pd.DataFrame(b, columns=tys).assign(donor=donor_of[d]))
+    truth = pd.concat(rows).groupby("donor")[tys].mean()
+    expect = pd.concat(exp_rows).groupby("donor")[tys].mean()
+    _, perfect, _ = _integration(ctx, "synthetic@perfect", "vv-viz05-perfect")
+    _, noisy, _ = _integration(ctx, "synthetic@noisy", "vv-viz05-noisy")
+    got = perfect[(perfect["depth"] == 2) & perfect["node"].isin(tys)].pivot_table(index="donor", columns="node",
+                                                                                   values="proportion")
+    err = float(np.max(np.abs(got.reindex(index=truth.index, columns=tys).to_numpy() - truth.to_numpy())))
+    res.add("with the perfect table, every donor's proportions are the truth", err <= 1e-5,
+            f"{len(truth)} donors × {len(tys)} types; max |Δ| {err:.1e}", "≤ 1e-5 (the tables have 6 decimals)")
+    both = pd.concat([perfect.assign(modality="perfect"), noisy.assign(modality="noisy")])
+    conc = concordance(both[both["depth"] == 2], "perfect", "noisy")
+    conc = conc[conc["node"].isin(tys)].set_index("node")
+    known = (expect - truth).mean()
+    gap = (conc["bias"] - known.reindex(conc.index)).abs()
+    tab = pd.DataFrame({"node": conc.index, "planted_bias": known.reindex(conc.index).to_numpy(),
+                        "recovered_bias": conc["bias"].to_numpy(), "bias_low": conc["bias_low"].to_numpy(),
+                        "bias_high": conc["bias_high"].to_numpy(), "ccc": conc["ccc"].to_numpy(),
+                        "n_donors": conc["n_donors"].to_numpy()})
+    res.tables["viz05_bias"] = tab
+    lim = 0.02
+    res.add("with the noisy table, concordance recovers the planted bias of every type", bool(len(gap))
+            and float(gap.max()) <= lim, f"max |recovered − planted| {float(gap.max()):.3f}", f"≤ {lim}")
+    shown = [ty for ty in conc.index if not (conc.loc[ty, "bias_low"] <= 0 <= conc.loc[ty, "bias_high"])]
+    res.add("the biased types are flagged: the bias CI excludes 0 for Podocyte and Macrophage",
+            set(sv.BIAS) <= set(shown), ", ".join(shown) or "none",
+            ", ".join(sv.BIAS) + " (others may shift by renormalisation)")
+    res.metrics.update(donors=int(len(truth)), **{f"bias_{k}": round(float(v), 4) for k, v in conc["bias"].items()})
+    return res
+
+
+CHECKS = {f.__name__: f for f in (viz03_spot_geometry, viz04_deconvolution_import, viz05_deconvolution_truth)}

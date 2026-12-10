@@ -28,6 +28,9 @@
     metaatlas pipeline reproduce STORE KEY                       re-run a step from its provenance
     metaatlas pipeline cancel STORE RUN_ID
     metaatlas cache verify STORE | cache gc STORE
+    metaatlas deconvolution import STORE DATASET FILE --method M --reference R [--mapping FILE] [--replace]
+    metaatlas deconvolution import STORE --folder DIR --suffix .rctd.csv --method M --reference R
+    metaatlas deconvolution list STORE [DATASET]
     metaatlas xenium qc BUNDLE ... | --store STORE [DATASET ...]  [--limits FILE] [--csv FILE] [--json]
     metaatlas experiment plan STORE EXPERIMENT.yaml [--csv FILE]       selection, groups, confounding, cost
     metaatlas experiment run STORE EXPERIMENT.yaml [--executor …] [--workers N] [--retries N]
@@ -233,6 +236,22 @@ def main(argv=None):
     sp = store(isub.add_parser("runs"))
     sp.add_argument("name", nargs="?")
     isub.add_parser("plugins", help="the integration plug-ins found")
+    dec = sub.add_parser("deconvolution", help="deconvolution results of spot data: import, list (E2.5)")
+    dsub = dec.add_subparsers(dest="dcmd", required=True)
+    sp = store(dsub.add_parser("import", help="check and store a deconvolution table (barcode + one column per type)"))
+    sp.add_argument("dataset", nargs="?")
+    sp.add_argument("file", nargs="?")
+    sp.add_argument("--method", required=True, help="e.g. rctd, cell2location, enigma")
+    sp.add_argument("--reference", required=True, help="the single-cell reference it used, e.g. atlas-snrna@1")
+    sp.add_argument("--mapping", help="a CSV / YAML of column -> atlas node (empty: not a cell type)")
+    sp.add_argument("--barcode", help="the barcode column (default: barcode, spot, or the first)")
+    sp.add_argument("--folder", help="import <DATASET><suffix> for every file in this folder")
+    sp.add_argument("--suffix", default=".csv")
+    sp.add_argument("--replace", action="store_true", help="replace a stored result of the same method and reference")
+    sp = store(dsub.add_parser("list"))
+    sp.add_argument("dataset", nargs="?")
+    for sp in dsub.choices.values():
+        sp.add_argument("--store-dir", help="folder for the stores when STORE is a database URL")
     xen = sub.add_parser("xenium", help="Xenium bundles: QC (E1)")
     xsub = xen.add_subparsers(dest="xcmd", required=True)
     sp = xsub.add_parser("qc", help="QC metrics of Xenium bundles, with pass / fail against limits")
@@ -283,6 +302,8 @@ def _run(a):
             return _run_experiment(a, cat)
         if a.cmd == "integrate":
             return _run_integrate(a, cat)
+        if a.cmd == "deconvolution":
+            return _run_deconvolution(a, cat)
         return _run_catalog(a, cat)
 
 
@@ -344,6 +365,51 @@ def _integrate_offline(a):
     for i in hier.issues:
         print(f"note: {i}")
     return 0
+
+
+def _read_mapping(path) -> dict:
+    p = Path(path)
+    if p.suffix in (".yaml", ".yml", ".json"):
+        import yaml
+        raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        return {str(k): (v or None) for k, v in raw.items()}
+    df = pd.read_csv(p, dtype=str, keep_default_na=False)
+    if not {"column", "node"} <= set(df.columns):
+        raise ValueError(f"{p.name}: a mapping CSV needs columns column, node")
+    return {r["column"]: (r["node"] or None) for _, r in df.iterrows()}
+
+
+def _run_deconvolution(a, cat):
+    from .deconvolution import DeconvolutionError, DeconvolutionStore
+    st = DeconvolutionStore.of(cat)
+    if a.dcmd == "list":
+        rows = [{k: m.get(k) for k in ("dataset", "key", "method", "reference", "kind", "origin", "rows", "spots",
+                                       "spots_without_row", "zero_rows", "imported")} for m in st.results(a.dataset)]
+        _out(pd.DataFrame(rows, columns=["dataset", "key", "method", "reference", "kind", "origin", "rows", "spots",
+                                         "spots_without_row", "zero_rows", "imported"]))
+        return 0
+    mapping = _read_mapping(a.mapping) if a.mapping else None
+    if a.folder:
+        jobs = [(f.name[: -len(a.suffix)], f) for f in sorted(Path(a.folder).iterdir()) if f.name.endswith(a.suffix)]
+        if a.dataset:
+            jobs = [j for j in jobs if j[0] == a.dataset]
+    elif a.dataset and a.file:
+        jobs = [(a.dataset, Path(a.file))]
+    else:
+        raise ValueError("give DATASET FILE, or --folder DIR")
+    if not jobs:
+        raise ValueError(f"no file ends with {a.suffix!r} in {a.folder}")
+    failed = 0
+    for ds, f in jobs:
+        try:
+            m = st.import_table(cat, ds, f, a.method, a.reference, mapping, a.barcode, a.replace)
+            print(f"{ds}: {m['key']}: {m['rows']} spots, {len(m['types'])} types, {m['kind']}"
+                  + (f"; {m['spots_without_row']} spots without a row" if m["spots_without_row"] else "")
+                  + (f"; {m['zero_rows']} all-zero rows" if m["zero_rows"] else ""))
+        except DeconvolutionError as e:
+            failed += 1
+            print(f"{ds}: error: {e}", file=sys.stderr)
+    return 1 if failed else 0
 
 
 def _run_integrate(a, cat):
