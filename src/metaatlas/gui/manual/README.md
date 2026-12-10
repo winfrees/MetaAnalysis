@@ -116,7 +116,7 @@ row** puts the cohort on the clipboard as a row of `cohorts.csv`.
 | Objects | objects per cell type in its object table |
 | Results | the experiment runs that used it (double-click to open one) |
 | QC | Xenium datasets only: QC passed or failed, the reasons, and every metric with its limit |
-| Spatial | Xenium datasets only: the cells at their positions (µm), coloured by cell type or by a gene's counts |
+| Spatial | Xenium: the cells at their positions (µm), coloured by cell type or by a gene's counts. Visium: the spots at their true size over the tissue image |
 
 **Spatial (Xenium).**
 - **Colouring:** **Cell type** colours the cells by type. To colour by a gene, type the
@@ -126,6 +126,15 @@ row** puts the cohort on the clipboard as a row of `cohorts.csv`.
   not shown as 0.
 - **Large sections:** above 20,000 cells, the cells are binned on a grid. Each bin shows its
   mean count, or its most common cell type.
+
+**Spatial (Visium).**
+- **What is drawn:** each spot under tissue is drawn at its true diameter (55 µm) and
+  position over the H&E. **Image** picks the lowres or hires image, or none.
+- **Colouring:** **Cell type** colours the spots by Space Ranger's cluster. These clusters
+  are tissue domains, not cell types: a spot holds several cells. Gene colouring works as for
+  Xenium.
+- **In napari:** **Open in IBIF napari** adds the hires H&E, scaled to µm, and the spots as
+  points 55 µm across, with every spot's columns as properties.
 
 **Open in IBIF napari** opens the dataset in napari, in the same process:
 - its IBIF napari workspace, if the object table came from one, or else its image files;

@@ -7,16 +7,17 @@ matplotlib (`metaatlas.gui.mplrender`); the web app will hand the same JSON to V
 - top level: `data.values` (rows), `mark` + `encoding`, or `layer` (each with its own mark
   and encoding, sharing the data unless a layer has its own `data.values`), `title`, `width`,
   `height`;
-- marks: point, circle, bar, rect, rule, tick, line, text;
-- channels: x, y, x2, y2, color, size, shape, tooltip, text, opacity; each a `field` (with
+- marks: point, circle, bar, rect, rule, tick, line, text, image (an image with its corners
+  at x, y and x2, y2 in data units, from the `url` channel: a `data:image/png;base64,` URL);
+- channels: x, y, x2, y2, color, size, shape, tooltip, text, opacity, url; each a `field` (with
   `type` quantitative / nominal / ordinal, optional `title`, `sort`, `scale`) or a `value`
   (or `datum` for a constant position, e.g. a reference line);
 - `usermeta.select`: which field of a clicked row says what was clicked (e.g. the donor),
   and its kind; the GUI uses it for drill-down (VV-GUI-02).
 
 The builders below make the plots of the GUI sections: coverage grid, covariate balance,
-forest plot, composition bars, volcano, strip plot, concordance and Bland–Altman, and the
-spatial view of a dataset's cells (E1.8).
+forest plot, composition bars, volcano, strip plot, concordance and Bland–Altman, the
+spatial view of a dataset's cells (E1.8) and the Visium spot map over its image (E2.4).
 """
 from __future__ import annotations
 
@@ -24,8 +25,8 @@ import math
 from copy import deepcopy
 
 SCHEMA = "https://vega.github.io/schema/vega-lite/v5.json"
-MARKS = {"point", "circle", "bar", "rect", "rule", "tick", "line", "text"}
-CHANNELS = {"x", "y", "x2", "y2", "color", "size", "shape", "tooltip", "text", "opacity"}
+MARKS = {"point", "circle", "bar", "rect", "rule", "tick", "line", "text", "image"}
+CHANNELS = {"x", "y", "x2", "y2", "color", "size", "shape", "tooltip", "text", "opacity", "url"}
 TYPES = {"quantitative", "nominal", "ordinal"}
 TOP = {"$schema", "data", "mark", "encoding", "layer", "title", "width", "height", "usermeta", "description"}
 STATE_COLORS = {"present": "#3b7dd8", "qc-failed": "#e0a030", "missing": "#e6e6e6"}
@@ -85,18 +86,24 @@ def problems(spec: dict) -> list[str]:
                 if "field" in item:
                     if fields and item["field"] not in fields:
                         out.append(f"{where}{ch}: field {item['field']!r} is not in the data")
-                    if ch not in ("tooltip", "text", "x2", "y2") and item.get("type") not in TYPES:
+                    if ch not in ("tooltip", "text", "x2", "y2", "url") and item.get("type") not in TYPES:
                         out.append(f"{where}{ch}: type must be one of {sorted(TYPES)}")
                 elif not ({"value", "datum"} & set(item)):
                     out.append(f"{where}{ch}: needs field, value or datum")
         if mt in ("point", "circle", "bar", "rect", "tick", "line", "text") and not ({"x", "y"} & set(enc)):
             out.append(f"{where}{mt} needs x or y")
+        if mt == "image" and not {"x", "y", "x2", "y2", "url"} <= set(enc):
+            out.append(f"{where}image needs x, y, x2, y2 and url")
     sel = (spec.get("usermeta") or {}).get("select")
     if sel is not None:
         if not isinstance(sel, dict) or "field" not in sel:
             out.append("usermeta.select needs a field")
         elif rows and sel["field"] not in top_fields:
             out.append(f"usermeta.select: field {sel['field']!r} is not in the data")
+    spots = (spec.get("usermeta") or {}).get("spots")
+    if spots is not None and not (isinstance(spots, dict) and isinstance(spots.get("diameter"), (int, float))
+                                  and spots["diameter"] > 0):
+        out.append("usermeta.spots needs a positive diameter")
     return out
 
 
@@ -125,10 +132,10 @@ def rows_of(data) -> list[dict]:
     return [{str(k): _clean(v) for k, v in r.items()} for r in (data or [])]
 
 
-def spec(rows, title="", select=None, **body) -> dict:
+def spec(rows, title="", select=None, meta=None, **body) -> dict:
     s = {"$schema": SCHEMA, "title": title, "data": {"values": rows_of(rows)}, **deepcopy(body)}
-    if select:
-        s["usermeta"] = {"select": select}
+    if select or meta:
+        s["usermeta"] = {**({"select": select} if select else {}), **(meta or {})}
     return validate(s)
 
 
@@ -244,6 +251,30 @@ def spatial(rows, kind="nominal", label="cell type", title="Cells") -> dict:
     return spec(rows, title, mark={"type": "circle", "size": 8}, width=420, height=420,
                 encoding={"x": q("x", "x (µm)"), "y": q("y", "y (µm)", scale={"reverse": True}), "color": color,
                           "tooltip": tooltip})
+
+
+def spot_map(rows, diameter, kind="nominal", label="cluster", image=None, title="Spots") -> dict:
+    """Visium spots at their positions in µm, drawn at their true diameter, over the tissue image
+    (E2.4). `image` is {"url", "extent_um": [x0, x1, y0, y1]} (from `/datasets/{id}/image`)."""
+    color = q("value", label) if kind == "quantitative" else n("value", label)
+    rows = rows_of(rows)
+    pad = float(diameter)                                   # the view: the spots and a spot's width around them
+    xs = [r["x"] for r in rows if r.get("x") is not None] or [0.0]
+    ys = [r["y"] for r in rows if r.get("y") is not None] or [0.0]
+    pos = {"x": q("x", "x (µm)", scale={"domain": [min(xs) - pad, max(xs) + pad]}),
+           "y": q("y", "y (µm)", scale={"domain": [min(ys) - pad, max(ys) + pad], "reverse": True})}
+    spots = {"mark": {"type": "circle", "opacity": 0.8},
+             "encoding": {**pos, "color": color, "tooltip": [n("barcode"), q("x", "x (µm)"), q("y", "y (µm)"), {**color}]}}
+    layers = [spots]
+    if image:
+        x0, x1, y0, y1 = image["extent_um"]
+        layers.insert(0, {"data": {"values": [{"url": image["url"], "x0": x0, "x1": x1, "y0": y0, "y1": y1}]},
+                          "mark": {"type": "image", "aspect": False},
+                          "encoding": {"x": q("x0", "x (µm)"), "x2": {"field": "x1"},
+                                       "y": q("y0", "y (µm)", scale={"reverse": True}), "y2": {"field": "y1"},
+                                       "url": {"field": "url"}}})
+    return spec(rows, title, select={"field": "barcode", "kind": "spot"}, width=480, height=480,
+                meta={"spots": {"diameter": float(diameter)}, "aspect": "equal"}, layer=layers)
 
 
 def embedding(rows, kind="nominal", label="cell type", basis="UMAP", title="Embedding") -> dict:

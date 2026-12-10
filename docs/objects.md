@@ -27,6 +27,7 @@ dataset with several readable files needs `--option file=PATH`.
 | `vtea-table` | vtea-core table exports (CSV / Parquet) with their `.dictionary.csv` | `object_id` and `centroid-N` columns |
 | `anndata` | single-cell / single-nucleus `.h5ad` | the `.h5ad` suffix |
 | `xenium` | a 10x Xenium output bundle (XOA 1 and 2 layouts; see [xenium.md](xenium.md)) | a folder with `experiment.xenium` |
+| `visium` | a 10x Visium Space Ranger output folder (1.x and ≥ 2 layouts; see [visium.md](visium.md)) | a folder with `spatial/scalefactors_json.json` |
 | `spatialdata` | the table element of a SpatialData Zarr store (read with anndata, no spatialdata package needed) | a Zarr folder with `tables/` |
 | `table` | any CSV / Parquet, with a column map | never automatic: needs `--option columns=…` |
 
@@ -44,6 +45,7 @@ Pass them as `--option KEY=VALUE` (VALUE may be JSON).
 | AnnData / SpatialData | `genes`, `layer` | genes to copy from `X` (or a layer) as expression features |
 | AnnData / SpatialData | `spatial_unit`, `table` | the unit of `obsm["spatial"]` (default `um`); which SpatialData table |
 | table | `columns`, `objects`, `ndim`, `drop_unmapped` | the column map (dict, or a JSON / YAML file); see below |
+| Visium | `spots`, `cell_type`, `microns_per_pixel`, `genes` | `in_tissue` (default) or `all`; the clustering (`graphclust`, `kmeans_<k>`, a CSV, `none`); the scale; genes as features (see [visium.md](visium.md)) |
 
 A column map for the generic reader:
 
@@ -103,7 +105,7 @@ workspace waits for the headless recipe in IBIF napari (UPSTREAM.md, U1).
 store/objects/<dataset>/objects.parquet
 store/objects/<dataset>/dictionary.parquet
 store/objects/<dataset>/meta.json      adapter, options, source checksums, rows, notes, napari path
-store/expression/<dataset>/…          count matrices (Xenium, AnnData, SpatialData): see xenium.md
+store/expression/<dataset>/…          count matrices (Xenium, Visium, AnnData, SpatialData): see xenium.md
 ```
 
 Counts are not put in the object table. Readers that have them (Xenium bundles, and AnnData or

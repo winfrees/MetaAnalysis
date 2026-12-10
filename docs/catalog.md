@@ -73,7 +73,7 @@ EFO term), `imaging_method` (an FBbi term), `instrument`, `voxel_z_um`, `voxel_y
 **files**: `dataset`, `path` (relative to the manifest folder, or absolute; a file or a
 folder such as an IBIF workspace or a SpatialData store), `role` (`raw`, `labels`, `table`,
 `workspace`, `omics`, `other`), `format` (which reader opens it: `ibif-workspace`,
-`ibif-table`, `vtea-table`, `anndata`, `spatialdata`, `xenium`, `table`, `image`, `other`; see
+`ibif-table`, `vtea-table`, `anndata`, `spatialdata`, `xenium`, `visium`, `table`, `image`, `other`; see
 [objects.md](objects.md)), `sha256` (optional: if given, the file must match it). The
 catalogue measures every file's size and SHA-256 at import. A folder's checksum covers every
 file in it (path and content), so adding, removing or changing any file changes it.

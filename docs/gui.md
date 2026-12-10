@@ -53,7 +53,7 @@ metaatlas gui --server http://127.0.0.1:8765   # … and the desktop against it
 |---|---|---|
 | Atlas | `AtlasVM` | tree with counts and filters; coverage grid |
 | Cohorts | `CohortsVM` | cohorts; draft by query or list; covariate balance |
-| Datasets | `DatasetsVM` | metadata, channels, files, objects, results; for Xenium, QC and a spatial view coloured by cell type or gene (E1.8); for single-cell data, the embedding (binned above 50,000 cells, click a bin for its cells) and QC histograms (E2.1, E2.3); Open in IBIF napari |
+| Datasets | `DatasetsVM` | metadata, channels, files, objects, results; for Xenium, QC and a spatial view coloured by cell type or gene (E1.8); for Visium, the spot map at true size over the H&E (E2.4); for single-cell data, the embedding (binned above 50,000 cells, click a bin for its cells) and QC histograms (E2.1, E2.3); Open in IBIF napari |
 | Genes | `GenesVM` | genes across datasets (E2.2): dot plot, heat map (per type, or per donor within a type), violin per type and cohort with one point per donor and its pseudobulk test; labels or atlas types through an integration run |
 | Pipelines | `PipelinesVM` | registry, spec and contract, version diff, import (spec or `.vtea.json`) |
 | Experiment designer | `DesignerVM` | step-by-step spec, check, plan, YAML, run |

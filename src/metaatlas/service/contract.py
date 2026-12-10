@@ -21,6 +21,7 @@ def cases(service) -> list[tuple[str, dict, str]]:
     ds = next(d["id"] for d in datasets if d["modality"] == "multiplex-if")
     xen = next(d["id"] for d in datasets if d["modality"] == "xenium")
     sn = next(d["id"] for d in datasets if d["modality"] == "snrnaseq")
+    vis = next(d["id"] for d in datasets if d["modality"] == "visium")
     sel = {"release": "r1", "modality": ["snrnaseq"], "cohorts": ["REF", "AKI"]}
     exp = service.experiments()[0]
     integ = service.integrations()[0]
@@ -53,6 +54,12 @@ def cases(service) -> list[tuple[str, dict, str]]:
         ("dataset_spatial", {"dataset": xen, "color": "gene:LRP2", "max_points": 50, "bins": 10}, "equal"),
         ("dataset_spatial", {"dataset": xen, "color": "gene:NOT-A-GENE"}, "error"),
         ("dataset_qc", {"dataset": sn}, "equal"),
+        ("dataset_spots", {"dataset": vis}, "equal"),
+        ("dataset_spots", {"dataset": vis, "color": "gene:HAVCR1", "res": "none"}, "equal"),
+        ("dataset_spots", {"dataset": xen}, "error"),
+        ("dataset_image", {"dataset": vis, "res": "hires", "x0": 300.0, "x1": 700.0, "y0": 300.0, "y1": 700.0,
+                           "max_px": 256}, "equal"),
+        ("dataset_image", {"dataset": vis, "res": "nope"}, "error"),
         ("dataset_embedding", {"dataset": sn, "basis": "umap", "color": "cell_type"}, "equal"),
         ("dataset_embedding", {"dataset": sn, "color": "gene:LRP2", "max_points": 100, "bins": 12}, "equal"),
         ("dataset_embedding", {"dataset": sn, "basis": "tsne"}, "error"),

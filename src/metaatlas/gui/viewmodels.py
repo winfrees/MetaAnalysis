@@ -238,7 +238,8 @@ class CohortsVM(ViewModel):
 class DatasetsVM(ViewModel):
     """Datasets: a filtered list, and one dataset's metadata, files, channels, object table
     and results; "Open in IBIF napari" (M7.4). For Xenium datasets (E1.8): QC, and the cells
-    at their positions coloured by cell type or by a gene."""
+    at their positions coloured by cell type or by a gene. For Visium datasets (E2.4): the
+    spots at their true size over the tissue image (`image_res`: lowres, hires or none)."""
 
     def __init__(self, service):
         super().__init__(service)
@@ -254,12 +255,22 @@ class DatasetsVM(ViewModel):
         self.genes = []
         self.color = "cell_type"
         self.basis = None
+        self.image_res = "lowres"
 
     COUNT_MODALITIES = ("xenium", "snrnaseq", "scrnaseq", "visium")
 
     @property
     def is_xenium(self) -> bool:
         return bool(self.current) and (self.current.get("record") or {}).get("modality") == "xenium"
+
+    @property
+    def is_visium(self) -> bool:
+        return bool(self.current) and (self.current.get("record") or {}).get("modality") == "visium"
+
+    @property
+    def is_spatial(self) -> bool:
+        """The Spatial view applies: Xenium cells, or Visium spots."""
+        return self.is_xenium or self.is_visium
 
     @property
     def has_counts(self) -> bool:
@@ -310,10 +321,15 @@ class DatasetsVM(ViewModel):
         self.changed("genes")
         return self.genes
 
-    def colour_by(self, color="cell_type", max_points=20000):
-        """`color`: an object table column, or `gene:<symbol>`."""
+    def colour_by(self, color="cell_type", max_points=20000, image_res=None):
+        """`color`: an object table column, or `gene:<symbol>`. Visium: the spot map, over the
+        image at `image_res` (lowres, hires or none)."""
         if not self.current or not (self.current.get("objects")):
             self.spatial = None
+        elif self.is_visium:
+            self.color = color
+            self.image_res = image_res or self.image_res
+            self.spatial = self._try(self.service.dataset_spots, self.current["id"], color=color, res=self.image_res)
         else:
             self.color = color
             self.spatial = self._try(self.service.dataset_spatial, self.current["id"], color=color,
@@ -339,7 +355,7 @@ class DatasetsVM(ViewModel):
         if self.has_counts:
             self.load_qc()
             self.show_embedding()
-        if self.is_xenium:
+        if self.is_spatial:
             self.colour_by("cell_type")
         return self.current
 
@@ -356,7 +372,8 @@ class DatasetsVM(ViewModel):
                 "tables": [f["path"] for f in files if f.get("role") == "table"],
                 "workspace": (obj.get("napari") or {}).get("workspace") if isinstance(obj.get("napari"), dict) else obj.get("napari"),
                 "labels": obj.get("labels") or {}, "voxel_um": voxel,
-                "channels": [c["name"] for c in self.current["channels"]]}
+                "channels": [c["name"] for c in self.current["channels"]],
+                "visium": (obj.get("napari") or {}).get("visium") if isinstance(obj.get("napari"), dict) else None}
 
 
 # ---- Genes (E2) ------------------------------------------------------------------------------

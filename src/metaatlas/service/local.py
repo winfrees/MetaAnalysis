@@ -347,6 +347,86 @@ class LocalService:
         return jsonable({"dataset": dataset, "color": color, "kind": kind, "mode": mode, "cells": int(len(t)),
                          "rows": rows, "spec": spec})
 
+    # ---- Visium (E2.4) ----------------------------------------------------------------------
+
+    def _visium(self, dataset):
+        """The Visium geometry kept with a dataset's object table (`io.visium.geometry`)."""
+        from ..objects import ObjectStore
+        if not self.catalog.store_dir:
+            raise ServiceError("this catalogue has no store folder for object tables")
+        meta = ObjectStore.of(self.catalog).meta(dataset)
+        if not meta:
+            if not any(d["id"] == dataset for d in self.catalog.records("dataset")):
+                raise ServiceError(f"no dataset {dataset!r}", 404)
+            raise ServiceError(f"{dataset} has no object table: ingest it first", 404)
+        nap = meta.get("napari")
+        geo = nap.get("visium") if isinstance(nap, dict) else None
+        if not geo:
+            raise ServiceError(f"{dataset} is not a Visium dataset (no spot geometry)", 404)
+        return geo
+
+    @endpoint("GET", "/datasets/{dataset}/image", "datasets")
+    def dataset_image(self, dataset: str, res: str = "lowres", x0: float | None = None, x1: float | None = None,
+                      y0: float | None = None, y1: float | None = None, max_px: int = 2048) -> dict:
+        """A Visium dataset's tissue image (`lowres` or `hires`) as a PNG `data:` URL, with its extent in µm. A tile: `x0`–`x1`, `y0`–`y1` in µm crop it; it is downsampled to at most `max_px` pixels a side."""
+        import base64
+        import io
+
+        from PIL import Image
+        geo = self._visium(dataset)
+        im = (geo.get("images") or {}).get(res)
+        if not im:
+            raise ServiceError(f"{dataset} has no {res!r} image (it has {sorted(geo.get('images') or {})})", 404)
+        u = float(im["um_per_px"])
+        W, H = int(im["width"]), int(im["height"])
+        # pixel i has its centre at i·u, so it covers (i - ½)·u to (i + ½)·u
+        box = [0 if x0 is None else x0 / u + 0.5, 0 if y0 is None else y0 / u + 0.5,
+               W if x1 is None else x1 / u + 0.5, H if y1 is None else y1 / u + 0.5]
+        px = [int(max(0, min(W, round(box[0])))), int(max(0, min(H, round(box[1])))),
+              int(max(0, min(W, round(box[2])))), int(max(0, min(H, round(box[3]))))]
+        if px[2] <= px[0] or px[3] <= px[1]:
+            raise ServiceError(f"{dataset}: the tile is outside the image (0–{W * u:.0f} × 0–{H * u:.0f} µm)", 400)
+        try:
+            with Image.open(im["path"]) as img:
+                tile = img.convert("RGB").crop(tuple(px))
+        except OSError as e:
+            raise ServiceError(f"{dataset}: the image cannot be read ({e})", 404) from e
+        side = max(16, min(int(max_px), 8192))
+        if max(tile.size) > side:
+            f = side / max(tile.size)
+            tile = tile.resize((max(1, round(tile.size[0] * f)), max(1, round(tile.size[1] * f))), Image.LANCZOS)
+        buf = io.BytesIO()
+        tile.save(buf, format="PNG", optimize=True)
+        extent = [(px[0] - 0.5) * u, (px[2] - 0.5) * u, (px[1] - 0.5) * u, (px[3] - 0.5) * u]
+        return jsonable({"dataset": dataset, "res": res, "url": "data:image/png;base64,"
+                         + base64.b64encode(buf.getvalue()).decode("ascii"), "extent_um": extent,
+                         "width": tile.size[0], "height": tile.size[1],
+                         "um_per_px": (extent[1] - extent[0]) / tile.size[0], "source_um_per_px": u})
+
+    @endpoint("GET", "/datasets/{dataset}/spots", "datasets")
+    def dataset_spots(self, dataset: str, color: str = "cell_type", res: str = "lowres") -> dict:
+        """A Visium dataset's spot map: every spot at its centre (µm) with its true diameter, coloured by an object table column (default the Space Ranger cluster) or a gene's counts (`gene:HAVCR1`), over its tissue image (`res` lowres or hires; `none` for no image). Includes the plot specification."""
+        from ..gui import plotspec
+        geo = self._visium(dataset)
+        t = self._objects(dataset)
+        v, kind, label = self._colour(dataset, t, color)
+        if color == "cell_type":
+            label = "cluster"                                # Visium clusters are tissue domains, not cell types
+        bc = t["spots: barcode"] if "spots: barcode" in t.columns else t["object_id"]
+        rows = [{"barcode": b, "x": x, "y": y, "value": val} for b, x, y, val in
+                zip(bc.astype(str), t["centroid_x_um"].astype(float), t["centroid_y_um"].astype(float),
+                    v, strict=True)]
+        image = None if res in ("", "none") else self.dataset_image(dataset, res)
+        diam = float(geo["spot_diameter_um"])
+        spec = plotspec.spot_map(rows, diam, kind, label, image, f"{dataset}: {label}")
+        return jsonable({"dataset": dataset, "color": color, "kind": kind, "spots": len(rows),
+                         "spot_diameter_um": diam, "microns_per_pixel": geo["microns_per_pixel"],
+                         "image": None if image is None else {k: image[k] for k in
+                                                             ("res", "extent_um", "width", "height", "um_per_px")},
+                         "images": {r: {k: im[k] for k in ("scalef", "um_per_px", "width", "height", "extent_um")}
+                                    for r, im in (geo.get("images") or {}).items()},
+                         "rows": rows, "spec": spec})
+
     # ---- single-cell views (E2) -------------------------------------------------------------
 
     @endpoint("GET", "/datasets/{dataset}/embedding", "datasets")

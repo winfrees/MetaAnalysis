@@ -320,12 +320,17 @@ class DatasetsSection(Section):
         self.gene_list.activated.connect(lambda i: self._colour_gene(self.gene_list.itemText(i)))
         self.spatial_plot = PlotView(size=(5.5, 5.0))
         self.spatial_note = QLabel()
+        self.image_res = QComboBox()                        # Visium: the tissue image under the spots (E2.4)
+        self.image_res.addItems(["lowres", "hires", "none"])
+        self.image_res.setToolTip("Visium: the tissue image under the spots")
+        self.image_res.activated.connect(lambda i: self.vm.colour_by(self.vm.color,
+                                                                     image_res=self.image_res.itemText(i)))
         space_page = QWidget()
-        _vbox(space_page, hbox(button("Cell type", "Colour the cells by cell type",
+        _vbox(space_page, hbox(button("Cell type", "Colour the cells (Visium: the spots) by cell type (cluster)",
                                       lambda: self.vm.colour_by("cell_type")),
                                QLabel("or gene"), self.gene, self.gene_list,
                                button("Colour", "Colour the cells by this gene's counts", self._colour_gene),
-                               stretch=False),
+                               QLabel("Image"), self.image_res, stretch=False),
               self.spatial_plot, self.spatial_note, margins=0)
         tabs = QTabWidget()
         self.tabs = tabs
@@ -371,10 +376,11 @@ class DatasetsSection(Section):
             self.files.set_rows(c["files"])
             self.types.set_rows((self.vm.objects or {}).get("cell_types", []))
             self.results.set_rows(c["results"])
-            self.tabs.setTabEnabled(self._space_index, self.vm.is_xenium)
+            self.tabs.setTabEnabled(self._space_index, self.vm.is_spatial)
             self.tabs.setTabEnabled(self._qc_index, self.vm.has_counts)
             self.tabs.setTabEnabled(self._emb_index, self.vm.has_counts)
-            if not self.vm.is_xenium:
+            self.image_res.setEnabled(self.vm.is_visium)
+            if not self.vm.is_spatial:
                 self.spatial_plot.clear()
                 self.spatial_note.setText("")
             if not self.vm.has_counts:
@@ -426,7 +432,14 @@ class DatasetsSection(Section):
             self.gene_list.addItems(self.vm.genes)
         elif what == "spatial":
             sp = self.vm.spatial
-            if sp:
+            if sp and "spots" in sp:                       # Visium (E2.4)
+                self.spatial_plot.show_spec(sp["spec"])
+                im = sp.get("image")
+                self.spatial_note.setText(f"{sp['spots']} spots of {sp['spot_diameter_um']:.0f} µm, at their true size; "
+                                          f"coloured by {sp['color']}"
+                                          + (f"; over the {im['res']} image ({im['um_per_px']:.2f} µm per pixel)"
+                                             if im else ""))
+            elif sp:
                 self.spatial_plot.show_spec(sp["spec"])
                 self.spatial_note.setText(f"{sp['cells']} cells; {sp['mode']}; coloured by {sp['color']}")
             else:

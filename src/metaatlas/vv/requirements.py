@@ -35,7 +35,7 @@ LIMITS = {
     "nbh06_reps": 100,           # simulated studies per arm (VV-NBH-06)
     "nbh06_donors": 30,          # donors per group in them (one 1 mm section each)
     "nbh06_power_margin": 0.10,  # power below the oracle's (VV-NBH-06)
-    "viz07_cells": 1_000_000,    # cells in the scale check of the single-cell views (VV-VIZ-07)           # simulated pseudobulk studies per setting (VV-XEN-05)
+    "viz07_cells": 1_000_000,    # cells in the scale check of the single-cell views (VV-VIZ-07)
 }
 
 
@@ -641,6 +641,24 @@ REQUIREMENTS += [
       ("bin counts sum to the number of cells", "a clicked bin lists exactly its cells",
        "a binned gene view gives each bin its cells' mean count"),
       "verification", "A", "E2", ("G2",), "viz02_binning", needs=("anndata",)),
+    R("VV-VIZ-03", "Views", "Spots are drawn at the right place and size over the image",
+      "Visium spots shall be read in µm from either Space Ranger layout and drawn, in the spot map and in IBIF "
+      "napari, on the image pixel Space Ranger gives them, at their 55 µm diameter.",
+      "io.visium (VisiumAdapter, geometry); service (dataset_spots, dataset_image); gui.plotspec.spot_map; "
+      "gui.mplrender; gui.napari_bridge",
+      "Test: tier S3b (Space Ranger outputs over the synthetic donors, both position file layouts, hires and lowres "
+      "images of a synthetic H&E with every nucleus drawn) through LocalService, against the generator's truth and "
+      "h5py on the matrices; the napari layers through a recording viewer.",
+      ("every spot under tissue is read, from both position file layouts (Space Ranger 1.x and ≥ 2)",
+       "spot centres on the hires image are within 1 image pixel of Space Ranger's (pixel × scalef)",
+       "and on the lowres image", "positions in µm are the planted positions",
+       "the spot diameter is within 2 % of 55 µm",
+       "the spot map draws every spot at that diameter (µm) over the image at its extent",
+       "IBIF napari: spots fall on their image pixel (within 1 px) and are 55 µm across (within 2 %)",
+       "the image is registered: nuclei darkness under a spot follows its cells (median Spearman), and half a spot "
+       "spacing off it does not",
+       "gene colours are the matrix's counts (h5py)"),
+      "verification", "A", "E2", ("G2",), "viz03_spot_geometry", needs=("h5py",)),
     R("VV-VIZ-06", "Views", "Every new view keeps its web path",
       "Each new view shall come through a declared endpoint with contract cases, as a valid plot specification, "
       "with the endpoint listed in its section's web-readiness note.",

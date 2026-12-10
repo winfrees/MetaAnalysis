@@ -6,7 +6,8 @@
 
 The Qt widget (`metaatlas.gui.plotview`) wraps this; exports (SVG / PNG / PDF) and the
 screenshot generator use it directly. Bars that share a category and have a colour field are
-stacked, as in Vega-Lite.
+stacked, as in Vega-Lite. An image mark is drawn from its `data:` URL at its extent; with
+`usermeta.spots` the circles are ellipses of that diameter in data units (true size).
 """
 from __future__ import annotations
 
@@ -101,6 +102,18 @@ class _Colors:
         return []
 
 
+def image_array(url: str):
+    """The pixels of a `data:image/...;base64,` URL (an RGB(A) array)."""
+    import base64
+    import io
+
+    from PIL import Image
+    if not url.startswith("data:") or ";base64," not in url:
+        raise ValueError("an image mark's url must be a data: URL with base64 content")
+    with Image.open(io.BytesIO(base64.b64decode(url.split(";base64,", 1)[1]))) as im:
+        return np.asarray(im.convert("RGB"))
+
+
 def draw(spec: dict, fig) -> Drawn:
     validate(spec)
     fig.clear()
@@ -111,7 +124,9 @@ def draw(spec: dict, fig) -> Drawn:
     enc_list = [_enc_list(lay) for lay in layers]
     xcats = _categories(rows_list, enc_list, "x")
     ycats = _categories(rows_list, enc_list, "y")
-    drawn = Drawn(ax, select=(spec.get("usermeta") or {}).get("select"))
+    meta = spec.get("usermeta") or {}
+    drawn = Drawn(ax, select=meta.get("select"))
+    true_size = (meta.get("spots") or {}).get("diameter")
     legend = {}
     quant_colors = None
 
@@ -163,6 +178,17 @@ def draw(spec: dict, fig) -> Drawn:
                 sizes = 8 + 180 * np.clip((np.nan_to_num(sv, nan=dom[0]) - dom[0]) / span, 0, 1)
             else:
                 sizes = mopt.get("size", 36) if mt != "tick" else (60 * mopt.get("thickness", 1) + 140)
+            if true_size and mt == "circle":                  # spots at their true diameter, in data units
+                from matplotlib.collections import EllipseCollection
+                art = EllipseCollection(true_size, true_size, 0.0, units="xy", offsets=np.column_stack([xs, ys]),
+                                        offset_transform=ax.transData, facecolors=[colors.of(r) for r in prow],
+                                        alpha=mopt.get("opacity"), edgecolors="none", picker=True, zorder=3)
+                ax.add_collection(art)
+                ax.update_datalim(np.column_stack([np.r_[xs - true_size / 2, xs + true_size / 2],
+                                                   np.r_[ys - true_size / 2, ys + true_size / 2]]))
+                ax.autoscale_view()
+                drawn.hits.append((art, prow))
+                continue
             art = ax.scatter(xs, ys, c=[colors.of(r) for r in prow], s=sizes, marker=marker,
                              linewidths=mopt.get("thickness", 1.5) if mt == "tick" else None,
                              picker=True, pickradius=5, zorder=3, edgecolors="none" if mt != "tick" else None)
@@ -200,6 +226,13 @@ def draw(spec: dict, fig) -> Drawn:
                 drawn.hits.append((coll, prow))
                 ax.set_xlim(-0.5, max(len(xcats), 1) - 0.5)
                 ax.set_ylim(max(len(ycats), 1) - 0.5, -0.5)
+        elif mt == "image":
+            for r in rows:
+                x0, x1 = r.get(ex["field"]), r.get(enc["x2"]["field"])
+                y0, y1 = r.get(ey["field"]), r.get(enc["y2"]["field"])
+                # row 0 of the image at y0: upper origin, with the extent's top at y0
+                ax.imshow(image_array(r.get(enc["url"]["field"])), extent=(x0, x1, y1, y0), origin="upper",
+                          zorder=1, interpolation="antialiased")
         elif mt == "rule":
             ex2, ey2 = enc.get("x2"), enc.get("y2")
             col = colors.const
@@ -245,7 +278,10 @@ def draw(spec: dict, fig) -> Drawn:
         if e and (e.get("scale") or {}).get("domain"):
             getattr(ax, f"set_{sc}lim")(*e["scale"]["domain"])
         if e and (e.get("scale") or {}).get("reverse"):        # image coordinates: y grows downwards
-            getattr(ax, f"invert_{sc}axis")()
+            lo, hi = sorted(getattr(ax, f"get_{sc}lim")())
+            getattr(ax, f"set_{sc}lim")(hi, lo)
+    if meta.get("aspect") == "equal":
+        ax.set_aspect("equal", adjustable="box")
     fig.tight_layout()
     return drawn
 

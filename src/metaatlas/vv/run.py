@@ -23,11 +23,12 @@ from .checks.neighbourhoods import CHECKS as _NBH
 from .checks.pipelines import CHECKS as _PIPE
 from .checks.statistics import CHECKS as _STAT
 from .checks.views import CHECKS as _VIZ
+from .checks.visium import CHECKS as _VIS
 from .checks.xenium import CHECKS as _XEN
 from .requirements import CURRENT_MILESTONE, LIMITS, REQUIREMENTS, gated
 from .synth.atlas import AtlasSpec, CohortSpec
 
-CHECKS = {**_CATALOG, **_IO, **_PIPE, **_EXP, **_STAT, **_INT, **_GUI, **_XEN, **_VIZ, **_NBH}
+CHECKS = {**_CATALOG, **_IO, **_PIPE, **_EXP, **_STAT, **_INT, **_GUI, **_XEN, **_VIZ, **_VIS, **_NBH}
 
 
 def load_spec(truth: Path) -> AtlasSpec:

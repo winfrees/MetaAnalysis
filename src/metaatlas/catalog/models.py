@@ -157,8 +157,8 @@ class Dataset(Entity):
         return d
 
 
-FILE_FORMATS = ("ibif-workspace", "ibif-table", "vtea-table", "anndata", "spatialdata", "xenium", "table",
-                "image", "other")
+FILE_FORMATS = ("ibif-workspace", "ibif-table", "vtea-table", "anndata", "spatialdata", "xenium", "visium",
+                "table", "image", "other")
 
 
 class File(Entity):

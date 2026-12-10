@@ -32,10 +32,24 @@ transform; a web client can draw true violins from the same data. The curator-se
 thresholds of E2.3 are replaced for now by median ± 3 MAD; thresholds stored in the catalogue
 come later.
 
+**The Visium step is built** (2026-12-10). It covers:
+- E2.4: a Space Ranger adapter (`io.visium`: both position layouts, the `.h5` or MEX matrix,
+  clusters as tissue domains), spots in µm with their geometry kept with the object table;
+  the spot map (`/datasets/{id}/spots`) with spots at their true 55 µm over the H&E; and an
+  image endpoint (`/datasets/{id}/image`) that returns a crop in µm, downsampled to a
+  requested size (a tile);
+- E2.7: tier S3b, with Space Ranger outputs over the synthetic donors, a synthetic H&E with
+  every nucleus drawn, counts summed from each spot's cells, a planted HAVCR1 effect, and
+  perfect and noisy deconvolution tables ready for E2.5;
+- E2.8: Open in IBIF napari for Visium, with the hires H&E scaled to µm and the spots as a
+  Points layer 55 µm across;
+- VV-VIZ-03.
+
+See [`../visium.md`](../visium.md).
+
 **Next:**
-1. Visium: E2.4, E2.7 and E2.8.
-2. Deconvolution: E2.10 and E2.5.
-3. Spatial statistics: E2.6.
+1. Deconvolution: E2.10 and E2.5 (VV-VIZ-04 and 05, on S3b's deconvolution tables).
+2. Spatial statistics: E2.6.
 
 ## 0. Answer that shapes this plan (2026-11-29)
 

@@ -69,6 +69,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-XEN-10 | Xenium | Mixed panels give missing values, never zeros | verification | A | E1 | G4, G5 | checked |
 | VV-VIZ-01 | Views | Every single-cell view's data equal an independent calculation | verification | A | E2 | G2 | checked |
 | VV-VIZ-02 | Views | Binning keeps every point | verification | A | E2 | G2 | checked |
+| VV-VIZ-03 | Views | Spots are drawn at the right place and size over the image | verification | A | E2 | G2 | checked |
 | VV-VIZ-06 | Views | Every new view keeps its web path | verification | B | E2 | G2 | checked |
 | VV-VIZ-07 | Views | Large data stay usable | verification | B | E2 | G2 | checked |
 | VV-NBH-01 | Neighbourhoods | Window compositions are exact | verification | A | E3 | G5 | checked |
@@ -91,7 +92,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | Goal | Requirements |
 |---|---|
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
-| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-06, VV-VIZ-07, VV-UX-01 |
+| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-06, VV-VIZ-07, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
 | G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-NBH-06, VV-PERF-02 |
 | G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-11 |
@@ -1078,6 +1079,28 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - bin counts sum to the number of cells
 - a clicked bin lists exactly its cells
 - a binned gene view gives each bin its cells' mean count
+
+*kind: verification; risk class A; gate E2; goals G2*
+
+## VV-VIZ-03: Spots are drawn at the right place and size over the image
+
+**Requirement.** Visium spots shall be read in µm from either Space Ranger layout and drawn, in the spot map and in IBIF napari, on the image pixel Space Ranger gives them, at their 55 µm diameter.
+
+**Feature.** io.visium (VisiumAdapter, geometry); service (dataset_spots, dataset_image); gui.plotspec.spot_map; gui.mplrender; gui.napari_bridge
+
+**Method.** Test: tier S3b (Space Ranger outputs over the synthetic donors, both position file layouts, hires and lowres images of a synthetic H&E with every nucleus drawn) through LocalService, against the generator's truth and h5py on the matrices; the napari layers through a recording viewer.
+
+**Acceptance criteria.**
+
+- every spot under tissue is read, from both position file layouts (Space Ranger 1.x and ≥ 2)
+- spot centres on the hires image are within 1 image pixel of Space Ranger's (pixel × scalef)
+- and on the lowres image
+- positions in µm are the planted positions
+- the spot diameter is within 2 % of 55 µm
+- the spot map draws every spot at that diameter (µm) over the image at its extent
+- IBIF napari: spots fall on their image pixel (within 1 px) and are 55 µm across (within 2 %)
+- the image is registered: nuclei darkness under a spot follows its cells (median Spearman), and half a spot spacing off it does not
+- gene colours are the matrix's counts (h5py)
 
 *kind: verification; risk class A; gate E2; goals G2*
 

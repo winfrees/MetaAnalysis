@@ -634,7 +634,9 @@ built:** the single-cell views (embeddings, dot plot, heat map, donor-aware viol
 VV-VIZ-01, 02, 06 and 07. **E3 step 1 is built:** the window engine and the niche tier, with
 VV-NBH-01, 02 and 11. **E3 step 2 is built:** niche definition, transfer and versioned
 records, with VV-NBH-03, 04 and 08. **E3 step 3 is built:** niche abundance and concordance in
-integrations, and niche outcomes in experiments, with VV-NBH-05 and 06.
+integrations, and niche outcomes in experiments, with VV-NBH-05 and 06. **The E2 Visium step
+is built:** the Space Ranger adapter, the spot map and image tiles, tier S3b and Visium in
+IBIF napari, with VV-VIZ-03 ([`visium.md`](visium.md)).
 
 | # | Extension | Plan | Summary |
 |---|---|---|---|
