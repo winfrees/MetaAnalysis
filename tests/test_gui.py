@@ -361,3 +361,61 @@ def test_single_cell_tabs_and_genes_section(demo, qtbot):
     assert gs.plot.spec and gs.vm.kind == "dotplot"
     gs._violin()
     assert gs.vm.kind == "violin" and gs.plot.spec
+
+
+# ---- neighbourhoods (E3.8) ---------------------------------------------------------------------
+
+
+def _niche_run(demo):
+    r = next(r for r in demo.integrations() if r["integration"] == "niches-imaging-visium")
+    return r
+
+
+@pytest.mark.req("VV-NBH-09")
+def test_niche_endpoint(demo):
+    r = _niche_run(demo)
+    d = demo.integration_niches(r["integration"], r["run_id"])
+    assert set(d["modalities"]) == {"if2d", "visium", "visium:corrected"} and d["factors"]
+    assert d["definition"]["names"] and all(not ps.problems(s) for s in d["specs"].values())
+    vis = next(x["dataset"] for x in d["datasets"] if x["modality"] == "visium")
+    m = demo.integration_niches(r["integration"], r["run_id"], modality="visium:corrected", dataset=vis)
+    assert m["modality"] == "visium:corrected" and m["map"]["rows"] and not ps.problems(m["map_spec"])
+    with pytest.raises(ServiceError) as e:
+        demo.integration_niches(r["integration"], r["run_id"], modality="nope")
+    assert e.value.status == 400
+    other = next(x for x in demo.integrations() if x["integration"] != r["integration"])
+    with pytest.raises(ServiceError) as e:
+        demo.integration_niches(other["integration"], other["run_id"])
+    assert e.value.status == 404
+
+
+def test_niche_viewmodel(demo):
+    r = _niche_run(demo)
+    v = vm.IntegrationVM(demo)
+    d = v.niches(r["integration"], r["run_id"], modality="visium")
+    c = d["concordance"][0]
+    sc, ba = v.niche_concordance_specs(c["niche"], c["a"], c["b"])
+    assert not ps.problems(sc) and not ps.problems(ba) and sc["data"]["values"]
+    donor = next(x["donor"] for x in d["datasets"] if x["modality"] == "visium")
+    assert v.dataset_of(donor, "visium:corrected").endswith("-visium")
+    with pytest.raises(ValueError):
+        v.niche_concordance_specs("no-such-niche")
+
+
+def test_niche_tab(demo, qtbot):
+    pytest.importorskip("PySide6")
+    from metaatlas.gui.sections import AppContext, IntegrationSection
+    sec = IntegrationSection(AppContext(demo, release="r1"))
+    qtbot.addWidget(sec)
+    sec.activate()
+    r = _niche_run(demo)
+    sec._open_run(r)
+    assert sec.niche_tab.isEnabled() and sec.niche_mod.count() == 3 and sec.niche_pick.count() >= 2
+    assert sec.niche_comp.spec and sec.niche_abund.spec and sec.factors.rowCount()
+    sec._set_combo(sec.niche_mod, "visium")
+    donor = next(x["donor"] for x in sec.vm.niche_data["datasets"] if x["modality"] == "visium")
+    sec._niche_donor({"donor": donor}, {"field": "donor"})
+    assert sec.niche_ds.currentText().endswith("-visium") and sec.niche_mapv.spec
+    other = next(x for x in demo.integrations() if x["integration"] != r["integration"])
+    sec._open_run(other)
+    assert not sec.niche_tab.isEnabled()

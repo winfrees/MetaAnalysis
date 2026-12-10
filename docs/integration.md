@@ -421,6 +421,25 @@ The noisy table's deconvolution bias moves niche abundance only a little (0.02).
 assigns niches from the whole composition, and a ×0.5 on one rare type seldom changes the most
 likely niche.
 
+### In the GUI (E3.8)
+
+Integration → Results → pick a run with niches → **Neighbourhoods**:
+
+- **Modality**: the niche proportions per donor for each modality, including
+  `visium:corrected` when a correction ran.
+- **Composition** (niche × type): click a niche to show its concordance.
+- **Niches per donor**: click a donor's bar to open their section's niche map.
+- **Niche map**: Visium spots at true size over the H&E, or imaging window centres, coloured by
+  niche.
+- **Concordance**: scatter and Bland–Altman of the niche's proportions between the two
+  modalities of a concordance pair.
+- **Spot bias factors**: each type's factor, its donor-bootstrap interval, and whether it is
+  supported and applied.
+
+Everything comes from `GET /integrations/{name}/runs/{run}/niches` (with `modality`,
+`dataset`, `res`), so a web front end shows the same views. VV-NBH-09 checks that the views
+show the run's tables unchanged, that drill-down works, and that bad requests are refused.
+
 ## Plug-ins
 
 Plug-ins do deeper integration, such as MOFA+ factor models or reference transfer, without

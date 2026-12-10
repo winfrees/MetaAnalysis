@@ -768,6 +768,41 @@ class IntegrationVM(ViewModel):
         title = f"Bias ({rows and self.nodes_with_concordance(depth)[0]['b']} − {rows and self.nodes_with_concordance(depth)[0]['a']}), depth {depth}"
         return ps.forest(rows, title=title, xtitle="Bias in proportion (95% CI)")
 
+    # -- neighbourhoods (E3.8) --
+
+    def niches(self, name, run, modality=None, dataset=None):
+        """A run's neighbourhoods: definition, abundance per donor, concordance, bias factors,
+        and (with ``dataset``) the niche map of one section."""
+        self.niche_data = self._try(self.service.integration_niches, name, run,
+                                    modality=modality, dataset=dataset)
+        self.changed("niches")
+        return self.niche_data
+
+    def niche_concordance_specs(self, niche, a=None, b=None) -> tuple[dict, dict]:
+        """Concordance and Bland–Altman of one niche's abundance between two modalities."""
+        d = getattr(self, "niche_data", None) or {}
+        conc = [r for r in d.get("concordance") or [] if r["niche"] == niche
+                and (a is None or r["a"] == a) and (b is None or r["b"] == b)]
+        if not conc:
+            raise ValueError(f"no concordance for niche {niche!r}")
+        c = conc[0]
+        a, b = c["a"], c["b"]
+        by = defaultdict(dict)
+        for r in d.get("abundance") or []:
+            if r["niche"] == niche:
+                by[r["donor"]][r["modality"]] = r["proportion"]
+        rows = [{"donor": k, a: v[a], b: v[b]} for k, v in sorted(by.items()) if a in v and b in v]
+        return (ps.concordance(rows, a, b, niche),
+                ps.bland_altman(rows, a, b, c["bias"], c["loa_low"], c["loa_high"], niche))
+
+    def dataset_of(self, donor, modality) -> str | None:
+        """The first dataset of a donor in a modality (a picked donor opens its map)."""
+        mod = modality.split(":")[0]
+        for r in (getattr(self, "niche_data", None) or {}).get("datasets") or []:
+            if r["donor"] == donor and r["modality"] == mod:
+                return r["dataset"]
+        return None
+
 
 # ---- Export --------------------------------------------------------------------------------
 

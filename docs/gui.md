@@ -59,7 +59,7 @@ metaatlas gui --server http://127.0.0.1:8765   # … and the desktop against it
 | Experiment designer | `DesignerVM` | step-by-step spec, check, plan, YAML, run |
 | Runs | `RunsVM` | jobs, pipeline runs, per-dataset progress, cancel |
 | Results | `ResultsVM` | forest, composition, volcano, donor plots, tests; drill-down |
-| Integration | `IntegrationVM` | hierarchy and mapping editor with CL lookup; donor table; concordance |
+| Integration | `IntegrationVM` | hierarchy and mapping editor with CL lookup; donor table; concordance; Neighbourhoods (E3.8): niche composition, niche proportions per donor and modality (with and without the spot correction), niche maps over the H&E or the windows, niche concordance, bias factors |
 | Export | `ExportVM` | figures (SVG / PNG / PDF), specifications, report, tables, RO-Crate |
 
 Each section's web-readiness note, with its endpoints, plot specifications and anything

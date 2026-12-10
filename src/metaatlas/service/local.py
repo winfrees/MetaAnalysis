@@ -31,7 +31,12 @@ def _now():
 
 def _read_csv(path) -> list[dict]:
     p = Path(path)
-    return jsonable(pd.read_csv(p)) if p.exists() and p.stat().st_size else []
+    if not (p.exists() and p.stat().st_size):
+        return []
+    try:
+        return jsonable(pd.read_csv(p))
+    except pd.errors.EmptyDataError:        # an empty table written as a bare newline
+        return []
 
 
 class LocalService:
@@ -927,6 +932,61 @@ class LocalService:
         out = {"run": runs[0]}
         for t in ("donor_table", "missingness", "labels", "proportions", "concordance", "hierarchy", "features"):
             out[t] = _read_csv(f / f"{t}.csv")
+        return jsonable(out)
+
+    @endpoint("GET", "/integrations/{name}/runs/{run}/niches", "integration")
+    def integration_niches(self, name: str, run: str, modality: str | None = None, dataset: str | None = None,
+                           res: str = "lowres") -> dict:
+        """An integration run's niches (E3.8): the definition (niche × type composition), niche abundance per donor (for a `modality`, default the first), niche concordance, the bias factors (E3.5), the datasets with windows, and with `dataset` its niche map (spots over the H&E for Visium, at `res`; window centres otherwise). Includes the plot specifications."""
+        from ..gui import plotspec
+        from ..integrate import Integrations
+        from ..integrate.niches import NicheRegistry
+        runs = [r for r in Integrations(self.catalog).runs(name) if r["run_id"].startswith(run)]
+        if len(runs) != 1:
+            raise ServiceError(f"run {run!r} of integration {name!r} not found", 404)
+        rec, f = runs[0], Path(runs[0]["folder"])
+        info = rec.get("niches")
+        if not info or not (f / "niches.csv").exists():
+            raise ServiceError(f"integration {name!r} run {rec['run_id']} has no niches", 404)
+        d = NicheRegistry.of(self.catalog).get(info["definition"])
+        ab = _read_csv(f / "niches.csv")
+        mods = sorted({r["modality"] for r in ab})
+        mod = modality or (mods[0] if mods else None)
+        if mod not in mods:
+            raise ServiceError(f"modality {mod!r}: one of {mods}", 400)
+        windows = pd.read_csv(f / "niche_windows.csv")
+        per_ds = (windows.groupby(["dataset", "donor", "modality"]).size().rename("windows").reset_index()
+                  .to_dict("records"))
+        comp = [{"niche": nm, "type": t, "proportion": float(v)} for nm, row in zip(d.names, d.mean_composition,
+                                                                                   strict=True)
+                for t, v in zip(d.types, row, strict=True)]
+        abund = [{"donor": r["donor"], "niche": r["niche"], "proportion": r["proportion"], "windows": r["windows"],
+                  "total": r["total"]} for r in ab if r["modality"] == mod and r["proportion"] is not None]
+        specs = {"composition": plotspec.niche_composition(comp, f"{d.ref}: composition"),
+                 "abundance": plotspec.niche_abundance(abund, d.names, f"{d.ref}: niches per donor ({mod})")}
+        out = {"run": {k: rec.get(k) for k in ("integration", "run_id", "release", "folder")}, "niches": info,
+               "definition": {"ref": d.ref, "names": d.names, "types": d.types, "k": d.k,
+                              "mean_composition": d.mean_composition, "modality_share": d.modality_share},
+               "modalities": mods, "modality": mod, "abundance": ab,
+               "concordance": _read_csv(f / "niche_concordance.csv"), "factors": _read_csv(f / "niche_bias_factors.csv"),
+               "datasets": per_ds}
+        if dataset is not None:
+            w = windows[windows["dataset"] == dataset]
+            if w.empty:
+                raise ServiceError(f"dataset {dataset!r} has no windows in this run", 404)
+            dmod = modality if modality in set(w["modality"]) else sorted(set(w["modality"]))[0]
+            w = w[w["modality"] == dmod]
+            cols = [c for c in ("barcode", "window", "x", "y", "niche", "confidence", "cells") if c in w.columns]
+            rows = [{**r, "value": r["niche"]} for r in w[cols].to_dict("records")]
+            if "barcode" in w.columns and w["barcode"].notna().any():
+                geo = self._visium(dataset)
+                image = None if res in ("", "none") else self.dataset_image(dataset, res)
+                out["map_spec"] = plotspec.spot_map(rows, float(geo["spot_diameter_um"]), "nominal", "niche", image,
+                                                    f"{dataset}: niches ({dmod})")
+            else:
+                out["map_spec"] = plotspec.spatial(rows, "nominal", "niche", f"{dataset}: niches (window centres)")
+            out["map"] = {"dataset": dataset, "modality": dmod, "rows": rows}
+        out["specs"] = specs
         return jsonable(out)
 
 

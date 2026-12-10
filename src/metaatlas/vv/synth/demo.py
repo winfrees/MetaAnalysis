@@ -1,6 +1,7 @@
-"""A demo store: the synthetic atlas with tiers S3 (snRNA-seq), S3b (Visium) and S4 (Xenium), imported, frozen, ingested, with one
-experiment run (with statistics) and one integration run. For trying the GUI, its tests and
-the manual's screenshots.
+"""A demo store: the synthetic atlas with tiers S3 (snRNA-seq), the niche tier, S3b (Visium) and S4
+(Xenium), imported, frozen, ingested, with one experiment run (with statistics), one integration
+run, and one niche integration (2D imaging and Visium spots, with the bias correction). For
+trying the GUI, its tests and the manual's screenshots.
 
     metaatlas-vv demo demo/            # then: metaatlas gui demo/store
 """
@@ -36,6 +37,14 @@ INTEGRATION = {
                     "known_biases": ["snRNA-seq: podocytes are lost in dissociation; macrophages are over-recovered"]},
     "plugins": [{"name": "pca"}],
 }
+NICHE_INTEGRATION = {
+    "name": "niches-imaging-visium", "release": "r1", "select": {"cohorts": ["REF", "AKI", "CKD"]},
+    "modalities": {"if2d": ["multiplex-if"], "visium": ["visium"]},
+    "hierarchy": {"nodes": HIERARCHY, "mappings": MAPPINGS},
+    "concordance": {"pairs": [["visium", "if2d"]]},
+    "deconvolution": {"visium": {"result": "synthetic@noisy"}},
+    "niches": {"definition": "kidney-niches", "spots": {"cells": 8}, "correction": "if2d"},
+}
 
 
 def build(folder, spec=None) -> dict:
@@ -51,8 +60,9 @@ def build(folder, spec=None) -> dict:
         shutil.rmtree(store)
     generate(truth, spec or quick_spec())
     omics.add(truth)
-    from . import visium, xenium
-    visium.add(truth)
+    from . import niches, visium, xenium
+    niches.add(truth)
+    visium.add(truth)                  # after the niche tier: the same donors' niche proportions
     xenium.add(truth)
     store.mkdir(parents=True)
     shutil.copy(truth / "rrid_cache.tsv", store / "rrid_cache.tsv")
@@ -72,4 +82,32 @@ def build(folder, spec=None) -> dict:
         ex = Experiments(cat)
         run = ex.run(ex.plan(ExperimentSpec(**EXPERIMENT)))
         integ = Integrations(cat).run(IntegrationSpec(**INTEGRATION))
-    return {"store": str(store), "experiment": run["run_id"], "integration": integ["run_id"]}
+        niche_run = _niche_integration(cat)
+    return {"store": str(store), "experiment": run["run_id"], "integration": integ["run_id"],
+            "niche_integration": niche_run["run_id"]}
+
+
+def _niche_integration(cat) -> dict:
+    """Niches defined on the niche tier's 2D windows (named by their planted niche), registered as
+    kidney-niches, then an integration of 2D imaging and Visium spots with them."""
+    import numpy as np
+
+    from ...integrate import Integrations, IntegrationSpec
+    from ...integrate import neighbourhoods as nb
+    from ...integrate import niches as N
+    from ...objects import ObjectStore
+    from . import niches as sn
+    store = ObjectStore.of(cat)
+    ws = []
+    for d in sorted(r["id"] for r in cat.records("dataset") if r["id"].endswith("-niche2d")):
+        w, _ = nb.windows(nb.dataset_cells(store.read(d)))
+        ws.append(w)
+    import pandas as pd
+    d, _ = N.define({"multiplex-if": pd.concat(ws, ignore_index=True)}, sn.TYPES, name="kidney-niches",
+                    k=len(sn.NICHES), seed=0)
+    P = np.array([sn.NICHES[k] for k in sn.NICHES])
+    names = [list(sn.NICHES)[int(np.argmin(((P - np.asarray(m)) ** 2).sum(1)))] for m in d.mean_composition]
+    if len(set(names)) == len(names):
+        d = d.rename(names)
+    N.NicheRegistry.of(cat).register(d, note="demo")
+    return Integrations(cat).run(IntegrationSpec(**NICHE_INTEGRATION))

@@ -82,6 +82,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-NBH-04 | Neighbourhoods | Niches transfer to other modalities | validation | A | E3 | G5 | checked |
 | VV-NBH-05 | Neighbourhoods | Niche abundance agrees across modalities | validation | A | E3 | G5 | checked |
 | VV-NBH-13 | Neighbourhoods | Visium spots are neighbourhoods, and their deconvolution bias can be corrected | validation | A | E3 | G5 | checked |
+| VV-NBH-09 | Neighbourhoods | The Neighbourhoods views keep their web path | verification | B | E3 | G2 | checked |
 | VV-NBH-06 | Neighbourhoods | Cohort differences in niches are found and calibrated | validation | A | E3 | G4 | checked |
 | VV-NBH-08 | Neighbourhoods | Niche versions and provenance | verification | A | E3 | G6 | checked |
 | VV-NBH-11 | Neighbourhoods | Slab thickness | validation | B | E3 | G5 | checked |
@@ -97,7 +98,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | Goal | Requirements |
 |---|---|
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
-| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-08, VV-VIZ-09, VV-VIZ-06, VV-VIZ-07, VV-UX-01 |
+| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-08, VV-VIZ-09, VV-VIZ-06, VV-VIZ-07, VV-NBH-09, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
 | G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-VIZ-08, VV-VIZ-09, VV-NBH-06, VV-PERF-02 |
 | G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-11 |
@@ -1317,6 +1318,26 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - results are reported with and without the correction (abundance, donor table, concordance), with the factors
 
 *kind: validation; risk class A; gate E3; goals G5*
+
+## VV-NBH-09: The Neighbourhoods views keep their web path
+
+**Requirement.** The Neighbourhoods views (niche composition, niche abundance per donor and modality, with and without the spot correction, niche maps over sections and the H&E, niche concordance, bias factors) shall come through a declared endpoint with contract cases, as valid plot specifications showing the run's tables unchanged, with drill-down from niche and donor, and the endpoint listed in the web-readiness note (E3.8).
+
+**Feature.** service.LocalService.integration_niches; gui.plotspec (niche_composition, niche_abundance); gui.viewmodels.IntegrationVM; gui/web/integration.md
+
+**Method.** Test: the noisy, corrected run of VV-NBH-13; every modality, one Visium and one imaging section.
+
+**Acceptance criteria.**
+
+- the endpoint is declared and has contract cases (in-process against REST, run by VV-GUI-04)
+- every view is a valid plot specification (composition, abundance per modality, niche maps)
+- abundance and maps show the run's tables unchanged (every modality, a Visium and an imaging section)
+- results are shown with and without the correction, with the factors
+- drill-down: a niche selects its composition, a donor opens its section's niche map, and a niche its concordance
+- bad requests are refused with their status
+- the web-readiness note lists the endpoint
+
+*kind: verification; risk class B; gate E3; goals G2*
 
 ## VV-NBH-06: Cohort differences in niches are found and calibrated
 

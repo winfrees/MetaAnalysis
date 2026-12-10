@@ -807,6 +807,23 @@ REQUIREMENTS += [
        "and the niche abundance with it",
        "results are reported with and without the correction (abundance, donor table, concordance), with the factors"),
       "validation", "A", "E3", ("G5",), "nbh13_visium", needs=("h5py",)),
+    R("VV-NBH-09", "Neighbourhoods", "The Neighbourhoods views keep their web path",
+      "The Neighbourhoods views (niche composition, niche abundance per donor and modality, with and without the "
+      "spot correction, niche maps over sections and the H&E, niche concordance, bias factors) shall come through a "
+      "declared endpoint with contract cases, as valid plot specifications showing the run's tables unchanged, "
+      "with drill-down from niche and donor, and the endpoint listed in the web-readiness note (E3.8).",
+      "service.LocalService.integration_niches; gui.plotspec (niche_composition, niche_abundance); "
+      "gui.viewmodels.IntegrationVM; gui/web/integration.md",
+      "Test: the noisy, corrected run of VV-NBH-13; every modality, one Visium and one imaging section.",
+      ("the endpoint is declared and has contract cases (in-process against REST, run by VV-GUI-04)",
+       "every view is a valid plot specification (composition, abundance per modality, niche maps)",
+       "abundance and maps show the run's tables unchanged (every modality, a Visium and an imaging section)",
+       "results are shown with and without the correction, with the factors",
+       "drill-down: a niche selects its composition, a donor opens its section's niche map, and a niche its "
+       "concordance",
+       "bad requests are refused with their status",
+       "the web-readiness note lists the endpoint"),
+      "verification", "B", "E3", ("G2",), "nbh09_views", needs=("h5py",)),
     R("VV-NBH-06", "Neighbourhoods", "Cohort differences in niches are found and calibrated",
       "A niche outcome shall run through an experiment, find the planted ×1.5 injury niche in AKI with the power "
       "the data allow, and reject at the nominal rate without an effect.",

@@ -80,10 +80,17 @@ recorded in §0.
   no factor is supported. Use factors from a study built to measure them, or many donors.
 - See [`../integration.md`](../integration.md#visium-spots-as-neighbourhoods-e32-e35).
 
+**The GUI is built** (E3.8, VV-NBH-09): Integration → Results → Neighbourhoods. It shows the
+niche × type composition (click a niche for its concordance), niche proportions per donor for
+each modality, with and without the correction (click a donor for its section's niche map), the
+niche map (spots over the H&E for Visium, window centres for imaging), niche concordance with
+Bland–Altman, and the bias factors with their intervals. All of it comes through one endpoint,
+`GET /integrations/{name}/runs/{run}/niches`, with contract cases. Marker genes per niche wait
+for the expression parts (E3.7).
+
 **Next:**
-1. The GUI (E3.8, VV-NBH-09).
-2. Adjacent sections (E3.11), when sections are linked in a manifest.
-3. With the expression parts: gene programmes (E3.3), niche pseudobulk and niche protein
+1. Adjacent sections (E3.11), when sections are linked in a manifest.
+2. With the expression parts: gene programmes (E3.3), niche pseudobulk and niche protein
    profiles (E3.7), VV-NBH-07 and 12.
 
 ## 0. Answers that shape this plan (2026-11-29)

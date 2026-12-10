@@ -1061,7 +1061,7 @@ class IntegrationSection(Section):
               QLabel("Labels found in the object tables"), self.labels, mapper, margins=0)
         # results
         self.runs = RecordsTable(["integration", "run_id", "donors", "present", "unmapped_objects"])
-        self.runs.row_selected.connect(lambda r: self.vm.open(r["integration"], r["run_id"]))
+        self.runs.row_selected.connect(self._open_run)
         self.table = RecordsTable()
         self.missing = RecordsTable(["donor", "group", "modality", "status", "reason", "datasets", "objects"])
         self.depth, self.node = QComboBox(), QComboBox()
@@ -1079,6 +1079,30 @@ class IntegrationSection(Section):
         res.addTab(conc, "Concordance")
         res.addTab(self.table, "Donor × modality table")
         res.addTab(self.missing, "Missingness")
+        # neighbourhoods (E3.8)
+        self.niche_mod, self.niche_ds, self.niche_pick = QComboBox(), QComboBox(), QComboBox()
+        self.niche_mod.currentIndexChanged.connect(lambda _i: self._niche_reload())
+        self.niche_ds.currentIndexChanged.connect(lambda _i: self._niche_map())
+        self.niche_pick.currentIndexChanged.connect(lambda _i: self._niche_concordance())
+        self.niche_comp, self.niche_abund = PlotView(size=(4.5, 3.5)), PlotView(size=(4.5, 3.5))
+        self.niche_mapv = PlotView(size=(4.5, 4.5))
+        self.niche_sc, self.niche_ba = PlotView(size=(4.5, 3.5)), PlotView(size=(4.5, 3.5))
+        self.niche_abund.picked.connect(self._niche_donor)
+        self.niche_comp.picked.connect(lambda row, sel: self._set_combo(self.niche_pick, row.get("niche")))
+        self.factors = RecordsTable(["type", "factor", "low", "high", "supported", "applied", "donors"])
+        niches = QWidget()
+        top, bottom = QWidget(), QWidget()
+        tl, bl = QHBoxLayout(top), QHBoxLayout(bottom)
+        for w in (self.niche_comp, self.niche_abund, self.niche_mapv):
+            tl.addWidget(w)
+        for w in (self.niche_sc, self.niche_ba):
+            bl.addWidget(w)
+        _vbox(niches, hbox(QLabel("Modality"), self.niche_mod, QLabel("Section"), self.niche_ds,
+                           QLabel("Niche"), self.niche_pick), top, bottom,
+              QLabel("Spot bias factors (Visium against the cell-resolved modality)"), self.factors, margins=0)
+        self.niche_tab = niches
+        res.addTab(niches, "Neighbourhoods")
+        self._niche_run = None
         results = QWidget()
         _vbox(results, QLabel("Integration runs"), self.runs, res, margins=0)
         tabs = QTabWidget()
@@ -1182,6 +1206,75 @@ class IntegrationSection(Section):
         self.ba.show_spec(ba)
         self.ctx.offer("Concordance scatter", sc)
         self.ctx.offer("Bland–Altman", ba)
+
+    # -- neighbourhoods --
+
+    def _open_run(self, r):
+        self.vm.open(r["integration"], r["run_id"])
+        self._niche_run = (r["integration"], r["run_id"])
+        self.niche_tab.setEnabled(self._has_niches(r))
+        if self.niche_tab.isEnabled():
+            self._niche_reload(first=True)
+
+    @staticmethod
+    def _has_niches(r):
+        return (Path(r.get("folder") or "") / "niches.csv").exists()
+
+    @staticmethod
+    def _set_combo(combo, text):
+        if text is not None and combo.findText(str(text)) >= 0:
+            combo.setCurrentIndex(combo.findText(str(text)))
+
+    def _niche_reload(self, first=False):
+        if not self._niche_run:
+            return
+        mod = None if first else (self.niche_mod.currentText() or None)
+        d = self.vm.niches(*self._niche_run, modality=mod)
+        if not d:
+            return
+        if first:
+            for combo, items in ((self.niche_mod, d["modalities"]), (self.niche_pick, d["definition"]["names"])):
+                combo.blockSignals(True)
+                combo.clear()
+                combo.addItems(items)
+                combo.blockSignals(False)
+            self._set_combo(self.niche_mod, d["modality"])
+        base = d["modality"].split(":")[0]
+        self.niche_ds.blockSignals(True)
+        self.niche_ds.clear()
+        self.niche_ds.addItems(["(none)"] + [r["dataset"] for r in d["datasets"] if r["modality"] == base])
+        self.niche_ds.blockSignals(False)
+        self.niche_comp.show_spec(d["specs"]["composition"])
+        self.niche_abund.show_spec(d["specs"]["abundance"])
+        self.ctx.offer("Niche composition", d["specs"]["composition"])
+        self.ctx.offer("Niche abundance", d["specs"]["abundance"])
+        self.factors.set_rows(d.get("factors") or [])
+        self._niche_concordance()
+
+    def _niche_donor(self, row, sel):
+        ds = self.vm.dataset_of(row.get("donor"), self.niche_mod.currentText())
+        self._set_combo(self.niche_ds, ds)
+
+    def _niche_map(self):
+        ds = self.niche_ds.currentText()
+        if not self._niche_run or not ds or ds == "(none)":
+            return
+        d = self.vm.niches(*self._niche_run, modality=self.niche_mod.currentText() or None, dataset=ds)
+        if d and d.get("map_spec"):
+            self.niche_mapv.show_spec(d["map_spec"])
+            self.ctx.offer("Niche map", d["map_spec"])
+
+    def _niche_concordance(self):
+        niche = self.niche_pick.currentText()
+        if not niche:
+            return
+        try:
+            sc, ba = self.vm.niche_concordance_specs(niche)
+        except ValueError:
+            return
+        self.niche_sc.show_spec(sc)
+        self.niche_ba.show_spec(ba)
+        self.ctx.offer("Niche concordance", sc)
 
 
 # ---- Export ------------------------------------------------------------------------------

@@ -85,7 +85,7 @@ def at_depth(nodes: pd.DataFrame, hierarchy, depth) -> tuple[pd.DataFrame, float
         t = target[c]
         out[t] = out[t] + nodes[c] if t in out.columns else nodes[c].astype(float)
     shallow = [t for t in set(target.values()) if depth and hierarchy.depth(t) < depth and hierarchy.children(t)]
-    share = float(out[shallow].sum(1).mean()) if shallow and len(out) else 0.0
+    share = float(out[shallow].sum(axis=1).mean()) if shallow and len(out) else 0.0
     return out[sorted(out.columns)], share
 
 
@@ -100,7 +100,7 @@ def smooth(props: np.ndarray, xy: np.ndarray, s: float, radius: float) -> np.nda
     for i, nb in enumerate(tree.query_ball_point(xy, radius)):
         nb = [j for j in nb if j != i]
         if nb:
-            out[i] = (1 - s) * props[i] + s * props[nb].mean(0)
+            out[i] = (1 - s) * props[i] + s * props[nb].mean(axis=0)
     return out
 
 
@@ -148,8 +148,8 @@ def bias_factors(spot_props: dict, long: pd.DataFrame, against: str, depth: int,
     types = sorted(set().union(*(spot_props[d].columns for d in donors)))
     P = {d: spot_props[d].reindex(columns=types, fill_value=0.0).to_numpy(float) for d in donors}
     T = tgt.reindex(index=donors, columns=types).fillna(0.0)
-    target = T.mean(0).to_numpy()
-    raw = np.mean([P[d].mean(0) for d in donors], axis=0)
+    target = T.mean(axis=0).to_numpy()
+    raw = np.mean([P[d].mean(axis=0) for d in donors], axis=0)
     use = (target >= min_proportion) & (raw > 0)
     beta, it, final = _calibrate([P[d] for d in donors], target, use, iters, tol)
     low = high = np.full(len(types), np.nan)
@@ -158,7 +158,7 @@ def bias_factors(spot_props: dict, long: pd.DataFrame, against: str, depth: int,
         draws = []
         for _ in range(boot):
             pick = rng.integers(0, len(donors), len(donors))
-            tb = T.iloc[pick].mean(0).to_numpy()
+            tb = T.iloc[pick].mean(axis=0).to_numpy()
             ub = use & (tb >= min_proportion)
             b, _, _ = _calibrate([P[donors[i]] for i in pick], tb, ub, iters, 1e-6)
             draws.append(np.where(ub, b, np.nan))
@@ -183,7 +183,7 @@ def _calibrate(P: list, target, use, iters, tol):
         for x in P:
             x = x / b
             s = x.sum(1, keepdims=True)
-            out.append(np.divide(x, s, out=np.zeros_like(x), where=s > 0).mean(0))
+            out.append(np.divide(x, s, out=np.zeros_like(x), where=s > 0).mean(axis=0))
         return np.mean(out, axis=0)
     it = 0
     while it < iters:
@@ -227,7 +227,7 @@ def spot_windows(deconv, objects, dataset, dec, hierarchy, depth, spec: SpotSpec
             raise ValueError(f"{dataset}: cells 'abundance' needs an abundance result; {dec.result} gives proportions")
         raw = deconv.values(dataset, dec.result).set_index("barcode")
         mapped = list(rep.loc[rep["mapped"], "label"])
-        n = raw.loc[bc, mapped].sum(1).to_numpy(float)
+        n = raw.loc[bc, mapped].sum(axis=1).to_numpy(float)
     else:
         n = np.full(len(bc), float(spec.cells))
     w = pd.DataFrame({"window": np.arange(len(bc)), "barcode": bc, "slab": 0, "x": xy[:, 0], "y": xy[:, 1],

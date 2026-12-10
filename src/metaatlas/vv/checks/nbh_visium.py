@@ -117,7 +117,7 @@ def _oracle(spots: pd.DataFrame) -> np.ndarray:
 def _donor_props(frame, col):
     """donor × niche proportions of spots, by a label column."""
     vc = frame.groupby(["donor", col]).size().unstack(fill_value=0).reindex(columns=list(sn.NICHES), fill_value=0)
-    return vc.div(vc.sum(1), axis=0)
+    return vc.div(vc.sum(axis=1), axis=0)
 
 
 def nbh13_visium(ctx: Context) -> Result:
@@ -227,7 +227,7 @@ def nbh13_visium(ctx: Context) -> Result:
             w, _ = SP.spot_windows(st, ObjectStore.of(cat), dset, _D(result=res_key), h, h.depth(sn.TYPES[0]),
                                    SP.SpotSpec(cells=SPOT_CELLS), fac)
             rows.append(w[[f"n:{t}" for t in sn.TYPES]].mean() / SPOT_CELLS)
-        comp[label] = pd.concat(rows, axis=1).mean(1)
+        comp[label] = pd.concat(rows, axis=1).mean(axis=1)
     err_unc = float((comp["noisy"] - comp["perfect"]).abs().max())
     err_cor = float((comp["corrected"] - comp["perfect"]).abs().max())
     res.add("with the planted factors, the correction brings the spots' composition back to the perfect table's",
@@ -253,4 +253,86 @@ def nbh13_visium(ctx: Context) -> Result:
     return res
 
 
-CHECKS = {f.__name__: f for f in (nbh13_visium,)}
+# ---- VV-NBH-09 ----------------------------------------------------------------------------
+
+
+def nbh09_views(ctx: Context) -> Result:
+    """The Neighbourhoods views (E3.8) through their web path, on the noisy, corrected run."""
+    import inspect
+
+    from ...gui import plotspec
+    from ...gui.viewmodels import IntegrationVM
+    from ...service import ENDPOINTS, ServiceError, contract
+    from ...service.local import LocalService
+    res = Result()
+    folder, cat, niche_ds, vis = setup(ctx)
+    run = _run(ctx, "e3v-noisy", "synthetic@noisy", correction="if2d", name="vv-e3v-noisy")
+    svc = LocalService(cat)
+    name, rid = "vv-e3v-noisy", run["run_id"]
+    ok = "integration_niches" in ENDPOINTS and '("integration_niches"' in inspect.getsource(contract.cases)
+    res.add("the endpoint is declared and has contract cases (in-process against REST, run by VV-GUI-04)", ok,
+            ENDPOINTS["integration_niches"].path if ok else "missing", "declared, with cases")
+    d = svc.integration_niches(name, rid)
+    mods = d["modalities"]
+    specs, maps = list(d["specs"].values()), {}
+    for m in mods:
+        specs += list(svc.integration_niches(name, rid, modality=m)["specs"].values())
+    for ds in (vis[0], next(r["dataset"] for r in d["datasets"] if r["modality"] != "visium")):
+        x = svc.integration_niches(name, rid, dataset=ds)
+        maps[ds] = x
+        specs.append(x["map_spec"])
+    probs = [p for s in specs for p in plotspec.problems(s)]
+    res.add("every view is a valid plot specification (composition, abundance per modality, niche maps)",
+            not probs, "; ".join(probs[:3]) or f"{len(specs)} valid", "no problems")
+    # the views show the run's tables, unchanged
+    ab = pd.read_csv(Path(run_folder := d["run"]["folder"]) / "niches.csv")
+    bad = []
+    for m in mods:
+        got = {(r["donor"], r["niche"]): r["proportion"]
+               for r in svc.integration_niches(name, rid, modality=m)["specs"]["abundance"]["data"]["values"]}
+        want = {(r.donor, r.niche): r.proportion for r in ab[ab["modality"] == m].dropna(subset=["proportion"])
+                .itertuples()}
+        if set(got) != set(want) or any(abs(got[k] - want[k]) > 1e-12 for k in want):
+            bad.append(m)
+    windows = pd.read_csv(Path(run_folder) / "niche_windows.csv")
+    for ds, x in maps.items():
+        w = windows[(windows["dataset"] == ds) & (windows["modality"] == x["map"]["modality"])]
+        if len(x["map"]["rows"]) != len(w) or sorted(r["niche"] for r in x["map"]["rows"]) != sorted(w["niche"]):
+            bad.append(ds)
+    res.add("abundance and maps show the run's tables unchanged (every modality, a Visium and an imaging section)",
+            not bad, ", ".join(bad) or f"{len(mods)} modalities, {len(maps)} maps", "identical")
+    res.add("results are shown with and without the correction, with the factors",
+            any(m.endswith(":corrected") for m in mods) and bool(d["factors"]),
+            f"modalities {mods}; {len(d['factors'])} factors", "corrected modality and factors present")
+    # drill-down: composition selects a niche, abundance a donor whose section map opens
+    sel = {k: (s.get("usermeta") or {}).get("select", {}).get("field") for k, s in d["specs"].items()}
+    vm = IntegrationVM(svc)
+    vm.niches(name, rid, modality="visium")
+    donor = next(r["donor"] for r in d["datasets"] if r["modality"] == "visium")
+    ds = vm.dataset_of(donor, "visium:corrected")
+    opened = ds is not None and vm.niches(name, rid, modality="visium", dataset=ds)["map"]["rows"]
+    conc_ok = True
+    try:
+        for c in vm.niche_data["concordance"][:2]:
+            conc_ok &= not any(plotspec.problems(s) for s in vm.niche_concordance_specs(c["niche"], c["a"], c["b"]))
+    except ValueError:
+        conc_ok = False
+    res.add("drill-down: a niche selects its composition, a donor opens its section's niche map, and a niche its "
+            "concordance", sel == {"composition": "niche", "abundance": "donor"} and bool(opened) and conc_ok,
+            f"select {sel}; {donor} → {ds}; concordance {'valid' if conc_ok else 'invalid'}", "all")
+    errs = []
+    for kw, status in (({"modality": "nope"}, 400), ({"dataset": "no-such"}, 404)):
+        try:
+            svc.integration_niches(name, rid, **kw)
+            errs.append(f"{kw}: no error")
+        except ServiceError as e:
+            if e.status != status:
+                errs.append(f"{kw}: {e.status}")
+    res.add("bad requests are refused with their status", not errs, "; ".join(errs) or "400, 404", "as declared")
+    notes = Path(__file__).resolve().parents[2] / "gui" / "web" / "integration.md"
+    listed = f"`{ENDPOINTS['integration_niches'].path}`" in notes.read_text(encoding="utf-8")
+    res.add("the web-readiness note lists the endpoint", listed, "listed" if listed else "absent", "listed")
+    return res
+
+
+CHECKS = {f.__name__: f for f in (nbh13_visium, nbh09_views)}

@@ -303,6 +303,25 @@ def heatmap(rows, column="type", value="scaled", title="Heat map") -> dict:
                           "tooltip": [n("gene"), n(column), q(value)]})
 
 
+def niche_composition(rows, title="Niche composition") -> dict:
+    """Niches × types: each niche's mean composition (E3.8)."""
+    return spec(rows, title, select={"field": "niche", "kind": "niche"}, mark={"type": "rect"},
+                encoding={"x": n("type", "cell type"), "y": n("niche", "niche"),
+                          "color": q("proportion", "mean proportion", scale={"domain": [0, 1]}),
+                          "tooltip": [n("niche"), n("type"), q("proportion")]})
+
+
+def niche_abundance(rows, niches=(), title="Niches per donor") -> dict:
+    """Stacked niche proportions per donor (E3.8); a bar selects its donor (drill-down to the
+    donor's datasets and their niche maps)."""
+    enc_color = n("niche", "niche", scale={"domain": list(niches), "range": (GROUP_COLORS * 4)[:len(niches)]} if niches else
+                  {"range": GROUP_COLORS})
+    return spec(rows, title, select={"field": "donor", "kind": "donor"}, mark={"type": "bar"},
+                encoding={"x": n("donor", "Donor"), "y": q("proportion", "Proportion of windows", scale={"domain": [0, 1]}),
+                          "color": enc_color,
+                          "tooltip": [n("donor"), n("niche"), q("proportion"), q("windows"), q("total")]})
+
+
 def violin(v: dict, gene: str, tests=()) -> dict:
     """A gene per type × group: the cells' quartiles as boxes (rule min–max, bar q1–q3, tick at
     the median) and one dot per donor (its mean) on top: donors are the replicates (E2.2)."""

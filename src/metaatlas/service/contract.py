@@ -16,7 +16,7 @@ from . import ENDPOINTS, ServiceError
 
 
 def cases(service) -> list[tuple[str, dict, str]]:
-    from ..vv.synth.demo import EXPERIMENT, INTEGRATION
+    from ..vv.synth.demo import EXPERIMENT, INTEGRATION, NICHE_INTEGRATION
     datasets = service.datasets()
     ds = next(d["id"] for d in datasets if d["modality"] == "multiplex-if")
     xen = next(d["id"] for d in datasets if d["modality"] == "xenium")
@@ -24,7 +24,12 @@ def cases(service) -> list[tuple[str, dict, str]]:
     vis = next(d["id"] for d in datasets if d["modality"] == "visium")
     sel = {"release": "r1", "modality": ["snrnaseq"], "cohorts": ["REF", "AKI"]}
     exp = service.experiments()[0]
-    integ = service.integrations()[0]
+    runs = service.integrations()
+    integ = next(r for r in runs if r["integration"] == INTEGRATION["name"])
+    nich = next(r for r in runs if r["integration"] == NICHE_INTEGRATION["name"])
+    nn = nich["integration"], nich["run_id"]
+    nds = service.integration_niches(*nn)["datasets"]
+    if2d, nvis = (next(r["dataset"] for r in nds if r["modality"] == m) for m in ("if2d", "visium"))
     pipes = service.pipelines()
     ref_a, ref_b = (f"{p['name']}@{p['version']}" for p in pipes[:2])
     small = {**EXPERIMENT, "name": "contract-exp", "design": {**EXPERIMENT["design"], "outcomes": [{"composition": {}}],
@@ -100,6 +105,12 @@ def cases(service) -> list[tuple[str, dict, str]]:
         ("integrations", {"name": integ["integration"]}, "equal"),
         ("integration_results", {"name": integ["integration"], "run": integ["run_id"]}, "equal"),
         ("integration_results", {"name": "nope", "run": "x"}, "error"),
+        ("integration_niches", {"name": nn[0], "run": nn[1]}, "equal"),
+        ("integration_niches", {"name": nn[0], "run": nn[1], "dataset": nvis}, "equal"),
+        ("integration_niches", {"name": nn[0], "run": nn[1], "dataset": if2d}, "equal"),
+        ("integration_niches", {"name": nn[0], "run": nn[1], "modality": "visium:corrected"}, "equal"),
+        ("integration_niches", {"name": nn[0], "run": nn[1], "modality": "nope"}, "error"),
+        ("integration_niches", {"name": integ["integration"], "run": integ["run_id"]}, "error"),
     ]
 
 
