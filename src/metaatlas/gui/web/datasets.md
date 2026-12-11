@@ -17,6 +17,7 @@ A dataset's metadata, files, channels and markers, object table and results.
 | GET | `/datasets/{dataset}/bin` | The cells of one bin of a binned view (an embedding or `spatial`): drill-down (E2.1). |
 | GET | `/datasets/{dataset}/spatial` | The cells at their positions, coloured by a column or a gene's counts; binned above `max_points`, with its plot specification (E1.8). |
 | GET | `/datasets/{dataset}/spots` | A Visium dataset's spots at their centres (µm) and true diameter, coloured by cluster, a column, a gene's counts or a deconvolved proportion or dominant type (`deconv:method@reference:type`), over its tissue image, with its plot specification and the stored deconvolution results (E2.4, E2.5). |
+| GET | `/datasets/{dataset}/spatial-stats` | A Visium dataset's spatial statistics (E2.6): Moran's I of genes (`genes`, or every gene with the `top` highest shown) over spots within `radius_um`, and with a deconvolution `result` the neighbourhood enrichment z between its types. Specifications: `plotspec.moran_bars` (select `gene`: map it) and `plotspec.enrichment_matrix` (select `pair`). |
 | GET | `/datasets/{dataset}/image` | A Visium dataset's tissue image (`lowres` or `hires`) as a PNG `data:` URL with its extent in µm; `x0`–`x1`, `y0`–`y1` crop it and `max_px` caps its size (a tile, E2.4). |
 
 ## Plot specifications

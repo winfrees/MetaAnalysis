@@ -459,6 +459,45 @@ class LocalService:
                                     for r, im in (geo.get("images") or {}).items()},
                          "rows": rows, "spec": spec})
 
+    @endpoint("GET", "/datasets/{dataset}/spatial-stats", "datasets")
+    def dataset_spatial_stats(self, dataset: str, genes: str | None = None, result: str | None = None,
+                              radius_um: float = 150.0, top: int = 25, permutations: int = 200) -> dict:
+        """A Visium dataset's spatial statistics (E2.6): Moran's I of genes (`genes`, comma-separated; default every gene, the `top` highest shown) over spots within `radius_um` (150 µm: the six nearest), and, with a deconvolution `result` (method@reference), the neighbourhood enrichment z between its types (spot permutations). Includes the plot specifications."""
+        from ..expression import ExpressionStore
+        from ..gui import plotspec
+        from ..objects import ObjectStore
+        from ..stats import spot_spatial as ss
+        self._visium(dataset)
+        if radius_um <= 0 or top < 1 or permutations < 20:
+            raise ServiceError("radius_um > 0, top ≥ 1 and permutations ≥ 20", 400)
+        es = ExpressionStore.of(self.catalog)
+        if not es.has(dataset):
+            raise ServiceError(f"{dataset} has no counts in the expression store", 404)
+        want = [g.strip() for g in genes.split(",") if g.strip()] if genes else None
+        objs = ObjectStore.of(self.catalog)
+        moran = ss.dataset_moran(es, objs, dataset, want, radius_um)
+        shown = moran.dropna(subset=["I"]).sort_values("I", ascending=False)
+        if want is None:
+            shown = shown.head(top)
+        from ..deconvolution import DeconvolutionStore
+        out = {"dataset": dataset, "radius_um": radius_um, "moran": jsonable(moran),
+               "deconvolutions": [m["key"] for m in DeconvolutionStore.of(self.catalog).results(dataset)],
+               "unmeasured": [g for g in (want or []) if g not in set(moran.dropna(subset=["I"])["gene"])],
+               "specs": {"moran": plotspec.moran_bars(jsonable(shown), f"{dataset}: Moran's I (≤ {radius_um:g} µm)")}}
+        if result:
+            dst = DeconvolutionStore.of(self.catalog)
+            if dst.meta(dataset, result) is None:
+                raise ServiceError(f"{dataset} has no deconvolution result {result!r}", 404)
+            try:
+                e = ss.dataset_enrichment(dst, objs, dataset, result, radius_um, permutations, seed=0)
+            except ValueError as err:
+                raise ServiceError(str(err), 400) from err
+            e["pair"] = e["from"] + " → " + e["to"]
+            out["result"] = result
+            out["enrichment"] = jsonable(e)
+            out["specs"]["enrichment"] = plotspec.enrichment_matrix(jsonable(e), f"{dataset}: enrichment ({result})")
+        return jsonable(out)
+
     # ---- single-cell views (E2) -------------------------------------------------------------
 
     @endpoint("GET", "/datasets/{dataset}/embedding", "datasets")
@@ -728,12 +767,12 @@ class LocalService:
 
     @endpoint("GET", "/experiments/{name}/runs/{run}", "results")
     def experiment_results(self, name: str, run: str, variant: str = "base") -> dict:
-        """A run's tables: design, composition, features, spatial, statistics, agreement, influence."""
+        """A run's tables: design, composition, features, spatial, autocorrelation, statistics, agreement, influence."""
         f = self._run_folder(name, run)
         rec = json.loads((f / "run.json").read_text(encoding="utf-8"))
         v = f / variant
         out = {"run": rec, "design": _read_csv(f / "design.csv"), "datasets": _read_csv(f / "datasets.csv")}
-        for t in ("composition", "features", "spatial"):
+        for t in ("composition", "features", "spatial", "autocorrelation"):
             out[t] = _read_csv(v / f"{t}.csv")
         for t in ("results", "agreement", "influence"):
             out[t] = _read_csv(f / "stats" / f"{t}.csv")

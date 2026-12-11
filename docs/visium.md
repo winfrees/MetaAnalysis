@@ -172,6 +172,50 @@ In the spot map, `color` can be `deconv:<method>@<reference>:<type>` for a type'
 or `deconv:<method>@<reference>:dominant` for each spot's largest type. Both name the method
 on the plot. The desktop's Spatial tab lists every stored result under **Deconvolution**.
 
+## Spatial statistics (E2.6)
+
+Two statistics over a section's spots. Spots are neighbours when their centres are within
+`radius_um`; 150 µm gives each spot its six nearest on the 100 µm lattice.
+
+- **Moran's I of a gene**, of log1p counts per 10,000. Without spatial structure its
+  expectation is −1/(n − 1). The z-score uses the variance under randomisation (Cliff and Ord),
+  which allows for skewed values.
+- **Neighbourhood enrichment between deconvolved types.** A spot is a mixture, so the
+  statistic uses proportions instead of labels: for types a and b, the mean proportion of b in
+  the neighbours of a's spots, weighted by how much of a each spot holds. The null permutes
+  whole spots over the positions. When every spot is a single type, this is exactly the cell
+  statistic of `stats.spatial`.
+
+**In the desktop:** Datasets → a Visium dataset → **Spatial statistics**. Enter genes (or leave
+it empty for every gene, the highest shown), optionally pick a deconvolution result, and press
+**Compute**. Click a gene's bar to map it, or a cell of the enrichment matrix to map its
+*from* type. The service endpoint is `GET /datasets/{dataset}/spatial-stats`.
+
+**In experiments:** both are outcomes (docs/experiments.md):
+- `spatial` with `source: spots` and the deconvolution `result`: a unit's value is the mean
+  enrichment z of its sections, weighted by the *from* type's total proportion;
+- `autocorrelation` with `genes`: a unit's value is the mean Moran's I of its sections,
+  weighted by their spots.
+
+Both are compared between groups with the unit-level linear model (one test per pair or
+gene; the genes of an outcome are adjusted together).
+
+**Validation (VV-VIZ-11)**, on tier S3b in the niche tier's planted niches:
+
+| Measure | Result |
+|---|---|
+| Moran's I against a dense calculation (5,127 gene × section values) | worst relative error 2e-12 |
+| Analytic sd against 2,000 permutations (20 genes) | within 4 % |
+| Rejections at 5 % for genes placed at random (2,000) | 0.050 |
+| Soft enrichment with one type per spot, against `stats.spatial` | identical |
+| Rejections at 5 % for mixtures placed at random (2,160 pair z) | 0.060 |
+| Sign of the mean enrichment against the planted co-location (noisy table) | 8 of 8 pairs |
+| Marker genes where their type's true share is patterned (26 section × marker pairs) | mean z 2.0 (null 0); 54 % significant (null 5 %) |
+
+The quick truth's sections are small (about 45 spots), which limits power for single genes.
+The planted HAVCR1 effect in AKI has too few AKI donors in the quick truth to be a criterion;
+its estimate is reported.
+
 ## In IBIF napari (E2.8)
 
 **Open in IBIF napari** adds two layers:

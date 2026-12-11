@@ -63,6 +63,10 @@ def _title(enc_list, ch):
     return ""
 
 
+# Vega colour schemes used by plotspec, as matplotlib colormaps
+SCHEMES = {"blues": "Blues", "redblue": "RdBu", "viridis": "viridis", "greys": "Greys"}
+
+
 class _Colors:
     def __init__(self, e, rows):
         self.e = e or {}
@@ -85,8 +89,13 @@ class _Colors:
             import matplotlib
             vals = np.array([r.get(self.field) for r in rows], dtype=float)
             lo, hi = (np.nanmin(vals), np.nanmax(vals)) if np.isfinite(vals).any() else (0.0, 1.0)
+            mid = scale.get("domainMid")
+            if mid is not None:                       # diverging: symmetric about the midpoint
+                m = max(abs(lo - mid), abs(hi - mid)) or 1.0
+                lo, hi = mid - m, mid + m
             self.norm = matplotlib.colors.Normalize(lo, hi if hi > lo else lo + 1)
-            self.cmap = matplotlib.colormaps[CMAP]
+            name = SCHEMES.get(scale.get("scheme"), CMAP)
+            self.cmap = matplotlib.colormaps[name + ("_r" if scale.get("reverse") else "")]
 
     def of(self, r):
         if not self.field:

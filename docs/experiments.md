@@ -33,6 +33,10 @@ design:
     - feature: {name: "cells: CD68 mean", by: cell_type}      # per type; by: null for all cells
     - expression: {genes: [HAVCR1, LRP2], types: [PT]}       # counts (Xenium, snRNA-seq): pseudobulk
     - niche: {definition: kidney-niches@2}                   # niche proportions (docs/integration.md)
+    - spatial: {from: Macrophage, to: PT-injured, radius_um: 30}                 # cells: enrichment z
+    - spatial: {from: Podocyte, to: Endothelial, radius_um: 150,                 # Visium spots: enrichment
+                source: spots, result: rctd@atlas-snrna@1}                       # of deconvolved types
+    - autocorrelation: {genes: [HAVCR1, LRP2], radius_um: 150}                   # Visium: Moran's I per gene
   contrasts: [[AKI, REF], [CKD, REF]]
   covariates: [sex, age_band]           # donor columns (cov.* too)
   batch: [site]                         # donor or dataset columns (batch.* too)

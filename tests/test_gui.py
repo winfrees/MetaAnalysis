@@ -419,3 +419,45 @@ def test_niche_tab(demo, qtbot):
     other = next(x for x in demo.integrations() if x["integration"] != r["integration"])
     sec._open_run(other)
     assert not sec.niche_tab.isEnabled()
+
+
+# ---- spatial statistics over spots (E2.6) ---------------------------------------------------------
+
+
+def _visium(demo):
+    return [d["id"] for d in demo.datasets() if d["modality"] == "visium"]
+
+
+@pytest.mark.req("VV-VIZ-11")
+def test_spatial_stats_endpoint(demo):
+    v = _visium(demo)[0]
+    r = demo.dataset_spatial_stats(v, genes="LRP2,NOPE")
+    assert [m["gene"] for m in r["moran"]] == ["LRP2", "NOPE"] and r["unmeasured"] == ["NOPE"]
+    assert not ps.problems(r["specs"]["moran"]) and "enrichment" not in r["specs"]
+    e = demo.dataset_spatial_stats(v, top=5, result=r["deconvolutions"][0], permutations=50)
+    assert len(e["specs"]["moran"]["layer"][0]) and len(e["enrichment"]) == len(
+        set(x["from"] for x in e["enrichment"])) ** 2
+    assert not ps.problems(e["specs"]["enrichment"])
+    with pytest.raises(ServiceError) as err:
+        demo.dataset_spatial_stats(next(d["id"] for d in demo.datasets() if d["modality"] == "multiplex-if"))
+    assert err.value.status == 404
+
+
+def test_spatial_stats_tab(demo, qtbot):
+    pytest.importorskip("PySide6")
+    from metaatlas.gui.sections import AppContext, DatasetsSection
+    sec = DatasetsSection(AppContext(demo, release="r1"))
+    qtbot.addWidget(sec)
+    sec.activate()
+    sec.vm.open(_visium(demo)[0])
+    assert sec.tabs.isTabEnabled(sec._ss_index)
+    sec._spatial_stats()
+    assert sec.ss_moran.spec and sec.ss_result.count() >= 2 and not sec.ss_enrich.spec
+    sec.ss_result.setCurrentIndex(1)
+    sec._spatial_stats()
+    assert sec.ss_enrich.spec and sec.ss_stats_result
+    gene = sec.vm.sstats["specs"]["moran"]["data"]["values"][0]["gene"]
+    sec.ss_moran.picked.emit({"gene": gene}, {"field": "gene"})
+    assert sec.tabs.currentIndex() == sec._space_index and sec.vm.color == f"gene:{gene}"
+    sec.vm.open(next(d["id"] for d in demo.datasets() if d["modality"] == "snrnaseq"))
+    assert not sec.tabs.isTabEnabled(sec._ss_index)

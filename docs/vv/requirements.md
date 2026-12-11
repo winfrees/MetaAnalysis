@@ -72,6 +72,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-VIZ-03 | Views | Spots are drawn at the right place and size over the image | verification | A | E2 | G2 | checked |
 | VV-VIZ-04 | Views | Deconvolution results are imported and mapped exactly | verification | A | E2 | G2, G4 | checked |
 | VV-VIZ-05 | Views | Spot-based proportions recover the truth | validation | A | E2 | G2, G4 | checked |
+| VV-VIZ-11 | Views | Spatial statistics over spots are exact, calibrated, and find planted structure | validation | A | E2 | G2, G4 | checked |
 | VV-VIZ-08 | Views | Deconvolution references are built as specified, and versioned | verification | A | E2 | G2, G4 | checked |
 | VV-VIZ-09 | Views | Deconvolution runs as a pipeline step | verification | A | E2 | G2, G4 | checked |
 | VV-VIZ-06 | Views | Every new view keeps its web path | verification | B | E2 | G2 | checked |
@@ -98,9 +99,9 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | Goal | Requirements |
 |---|---|
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
-| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-08, VV-VIZ-09, VV-VIZ-06, VV-VIZ-07, VV-NBH-09, VV-UX-01 |
+| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-VIZ-06, VV-VIZ-07, VV-NBH-09, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
-| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-VIZ-08, VV-VIZ-09, VV-NBH-06, VV-PERF-02 |
+| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-NBH-06, VV-PERF-02 |
 | G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-11 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-NBH-08, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
@@ -1141,6 +1142,28 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - with the perfect table, every donor's proportions are the truth
 - with the noisy table, concordance recovers the planted bias of every type
 - the biased types are flagged: the bias CI excludes 0 for Podocyte and Macrophage
+
+*kind: validation; risk class A; gate E2; goals G2, G4*
+
+## VV-VIZ-11: Spatial statistics over spots are exact, calibrated, and find planted structure
+
+**Requirement.** Moran's I of genes and the neighbourhood enrichment between deconvolved types over Visium spots (E2.6) shall equal independent calculations, have calibrated z-scores where nothing is placed, recover the planted co-location of cell types, and run as experiment outcomes, through a web path.
+
+**Feature.** stats.spot_spatial (weights, morans_i, enrichment); experiments (spatial source spots, autocorrelation); LocalService.dataset_spatial_stats
+
+**Method.** Test: the catalogue of VV-NBH-13 (S3b sections in the niche tier's planted niches, perfect and noisy tables); a dense calculation of I; {viz11_perms} permutations per gene; {viz11_null} genes and {viz11_null_enrich} sections placed at random; the planted niche compositions; an experiment, AKI vs REF.
+
+**Acceptance criteria.**
+
+- Moran's I equals an independent dense calculation (every gene, every section)
+- the analytic variance (randomisation) matches a permutation null
+- Moran's z is calibrated for genes placed at random (rejections at 5 %)
+- with one type per spot, soft enrichment is the hard statistic of stats.spatial
+- enrichment z is calibrated where mixtures are placed at random (rejections at 5 %)
+- with the noisy table, the mean enrichment between two types has the sign of their planted co-location
+- spot enrichment and Moran's I run as experiment outcomes: unit values are the spot-weighted means of the datasets', and each is tested
+- where a type's true share is spatially patterned, its marker gene's Moran z is shifted from the null (null: mean 0, 5 % significant)
+- the views keep their web path: a declared endpoint with contract cases, valid specifications with drill-down, listed in the web note
 
 *kind: validation; risk class A; gate E2; goals G2, G4*
 

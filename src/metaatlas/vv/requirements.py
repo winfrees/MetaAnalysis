@@ -36,6 +36,16 @@ LIMITS = {
     "nbh06_donors": 30,          # donors per group in them (one 1 mm section each)
     "nbh06_power_margin": 0.10,  # power below the oracle's (VV-NBH-06)
     "viz07_cells": 1_000_000,    # cells in the scale check of the single-cell views (VV-VIZ-07)
+    "viz11_perms": 2000,         # permutations per gene against the analytic Moran variance (VV-VIZ-11)
+    "viz11_sd_rel": 0.10,        # … largest relative difference in sd
+    "viz11_null": 2000,          # genes placed at random, for Moran's calibration
+    "viz11_null_enrich": 60,     # shuffled sections for the enrichment calibration (36 pairs each)
+    "viz11_band": (0.035, 0.065),  # rejection rate at the 5 % level
+    "viz11_cov": 0.25,           # type pairs whose planted co-location is at least this share of the largest
+    "viz11_sign": 0.80,          # … whose mean enrichment has the planted sign
+    "viz11_truth_z": 3.0,        # a type's true share counts as spatially patterned above this Moran z
+    "viz11_marker_z": 1.5,       # … its marker gene's mean Moran z over such sections (null 0)
+    "viz11_marker": 0.40,        # … and the share of them significant at 5 % (null 0.05); small sections limit power
 }
 
 
@@ -683,6 +693,28 @@ REQUIREMENTS += [
        "with the noisy table, concordance recovers the planted bias of every type",
        "the biased types are flagged: the bias CI excludes 0 for Podocyte and Macrophage"),
       "validation", "A", "E2", ("G2", "G4"), "viz05_deconvolution_truth", needs=("h5py",)),
+    R("VV-VIZ-11", "Views", "Spatial statistics over spots are exact, calibrated, and find planted structure",
+      "Moran's I of genes and the neighbourhood enrichment between deconvolved types over Visium spots (E2.6) shall "
+      "equal independent calculations, have calibrated z-scores where nothing is placed, recover the planted "
+      "co-location of cell types, and run as experiment outcomes, through a web path.",
+      "stats.spot_spatial (weights, morans_i, enrichment); experiments (spatial source spots, autocorrelation); "
+      "LocalService.dataset_spatial_stats",
+      "Test: the catalogue of VV-NBH-13 (S3b sections in the niche tier's planted niches, perfect and noisy "
+      "tables); a dense calculation of I; {viz11_perms} permutations per gene; {viz11_null} genes and "
+      "{viz11_null_enrich} sections placed at random; the planted niche compositions; an experiment, AKI vs REF.",
+      ("Moran's I equals an independent dense calculation (every gene, every section)",
+       "the analytic variance (randomisation) matches a permutation null",
+       "Moran's z is calibrated for genes placed at random (rejections at 5 %)",
+       "with one type per spot, soft enrichment is the hard statistic of stats.spatial",
+       "enrichment z is calibrated where mixtures are placed at random (rejections at 5 %)",
+       "with the noisy table, the mean enrichment between two types has the sign of their planted co-location",
+       "spot enrichment and Moran's I run as experiment outcomes: unit values are the spot-weighted means of the "
+       "datasets', and each is tested",
+       "where a type's true share is spatially patterned, its marker gene's Moran z is shifted from the null (null: "
+       "mean 0, 5 % significant)",
+       "the views keep their web path: a declared endpoint with contract cases, valid specifications with "
+       "drill-down, listed in the web note"),
+      "validation", "A", "E2", ("G2", "G4"), "viz11_spot_statistics", needs=("h5py",)),
     R("VV-VIZ-08", "Views", "Deconvolution references are built as specified, and versioned",
       "A reference built from the catalogue's single-cell datasets shall have every resolved cell in its type, "
       "signatures equal to an independent computation, coarsening of weak types into their parent as specified, "

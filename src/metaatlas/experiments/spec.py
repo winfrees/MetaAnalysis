@@ -113,7 +113,10 @@ class Niche(BaseModel):
 
 
 class Spatial(BaseModel):
-    """Neighbourhood enrichment of `to` cells around `from` cells (M5)."""
+    """Neighbourhood enrichment of `to` cells around `from` cells (M5), or, with
+    `source: spots`, of deconvolved types between Visium spots (E2.6): `result` names the
+    deconvolution result (method@reference) whose proportions are used, `from` and `to` its
+    types, and `radius_um` the neighbour distance (spots are 100 µm apart)."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     from_: str = Field(alias="from")
@@ -121,6 +124,26 @@ class Spatial(BaseModel):
     radius_um: float = Field(30.0, gt=0)
     permutations: int = Field(200, ge=20)
     level: str = "cell_type"
+    source: Literal["objects", "spots"] = "objects"
+    result: str | None = None
+
+    @model_validator(mode="after")
+    def _spots(self):
+        if self.source == "spots" and not self.result:
+            raise ValueError("a spatial outcome over spots names its deconvolution result (method@reference)")
+        if self.source == "objects" and self.result:
+            raise ValueError("`result` is for spatial outcomes over spots (source: spots)")
+        return self
+
+
+class Autocorrelation(BaseModel):
+    """Moran's I of genes over Visium spots (E2.6): per dataset, of log1p counts per 10,000,
+    with spots within `radius_um` as neighbours; per unit, the mean over its datasets weighted
+    by their spots; compared between groups like a unit-level feature."""
+
+    model_config = ConfigDict(extra="forbid")
+    genes: list[str] = Field(min_length=1)
+    radius_um: float = Field(150.0, gt=0)      # the six nearest spots on the Visium lattice
 
 
 class Models(BaseModel):
@@ -138,7 +161,7 @@ class Models(BaseModel):
 
 
 OUTCOMES = {"composition": Composition, "feature": Feature, "spatial": Spatial, "expression": Expression,
-            "niche": Niche}
+            "niche": Niche, "autocorrelation": Autocorrelation}
 
 
 class Design(BaseModel):
@@ -158,7 +181,7 @@ class Design(BaseModel):
         for o in v:
             if len(o) != 1 or next(iter(o)) not in OUTCOMES:
                 raise ValueError("each outcome is one of {composition: …}, {feature: …}, {spatial: …}, "
-                                 "{expression: …}, {niche: …}")
+                                 "{expression: …}, {niche: …}, {autocorrelation: …}")
             kind, body = next(iter(o.items()))
             OUTCOMES[kind](**(body or {}))
         return v

@@ -146,6 +146,33 @@ def analyse(folder, spec: ExperimentSpec | None = None, models=None) -> dict:
                              or k in ("p", "q")}
                         d["warnings"] = "; ".join(x for x in [d.get("warnings", "")] + notes if x)
                         results.append({**base, **d})
+                elif kind == "autocorrelation":
+                    ac = pd.read_csv(vdir / "autocorrelation.csv") if (vdir / "autocorrelation.csv").exists() \
+                        else pd.DataFrame(columns=["outcome", "unit", "gene", "I"])
+                    ac = ac[ac["outcome"] == i]
+                    rows_ac = []
+                    for gene in o.genes:
+                        y = ac[ac["gene"] == gene].set_index("unit")["I"].reindex(design.units)
+                        ok = y.notna().to_numpy()
+                        row = {**base, "cell_type": "", "gene": gene, "feature": f"Moran's I of {gene} "
+                               f"(spots within {o.radius_um:g} µm)", "model": "spatial autocorrelation",
+                               "scale": "difference in mean Moran's I", "n_units": int(ok.sum())}
+                        try:
+                            if ok.sum() <= design.X.shape[1]:
+                                raise ValueError(f"{int(ok.sum())} unit(s) with spots for {gene}")
+                            fit = linear.ols(y.to_numpy()[ok], design.X.to_numpy()[ok])
+                            row.update({k: float(v[0]) for k, v in fit.contrast(design.contrast(a, b)).items()})
+                        except (ValueError, np.linalg.LinAlgError) as e:
+                            warns.append({**base, "model": "spatial autocorrelation", "gene": gene, "warning": str(e)})
+                            row["p"] = np.nan
+                        row["warnings"] = "; ".join(notes)
+                        rows_ac.append(row)
+                    p_ac = np.array([r.get("p", np.nan) for r in rows_ac], float)
+                    q_ac = np.full(len(p_ac), np.nan)
+                    if np.isfinite(p_ac).any():
+                        q_ac[np.isfinite(p_ac)] = multiple.adjust(p_ac[np.isfinite(p_ac)], m.multiple_testing)
+                    for r, q in zip(rows_ac, q_ac, strict=True):
+                        results.append({**r, "q": q})
                 else:
                     s = pd.read_csv(vdir / "spatial.csv")
                     s = s[s["outcome"] == i].set_index("unit")["z"].reindex(design.units)

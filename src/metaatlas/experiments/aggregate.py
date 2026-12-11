@@ -10,6 +10,7 @@ The same summaries per dataset are kept too, for models with datasets nested in 
 """
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from .spec import Composition, Expression, Feature, Niche, Spatial
@@ -75,11 +76,27 @@ def spatial(objects_store, units: pd.DataFrame, sp: Spatial, seed=0) -> tuple[pd
     datasets weighted by their number of `from` cells. Returns (unit table, dataset table)."""
     from ..stats.spatial import dataset_table
     rows = []
+    if sp.source == "spots":
+        from pathlib import Path
+
+        from ..deconvolution import DeconvolutionStore
+        from ..stats.spot_spatial import dataset_enrichment
+        dst = DeconvolutionStore(Path(objects_store.root).parent / "deconvolution")
     for i, (ds, unit) in enumerate(sorted(zip(units["dataset_id"], units["unit"], strict=True))):
-        frame = objects_store.read(ds)
-        r = dataset_table(frame, sp.from_, sp.to, sp.radius_um, sp.permutations, seed + i, sp.level)
+        if sp.source == "spots":
+            if dst.meta(ds, sp.result) is None:      # not a Visium dataset, or not deconvolved this way
+                continue
+            e = dataset_enrichment(dst, objects_store, ds, sp.result, sp.radius_um, sp.permutations, seed + i,
+                                   types=[sp.from_, sp.to])
+            e = e[(e["from"] == sp.from_) & (e["to"] == sp.to)].iloc[0]
+            r = {"n_from": float(e["mass_from"]), "n_to": np.nan, "observed": e["observed"],
+                 "expected": e["expected"], "z": e["z"]}
+        else:
+            frame = objects_store.read(ds)
+            r = dataset_table(frame, sp.from_, sp.to, sp.radius_um, sp.permutations, seed + i, sp.level)
         rows.append({"unit": ds, "parent_unit": unit, "from": sp.from_, "to": sp.to, "radius_um": sp.radius_um, **r})
-    d = pd.DataFrame(rows)
+    d = pd.DataFrame(rows, columns=["unit", "parent_unit", "from", "to", "radius_um", "n_from", "n_to", "observed",
+                                    "expected", "z"])
     ok = d.dropna(subset=["z"])
     u = (ok.assign(w=ok["n_from"], wz=ok["z"] * ok["n_from"]).groupby("parent_unit")
          .agg(z=("wz", "sum"), w=("w", "sum"), n_datasets=("unit", "count")).reset_index())
@@ -88,6 +105,33 @@ def spatial(objects_store, units: pd.DataFrame, sp: Spatial, seed=0) -> tuple[pd
     u.insert(1, "from", sp.from_)
     u.insert(2, "to", sp.to)
     return u, d
+
+
+def autocorrelation(objects_store, units: pd.DataFrame, ac) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Moran's I of genes per Visium dataset (stats.spot_spatial), and per unit the mean over
+    its datasets weighted by their spots. Datasets without counts or spot positions are left
+    out. Returns (unit table: unit, gene, I, n_spots, n_datasets; dataset table)."""
+    from pathlib import Path
+
+    from ..expression import ExpressionStore
+    from ..stats.spot_spatial import dataset_moran
+    es = ExpressionStore(Path(objects_store.root).parent / "expression")
+    parts = []
+    for ds, unit in sorted(zip(units["dataset_id"], units["unit"], strict=True)):
+        if not es.has(ds):
+            continue
+        o = objects_store.read(ds)
+        if "spots: barcode" not in o.columns:
+            continue
+        m = dataset_moran(es, objects_store, ds, ac.genes, ac.radius_um)
+        parts.append(m.assign(dataset=ds, unit=unit, radius_um=ac.radius_um))
+    cols = ["dataset", "unit", "gene", "I", "expected", "sd", "z", "p", "n", "radius_um"]
+    d = pd.concat(parts, ignore_index=True)[cols] if parts else pd.DataFrame(columns=cols)
+    ok = d.dropna(subset=["I"])
+    u = (ok.assign(wI=ok["I"] * ok["n"]).groupby(["unit", "gene"])
+         .agg(wI=("wI", "sum"), n_spots=("n", "sum"), n_datasets=("dataset", "count")).reset_index())
+    u["I"] = u["wI"] / u["n_spots"]
+    return u[["unit", "gene", "I", "n_spots", "n_datasets"]], d
 
 
 def expression(objects_store, units: pd.DataFrame, ex: Expression) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:

@@ -335,13 +335,39 @@ class DatasetsSection(Section):
                                button("Colour", "Colour the cells by this gene's counts", self._colour_gene),
                                QLabel("Image"), self.image_res, QLabel("Deconvolution"), self.deconv, stretch=False),
               self.spatial_plot, self.spatial_note, margins=0)
+        # Visium spatial statistics (E2.6)
+        self.ss_genes = QLineEdit()
+        self.ss_genes.setPlaceholderText("genes, comma-separated (empty: every gene, the highest shown)")
+        self.ss_genes.returnPressed.connect(self._spatial_stats)
+        self.ss_result = QComboBox()
+        self.ss_result.setToolTip("A deconvolution result: neighbourhood enrichment between its types")
+        self.ss_radius = QComboBox()
+        self.ss_radius.addItems(["150", "250", "350"])
+        self.ss_radius.setToolTip("Neighbours: spots within this many µm (150: the six nearest)")
+        self.ss_moran, self.ss_enrich = PlotView(size=(4.5, 5.0)), PlotView(size=(5.0, 4.5))
+        self.ss_moran.picked.connect(lambda row, sel: row.get("gene") and self._show_spatial(f"gene:{row['gene']}"))
+        self.ss_enrich.picked.connect(lambda row, sel: row.get("from") and self.ss_stats_result and
+                                      self._show_spatial(f"deconv:{self.ss_stats_result}:{row['from']}"))
+        self.ss_stats_result = None
+        self.ss_note = QLabel()
+        self.ss_note.setWordWrap(True)
+        ss_page, ss_plots = QWidget(), QWidget()
+        sl = QHBoxLayout(ss_plots)
+        sl.addWidget(self.ss_moran)
+        sl.addWidget(self.ss_enrich)
+        _vbox(ss_page, hbox(QLabel("Genes"), self.ss_genes, QLabel("Deconvolution"), self.ss_result,
+                            QLabel("Radius (µm)"), self.ss_radius,
+                            button("Compute", "Moran's I of the genes; enrichment between the deconvolved types",
+                                   self._spatial_stats), stretch=False),
+              ss_plots, self.ss_note, margins=0)
         tabs = QTabWidget()
         self.tabs = tabs
         for w, name in ((self.meta, "Metadata"), (self.channels, "Channels"), (self.files, "Files"),
                         (self.types, "Objects"), (self.results, "Results"), (qc_page, "QC"), (space_page, "Spatial"),
-                        (emb_page, "Embedding")):
+                        (emb_page, "Embedding"), (ss_page, "Spatial statistics")):
             tabs.addTab(w, name)
-        self._qc_index, self._space_index, self._emb_index = tabs.count() - 3, tabs.count() - 2, tabs.count() - 1
+        self._qc_index, self._space_index, self._emb_index = tabs.count() - 4, tabs.count() - 3, tabs.count() - 2
+        self._ss_index = tabs.count() - 1
         self.title = QLabel()
         right = QWidget()
         _vbox(right, self.title, tabs, self.napari, margins=0)
@@ -368,6 +394,9 @@ class DatasetsSection(Section):
         if what in ("qc", "genes", "spatial", "embedding"):
             self._xenium_changed(what)
             return
+        if what == "sstats":
+            self._sstats_changed()
+            return
         if what == "rows":
             self.table.set_rows(self.vm.rows)
             self.status_line.info(f"{len(self.vm.rows)} dataset(s)")
@@ -382,6 +411,11 @@ class DatasetsSection(Section):
             self.tabs.setTabEnabled(self._space_index, self.vm.is_spatial)
             self.tabs.setTabEnabled(self._qc_index, self.vm.has_counts)
             self.tabs.setTabEnabled(self._emb_index, self.vm.has_counts)
+            self.tabs.setTabEnabled(self._ss_index, self.vm.is_visium and self.vm.has_counts)
+            self.ss_moran.clear()
+            self.ss_enrich.clear()
+            self.ss_note.setText("")
+            self.ss_result.clear()
             self.image_res.setEnabled(self.vm.is_visium)
             if not self.vm.is_spatial:
                 self.spatial_plot.clear()
@@ -470,6 +504,40 @@ class DatasetsSection(Section):
                 self.emb_cells.set_rows(b["rows"])
                 self.status_line.info(f"{b['cells']} cell(s) in this bin" + (f"; the first {len(b['rows'])} listed"
                                                                            if b["cells"] > len(b["rows"]) else ""))
+
+    def _spatial_stats(self):
+        genes = [g.strip() for g in self.ss_genes.text().split(",") if g.strip()]
+        self.vm.spatial_stats(genes or None, self.ss_result.currentData() or None, float(self.ss_radius.currentText()))
+
+    def _sstats_changed(self):
+        s = self.vm.sstats
+        if not s:
+            return
+        keep = self.ss_result.currentData()
+        self.ss_result.blockSignals(True)
+        self.ss_result.clear()
+        self.ss_result.addItem("(none)", None)
+        for k in s.get("deconvolutions") or []:
+            self.ss_result.addItem(k, k)
+        if keep:
+            self.ss_result.setCurrentIndex(max(0, self.ss_result.findData(keep)))
+        self.ss_result.blockSignals(False)
+        self.ss_moran.show_spec(s["specs"]["moran"])
+        self.ctx.offer("Moran's I", s["specs"]["moran"])
+        self.ss_stats_result = s.get("result")
+        if "enrichment" in s["specs"]:
+            self.ss_enrich.show_spec(s["specs"]["enrichment"])
+            self.ctx.offer("Neighbourhood enrichment", s["specs"]["enrichment"])
+        else:
+            self.ss_enrich.clear()
+        un = s.get("unmeasured") or []
+        self.ss_note.setText(f"Spots within {s['radius_um']:g} µm are neighbours. Moran's I of log1p counts per "
+                             f"10,000; z under randomisation. Click a gene to map it, or a type pair to map its "
+                             f"'from' type." + (f" Not measured here: {', '.join(un)}." if un else ""))
+
+    def _show_spatial(self, color):
+        self.vm.colour_by(color)
+        self.tabs.setCurrentIndex(self._space_index)
 
     def _colour_gene(self, gene=None):
         gene = (gene or self.gene.text()).strip()

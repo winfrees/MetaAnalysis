@@ -87,9 +87,19 @@ Two departures from the table in §4:
 The wrappers have been dry-run, but not yet run against installed RCTD, cell2location and
 ENIGMA packages (see the status note in deconvolution.md).
 
+**Spatial statistics are built** (2026-12-11): E2.6, `stats.spot_spatial`.
+- Moran's I per gene over spots, with the randomisation variance.
+- Neighbourhood enrichment between deconvolved types, from proportions (a soft version of M5's
+  cell statistic, identical to it for one-type spots), against a spot-permutation null.
+- Both as experiment outcomes (`spatial` with `source: spots`, and `autocorrelation`), a
+  Datasets tab, and the endpoint `GET /datasets/{dataset}/spatial-stats`.
+- VV-VIZ-11. How-to: [`../visium.md`](../visium.md#spatial-statistics-e26).
+
+E3's Visium parts are built too (see the E3 plan).
+
 **Next:**
-1. Spatial statistics: E2.6.
-2. E3's Visium parts: spots as probabilistic neighbourhoods (E3.2), and bias correction (E3.5).
+1. VV-VIZ-10: snRNA-seq against scRNA-seq references, on spots with a planted nuclear bias.
+2. The region summary view.
 
 ## 0. Answer that shapes this plan (2026-11-29)
 

@@ -303,6 +303,29 @@ def heatmap(rows, column="type", value="scaled", title="Heat map") -> dict:
                           "tooltip": [n("gene"), n(column), q(value)]})
 
 
+def moran_bars(rows, title="Spatial autocorrelation") -> dict:
+    """Moran's I per gene, highest first, with its expectation as a rule (E2.6); a bar selects
+    its gene (drill-down to the spot map coloured by that gene)."""
+    rows = sorted(rows_of(rows), key=lambda r: -(r.get("I") if r.get("I") is not None else -9))
+    order = [r["gene"] for r in rows]
+    exp = rows[0]["expected"] if rows else 0.0
+    return spec(rows, title, select={"field": "gene", "kind": "gene"},
+                layer=[{"mark": {"type": "bar"},
+                        "encoding": {"x": q("I", "Moran's I"), "y": n("gene", "gene", sort=order),
+                                     "color": q("z", "z", scale={"scheme": "blues"}),
+                                     "tooltip": [n("gene"), q("I"), q("z"), q("p")]}},
+                       {"mark": {"type": "rule", "strokeDash": [4, 4]}, "encoding": {"x": {"datum": exp}}}])
+
+
+def enrichment_matrix(rows, title="Neighbourhood enrichment") -> dict:
+    """From-type × to-type enrichment z between deconvolved types (E2.6); a cell selects its
+    pair."""
+    return spec(rows, title, select={"field": "pair", "kind": "pair"}, mark={"type": "rect"},
+                encoding={"x": n("to", "to (neighbours)"), "y": n("from", "from"),
+                          "color": q("z", "z", scale={"scheme": "redblue", "reverse": True, "domainMid": 0}),
+                          "tooltip": [n("from"), n("to"), q("observed"), q("expected"), q("z")]})
+
+
 def niche_composition(rows, title="Niche composition") -> dict:
     """Niches × types: each niche's mean composition (E3.8)."""
     return spec(rows, title, select={"field": "niche", "kind": "niche"}, mark={"type": "rect"},

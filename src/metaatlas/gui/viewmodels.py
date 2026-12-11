@@ -239,7 +239,8 @@ class DatasetsVM(ViewModel):
     """Datasets: a filtered list, and one dataset's metadata, files, channels, object table
     and results; "Open in IBIF napari" (M7.4). For Xenium datasets (E1.8): QC, and the cells
     at their positions coloured by cell type or by a gene. For Visium datasets (E2.4): the
-    spots at their true size over the tissue image (`image_res`: lowres, hires or none)."""
+    spots at their true size over the tissue image (`image_res`: lowres, hires or none), and
+    their spatial statistics (E2.6)."""
 
     def __init__(self, service):
         super().__init__(service)
@@ -256,6 +257,7 @@ class DatasetsVM(ViewModel):
         self.color = "cell_type"
         self.basis = None
         self.image_res = "lowres"
+        self.sstats = None                 # Visium spatial statistics (E2.6)
 
     COUNT_MODALITIES = ("xenium", "snrnaseq", "scrnaseq", "visium")
 
@@ -336,6 +338,17 @@ class DatasetsVM(ViewModel):
                                      max_points=max_points)
         self.changed("spatial")
         return self.spatial
+
+    def spatial_stats(self, genes=None, result=None, radius_um=150.0):
+        """Visium (E2.6): Moran's I of genes (None: every gene, the highest shown) and, with a
+        deconvolution `result`, the neighbourhood enrichment between its types."""
+        self.sstats = None
+        if self.is_visium and self.has_counts:
+            g = ",".join(genes) if isinstance(genes, (list, tuple)) else genes
+            self.sstats = self._try(self.service.dataset_spatial_stats, self.current["id"], genes=g or None,
+                                    result=result or None, radius_um=radius_um)
+        self.changed("sstats")
+        return self.sstats
 
     def search(self, where="", cohorts=(), release=None):
         self.where, self.cohorts, self.release = where, list(cohorts), release

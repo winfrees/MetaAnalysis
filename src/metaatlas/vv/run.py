@@ -23,6 +23,7 @@ from .checks.io import CHECKS as _IO
 from .checks.nbh_visium import CHECKS as _NBHV
 from .checks.neighbourhoods import CHECKS as _NBH
 from .checks.pipelines import CHECKS as _PIPE
+from .checks.spot_stats import CHECKS as _SPOT
 from .checks.statistics import CHECKS as _STAT
 from .checks.views import CHECKS as _VIZ
 from .checks.visium import CHECKS as _VIS
@@ -30,7 +31,7 @@ from .checks.xenium import CHECKS as _XEN
 from .requirements import CURRENT_MILESTONE, LIMITS, REQUIREMENTS, gated
 from .synth.atlas import AtlasSpec, CohortSpec
 
-CHECKS = {**_CATALOG, **_IO, **_PIPE, **_EXP, **_STAT, **_INT, **_GUI, **_XEN, **_VIZ, **_VIS, **_DEC, **_NBH, **_NBHV}
+CHECKS = {**_CATALOG, **_IO, **_PIPE, **_EXP, **_STAT, **_INT, **_GUI, **_XEN, **_VIZ, **_VIS, **_DEC, **_NBH, **_NBHV, **_SPOT}
 
 
 def load_spec(truth: Path) -> AtlasSpec:
