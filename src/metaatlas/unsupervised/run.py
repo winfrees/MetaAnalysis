@@ -12,13 +12,15 @@ quality, fit the trajectories, and write a versioned run folder.
 | File | Contents |
 |---|---|
 | `analysis.yaml` | the spec |
-| `cells.parquet` | every cell: dataset, row, donor, cohort, its label, batch keys, a cluster per resolution |
+| `cells.parquet` | every cell: dataset, row, donor, cohort, its label, batch keys (`(none)` for a dataset without the key), a cluster per resolution; `domain` and `transferred` when asked |
 | `embedding.npz` | `pca`, `integrated` (cells × dims), the genes and the PCA loadings |
 | `markers.csv` | per cluster at the chosen resolution: the markers |
 | `quality.json` | per resolution: clusters, stability; iLISI / cLISI and silhouettes before and after integration; flagged clusters |
 | `states.csv` | each state's cells (one bool column per state) |
 | `trajectory_<name>.parquet` | per cell in scope: pseudotime (0–1), per-lineage pseudotime and weights, the main lineage |
 | `trajectory_<name>.json` | the lineages, start and end clusters, curves, settings |
+| `domains.parquet`, `domains.json` | with `domains`: per spot, each domain's probability and any gradients; the fit |
+| `transfer.parquet`, `transfer.json` | with `transfer`: per query cell, the transferred label, confidence, novelty and status; the reference, the counts, the reference's leave-one-donor-out accuracy |
 | `run.json` | provenance: spec hash, release, datasets with their object tables' hashes, software, seed, timings |
 
 The same spec, release and seed give identical results (VV-UNS-10).
@@ -39,6 +41,8 @@ import yaml
 from . import methods as M
 from .spec import BATCH_COLUMNS, AnalysisSpec
 from .states import CellState, StateRegistry, members
+
+NO_LEVEL = "(none)"         # a batch key's level for datasets that do not have it
 
 
 def _now():
@@ -134,7 +138,9 @@ class Analyses:
         for key in sorted(set(spec.integrate.batch) | set(spec.quality.keys)
                           | ({spec.features.scale_by} - {"none"})):
             colname = BATCH_COLUMNS.get(key, key)
-            t[key] = view.at[d, colname] if colname in view.columns else (d if colname == "id" else None)
+            v = view.at[d, colname] if colname in view.columns else (d if colname == "id" else None)
+            # a technology without the key (snRNA-seq has no panel family): a level of its own
+            t[key] = NO_LEVEL if v is None or (isinstance(v, float) and np.isnan(v)) or v == "" else v
         return t
 
     @staticmethod
@@ -301,6 +307,10 @@ class Analyses:
         if spec.domains is not None:
             domain_info = self._domains(spec, H, cells)
             lap("domains")
+        transfer_info = None
+        if spec.transfer is not None:
+            transfer_info = self._transfer(spec, H, cells, ds)
+            lap("transfer")
         # states and trajectories
         states = self._states(spec)
         member = {n: members(s, cells["label"].to_numpy(), space.feature, clusters, chosen, states)
@@ -331,6 +341,10 @@ class Analyses:
             table, info = domain_info
             table.to_parquet(folder / "domains.parquet", index=False)
             (folder / "domains.json").write_text(json.dumps(info, indent=1, default=float) + "\n", encoding="utf-8")
+        if transfer_info is not None:
+            table, info = transfer_info
+            table.to_parquet(folder / "transfer.parquet", index=False)
+            (folder / "transfer.json").write_text(json.dumps(info, indent=1, default=float) + "\n", encoding="utf-8")
         tr_summary = {}
         for name, (table, info) in trajs.items():
             table.to_parquet(folder / f"trajectory_{name}.parquet", index=False)
@@ -349,6 +363,8 @@ class Analyses:
                   "clusters": int(lab.max() + 1), "trajectories": tr_summary,
                   "domains": None if domain_info is None else {k: domain_info[1][k] for k in
                                                                ("n", "smoothing", "converged", "iterations")},
+                  "transfer": None if transfer_info is None else {k: transfer_info[1][k] for k in
+                                                                  ("reference_cells", "query_cells", "status")},
                   "timings_s": timings,
                   "software": _versions(), "finished": _now()}
         (folder / "run.json").write_text(json.dumps(record, indent=1, default=float) + "\n", encoding="utf-8")
@@ -392,6 +408,51 @@ class Analyses:
                 "variances": r["var"].tolist(), "technical_variance": r["t"].tolist(), "log_likelihood": r["log_likelihood"], "iterations": r["iterations"],
                 "converged": r["converged"], "neighbours_mean": float(deg.mean()) if len(deg) else 0.0,
                 "spots_without_neighbours": int((deg == 0).sum()), "gradients": grads}
+        return table, info
+
+    def _transfer(self, spec, H, cells, ds):
+        """Label transfer (E4.8) from the reference cells to the query cells. Adds `transferred` to
+        the cells' table; returns (per query cell table, summary)."""
+        from . import transfer as TR
+        tf = spec.transfer
+        modality = ds.set_index("id")["modality"]
+
+        def pick(c):
+            m = np.ones(len(cells), bool)
+            if c.modality:
+                m &= cells["dataset"].map(modality).isin(c.modality).to_numpy()
+            if c.datasets:
+                m &= cells["dataset"].isin(c.datasets).to_numpy()
+            return m
+        ref, query = pick(tf.reference), pick(tf.query)
+        lab = cells["label"].to_numpy(dtype=object)
+        labelled = np.array([v is not None and v == v and str(v) != "" for v in lab]) \
+            & ~np.isin(lab.astype(str), tf.exclude_labels)
+        ref &= labelled & ~query
+        if not ref.any() or not query.any():
+            raise ValueError(f"transfer: {int(ref.sum())} labelled reference cells and {int(query.sum())} query "
+                             "cells; both are needed (and a cell is never both)")
+        sup = TR.support(cells["cluster"].to_numpy(), ref)
+        out, classes = TR.transfer(H[ref], lab[ref], H[query], tf.k, tf.min_confidence,
+                                   cells.loc[query, "cluster"].map(sup).to_numpy(), tf.min_support)
+        q = cells[query]
+        table = pd.concat([q[["dataset", "row", "donor"]].reset_index(drop=True),
+                           pd.Series(q["label"].to_numpy(dtype=object), name="own_label"), out], axis=1)
+        cells["transferred"] = None
+        cells.loc[query, "transferred"] = out["label"].to_numpy(dtype=object)
+        info = {**tf.model_dump(), "classes": classes, "reference_cells": int(ref.sum()),
+                "query_cells": int(query.sum()),
+                "reference_labels": pd.Series(lab[ref].astype(str)).value_counts().sort_index().to_dict(),
+                "status": out["status"].value_counts().to_dict(),
+                "support": {str(c): float(v) for c, v in sup.items()},
+                "labels": out["label"].dropna().value_counts().sort_index().to_dict()}
+        own = table["own_label"]
+        has = own.notna().to_numpy() & (own.astype(str) != "").to_numpy()
+        if has.any():          # the query's own labels, where it has them: a cross-tabulation, not a truth
+            ct = pd.crosstab(own[has].astype(str), table.loc[has, "best"].astype(str))
+            info["own_labels"] = {r: {c: int(v) for c, v in row.items() if v} for r, row in ct.iterrows()}
+        if tf.cross_validate:
+            info["leave_donor_out"] = TR.leave_donor_out(H[ref], lab[ref], cells["donor"].to_numpy()[ref], tf.k)
         return table, info
 
     def _trajectory(self, tr, space, cells, member, seed, batch=()):

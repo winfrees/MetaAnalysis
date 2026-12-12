@@ -44,13 +44,16 @@ pseudobulk model) and parts of E2 (the Visium import and the embedding views), a
     mean-field Potts prior), with each donor's expected spots per domain as an experiment outcome;
   - E4.7b: spatial gradients between domains; trajectory states in deconvolution references, so
     spots get state fractions and a mean pseudotime;
+  - E4.8: snRNA-seq and Xenium in one embedding, and label transfer with a confidence and a
+    novelty flag from the joint clusters;
   - E4.13: tier S5, as snRNA-seq, Xenium (v1 and 5K), 3D cytometry (site panels) and Visium
     (planted regions, an injury gradient, noisy spots);
   - E4.15: states from labels, clusters and marker rules, as versioned records;
   - E4.11: the progression, cluster and along-pseudotime outcomes;
   - E4.12, first views: the Analyses section (embedding, clusters and stability, lineages);
   - VV-UNS-01 to 06 and 11 on snRNA-seq; VV-UNS-03 and 05 also on Xenium and imaging; VV-UNS-08
-    (domains, gradients and states) on Visium.
+    (domains, gradients and states) on Visium; VV-UNS-15 (label transfer) on snRNA-seq with
+    Xenium.
 - **Still to come:**
   - sketching and SLURM/GPU engines;
   - scVI;
@@ -375,6 +378,7 @@ analysed per panel, and the analysis says which markers it left out and why.
 | VV-UNS-11 | verification | The GUI views keep their web path | As VV-GUI-04 |
 | VV-UNS-12 | validation | Trajectories work between any user-defined states | Both planted lineages are recovered from states defined in each of the four ways (labels, clusters, nodes, marker rules); results are identical whichever way defines the same cells |
 | VV-UNS-13 | validation | Clusters propose the right new nodes | The planted sub-type is proposed with complete evidence; the planted artefact and batch clusters are not; an accepted proposal makes a new hierarchy version, and results name it |
+| VV-UNS-15 | validation | An atlas RNA reference labels Xenium cells by transfer | Labelled Xenium cells ≥ 95 % right (each panel family ≥ 90 %), ≥ 90 % labelled; the confidence calibrated (ECE ≤ 0.05); cells of a type the reference lacks ≥ 85 % flagged novel, others ≤ 2 % |
 | VV-UNS-14 | verification | Only adjudicated markers are pooled | Markers without an accepted comparability record stay per panel and are listed; a proposal cannot be accepted by its own author; the planted non-comparable marker is shown as such by its evidence |
 
 ## 5. Dependencies and order

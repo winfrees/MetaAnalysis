@@ -181,6 +181,34 @@ class Domains(BaseModel):
         return self
 
 
+class Cells(BaseModel):
+    """Which of the run's cells: by modality and/or dataset (both, when both are given)."""
+    model_config = ConfigDict(extra="forbid")
+    modality: list[str] = []
+    datasets: list[str] = []
+
+
+class Transfer(BaseModel):
+    """Label transfer (E4.8, `transfer.py`): query cells get the labels of their nearest reference
+    cells in the integrated embedding, with a confidence; cells in clusters the reference does not
+    support (at the run's chosen resolution) are novel."""
+    model_config = ConfigDict(extra="forbid")
+    reference: Cells
+    query: Cells
+    k: int = Field(15, ge=1, le=200)
+    min_confidence: float = Field(0.5, ge=0, le=1)
+    min_support: float = Field(0.1, ge=0, le=1)      # a cluster's reference support below this: novel
+    exclude_labels: list[str] = []                    # reference labels left out (unlabelled)
+    cross_validate: bool = True                       # the reference labelled from itself, donor by donor
+
+    @model_validator(mode="after")
+    def _some(self):
+        for name, c in (("reference", self.reference), ("query", self.query)):
+            if not c.modality and not c.datasets:
+                raise ValueError(f"transfer {name}: give a modality or datasets")
+        return self
+
+
 class AnalysisSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
     metaatlas_analysis_version: int = FORMAT_VERSION
@@ -196,6 +224,7 @@ class AnalysisSpec(BaseModel):
     states: dict[str, Any] = {}
     trajectories: list[Trajectory] = []
     domains: Domains | None = None
+    transfer: Transfer | None = None
     seed: int = 0
 
     @model_validator(mode="after")

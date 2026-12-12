@@ -78,6 +78,12 @@ LIMITS = {
     "uns08_gradient": 0.80,      # cortex → injury gradient against the spots' planted mean PT pseudotime
     "uns08_pseudotime": 0.80,    # a spot's mean PT pseudotime from its state fractions, against the planted
     "uns08_lineage": 0.80,       # the failed lineage's share of PT over neighbourhoods, against the planted
+    "uns15_accuracy": 0.95,      # Xenium cells labelled by transfer: share right
+    "uns15_family": 0.90,        # … within each panel family
+    "uns15_assigned": 0.90,      # … share labelled (not low confidence or novel)
+    "uns15_ece": 0.05,           # expected calibration error of the transfer confidence
+    "uns15_novel": 0.85,         # cells of a type missing from the reference flagged novel
+    "uns15_false_novel": 0.02,   # other cells flagged novel
     "uns06_donor_rho": 0.90,     # per-donor mean pseudotime against the planted donor positions
     "uns06_share_rho": 0.70,     # per-donor share of failed repair against the planted share (few cells past the branch)
     "uns06_reps": 1000,          # cohort permutations for the calibration
@@ -1136,6 +1142,19 @@ REQUIREMENTS += [
        "each spot's mean PT pseudotime from its state fractions follows the planted one (r ≥ 0.8)",
        "the failed lineage's share of PT over neighbourhoods follows the planted share (r ≥ 0.8)"),
       "validation", "A", "E4", ("G4", "G5"), "uns08_domains", needs=("leidenalg",)),
+    R("VV-UNS-15", "Unsupervised", "An atlas RNA reference labels Xenium cells by transfer",
+      "snRNA-seq and Xenium shall be analysed in one embedding on their shared genes, with technology and panel "
+      "family as batch; Xenium cells shall get the reference's labels by transfer, with a calibrated confidence, "
+      "and cells of a type the reference lacks shall be flagged, not labelled (E4.8).",
+      "unsupervised.transfer (transfer: weighted kNN votes, the novelty score; leave_donor_out); unsupervised.spec "
+      "(transfer); unsupervised.run (_transfer, transfer.parquet, the batch level for datasets without a key)",
+      "Test: S5's snRNA-seq (labelled) and Xenium v1 and 5K sections, harmonised by panel family (snRNA-seq its "
+      "own level) and site; then the same embedding with podocytes left out of the reference.",
+      ("labelled Xenium cells ≥ 95 % right, each panel family ≥ 90 %, ≥ 90 % labelled",
+       "the confidence's expected calibration error ≤ 0.05; the reference's leave-one-donor-out accuracy reported",
+       "cells of a type missing from the reference ≥ 85 % flagged novel; other cells ≤ 2 %",
+       "the cells' table carries the transferred labels, and the run records the transfer"),
+      "validation", "A", "E4", ("G4", "G5"), "uns15_transfer", needs=("leidenalg", "harmonypy")),
     R("VV-UNS-11", "Unsupervised", "The Analyses views keep their web path",
       "The Analyses views (the embedding coloured by cluster, donor, batch, gene, state or pseudotime; cluster "
       "stability, markers and flags; each donor's progression and a gene along pseudotime per cohort) shall come "

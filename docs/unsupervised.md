@@ -257,6 +257,60 @@ On S5, with PT in 4 bins split past 0.5:
 
 Read states over neighbourhoods or regions: a spot holds about three PT cells.
 
+## An atlas RNA reference and label transfer (E4.8)
+
+snRNA-seq, scRNA-seq and Xenium can be analysed together: the `rna` space takes the genes
+every selected dataset measures. Give the technologies as batch keys. A dataset without a key
+gets the level `(none)`: snRNA-seq has no panel family, so `panel_family` separates snRNA-seq,
+Xenium v1 and Xenium 5K.
+
+A `transfer:` block labels the query cells, such as Xenium, from labelled reference cells:
+
+```yaml
+select: {cohorts: [REF, AKI, CKD], modality: [snrnaseq, xenium]}
+features: {hvg: 500}
+integrate: {method: harmony, batch: [panel_family, site]}
+cluster: {resolution: [0.2]}
+transfer:
+  reference: {modality: [snrnaseq]}     # or datasets: [...]
+  query: {modality: [xenium]}
+  k: 15
+  min_confidence: 0.5
+  min_support: 0.1
+  exclude_labels: []                    # reference labels to leave out
+```
+
+**How a cell is labelled.** Its k nearest labelled reference cells in the integrated embedding
+vote, each weighted by 1 / distance. The winning label's share of the vote is the
+**confidence**. Below `min_confidence` the cell stays unlabelled (`low confidence`).
+
+**Novel cells.** kNN always finds neighbours, so a cell of a type the reference lacks would
+otherwise get a confident wrong label. The run's joint clusters, at the chosen resolution, are
+used instead. A cluster's **reference support** is its share of labelled reference cells,
+relative to that share over the whole run. Query cells in clusters with support below
+`min_support` are `novel` and stay unlabelled.
+
+A distance score (`distance_z`) is reported beside it but not used: on S5 it found a held-out
+type at 10 embedding dimensions and missed it at 30 and at 5.
+
+**Outputs.**
+- `transfer.parquet`, per query cell:
+  - `label`, `best`, `confidence`, `support`, `distance_z` and `status`;
+  - each label's probability (`p:<label>`);
+  - the cell's own label, if it has one (`own_label`).
+- `transfer.json`:
+  - the settings and the reference labels;
+  - the counts per status and per label;
+  - each cluster's support;
+  - the query's own labels against the transferred ones, as a cross-tabulation, not as truth;
+  - the reference labelled from itself, leaving one donor out at a time: accuracy, recall per
+    label and calibration error. This is what to expect where the query resembles the
+    reference.
+- `cells.parquet` gains `transferred`.
+
+Transferred labels are in the reference's vocabulary. S5's snRNA-seq calls myofibroblasts
+fibroblasts, so its Xenium myofibroblasts are labelled fibroblasts too.
+
 ## Cell states
 
 A state is one of:
@@ -400,10 +454,13 @@ is noisy.
 | VV-UNS-04 | The artefact is one cluster, flagged as one donor's. The chosen resolution is stable across seeds and with donors left out |
 | VV-UNS-05 | snRNA-seq: PT pseudotime ρ 0.98 with the planted position, branches 99.6 % right past the branch point, endothelial ρ 0.92. Xenium: PT ρ 0.91, branches 94 %, endothelial ρ 0.83. 3D cytometry: PT ρ 0.96, branches 99 %, endothelial ρ 0.91. The limit is 0.8 for Xenium and imaging |
 | VV-UNS-08 | Domains on S5's Visium sections: ARI 0.78 against the planted regions (91 % of spots right), each region its own domain, the same as the fit started from the truth. Smoothing raises ARI from 0.53 to 0.78 (noisy spots: 0.59 to 0.71); smoothing 0 is the plain mixture. Expected calibration error 0.055; 98 % of confident spots inside regions are right. Per-donor shares follow the planted ones (r 0.93–0.94). The experiment's counts are the probabilities' sums, and the injured domain's AKI excess is found (propeller q 5 × 10⁻⁵). The cortex → injury gradient follows the spots' planted PT pseudotime (r 0.85; noisy spots 0.84). Against a reference with PT's trajectory states, each spot's mean pseudotime follows the planted one (r 0.89), and the failed lineage's share over neighbourhoods follows it too (r 0.90) |
+| VV-UNS-15 | snRNA-seq and Xenium (v1 and 5K) in one embedding on 121 shared genes: 99.9 % of the labelled Xenium cells are right (v1 99.8 %, 5K 99.9 %), with 100.0 % labelled. Calibration error 0.0015; the reference's leave-one-donor-out accuracy 99.7 %. With podocytes left out of the reference, 99.1 % of the Xenium podocytes are flagged novel and no other cell is |
 | VV-UNS-11 | The Analyses views come through declared endpoints with contract cases and valid plot specifications. They show the run unchanged: positions, clusters, LRP2 against an independent log1p CP10k, and progression and cohort lines exactly |
 | VV-UNS-06 | Per-donor progression follows the planted donor positions, and the planted AKI and CKD shifts are detected. The donor-level test holds its level under permuted cohorts; a test pooling cells does not. Along pseudotime, the planted SPP1 × AKI interaction is found (q ≈ 0.002), 7.6 % of the other gene tests reach p < 0.05, and the slope test holds its level under permutation (4.8 %) |
 
 **Still to come:**
 - R fixtures (Harmony, Slingshot);
 - `along_pseudotime` with imaging intensities;
-- the GUI's remaining views: UMAP for display, the correspondence view and tissue maps of domains, gradients and states.
+- the GUI's remaining views: UMAP for display, the correspondence view, tissue maps of domains, gradients and states, and transferred labels;
+- clusters of a joint analysis as a deconvolution reference's types (the rest of E4.8);
+- the other integrated deliverables (E4.9, E4.10).

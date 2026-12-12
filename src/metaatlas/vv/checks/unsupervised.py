@@ -952,5 +952,100 @@ def _gradients_and_states(ctx, res, folder, cat, summary, run, t, mp, dm):
                         "reference": rec["ref"], "rna_run": rna["run_id"]})
 
 
-CHECKS = {"uns08_domains": uns08_domains, "uns11_views": uns11_views, "uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
+def joint_spec(summary, name="vv-s5-joint", **kw):
+    """S5's snRNA-seq and Xenium (v1 and 5K) in one embedding on their shared genes, harmonised
+    by technology, panel family and site; Xenium labelled by transfer from snRNA-seq (E4.8)."""
+    from ...unsupervised.spec import AnalysisSpec
+    d = {"name": name, "release": "r1",
+         "select": {"cohorts": sorted(T.COHORTS), "datasets": summary["datasets"] + summary["xenium"]["datasets"]},
+         "features": {"hvg": 500}, "reduce": {"pcs": 30},
+         "integrate": {"method": "harmony", "batch": ["panel_family", "site"]},   # (none) for snRNA-seq
+         "cluster": {"resolution": [0.2], "stability": {"seeds": 0, "repeats": 0}},
+         "transfer": {"reference": {"modality": ["snrnaseq"]}, "query": {"modality": ["xenium"]}}, "seed": 0}
+    d.update(kw)
+    return AnalysisSpec.model_validate(d)
+
+
+HELD_OUT = "Podocyte"
+
+
+def uns15_transfer(ctx: Context) -> Result:
+    """VV-UNS-15 (E4.8): an atlas RNA reference (snRNA-seq and Xenium in one embedding) labels
+    the Xenium cells by transfer, with a calibrated confidence, and flags cells of a type the
+    reference lacks."""
+    import json
+    from pathlib import Path
+
+    from ...unsupervised import Analyses
+    from ...unsupervised import transfer as TR
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, _, _ = setup(ctx)
+    run = Analyses(cat).run(joint_spec(summary))
+    f = Path(run["folder"])
+    info = json.loads((f / "transfer.json").read_text(encoding="utf-8"))
+    tab = pd.read_parquet(f / "transfer.parquet")
+    xd = summary["xenium"]["datasets"]
+    truth = truth_cells(folder, summary, xd)
+    fam = dict(zip(xd, _families(folder, xd), strict=True))
+    j = tab.merge(truth[["dataset", "row", "type"]], on=["dataset", "row"], how="left")
+    assigned = (j["status"] == TR.ASSIGNED).to_numpy()
+    right = (j["best"] == j["type"]).to_numpy()
+    acc = float(right[assigned].mean())
+    share = float(assigned.mean())
+    per_fam = {f_: float(right[assigned & (j["dataset"].map(fam) == f_).to_numpy()].mean())
+               for f_ in sorted(set(fam.values()))}
+    rec = pd.DataFrame([{"type": ty, "cells": int((j["type"] == ty).sum()),
+                         "assigned": float(assigned[(j["type"] == ty).to_numpy()].mean()),
+                         "right": float(right[assigned & (j["type"] == ty).to_numpy()].mean())}
+                        for ty in sorted(j["type"].dropna().unique())])
+    res.tables["uns15_types"] = rec
+    res.add(f"Xenium cells labelled by transfer from snRNA-seq are right (≥ {lim['uns15_accuracy']:.0%}; each "
+            f"panel family ≥ {lim['uns15_family']:.0%}), and most are labelled (≥ {lim['uns15_assigned']:.0%})",
+            acc >= lim["uns15_accuracy"] and min(per_fam.values()) >= lim["uns15_family"]
+            and share >= lim["uns15_assigned"],
+            f"{acc:.2%} of {assigned.sum()} labelled cells right ({share:.1%} of {len(j)} labelled; "
+            + ", ".join(f"{k}: {v:.2%}" for k, v in per_fam.items()) + f"); status {info['status']}")
+    ece = TR.expected_calibration(j["confidence"].to_numpy()[assigned], right[assigned])
+    lo = info.get("leave_donor_out") or {}
+    res.add(f"the confidence is calibrated on the Xenium cells (expected calibration error ≤ {lim['uns15_ece']}); "
+            "the reference's own leave-one-donor-out accuracy is reported",
+            ece <= lim["uns15_ece"] and lo.get("accuracy") is not None,
+            f"ECE {ece:.4f}; leave-one-donor-out over {lo.get('donors')} donors: accuracy {lo.get('accuracy', 0):.4f}, "
+            f"ECE {lo.get('ece', float('nan')):.4f}")
+    # a type missing from the reference: the same embedding, the reference without it
+    cells = pd.read_parquet(f / "cells.parquet")
+    H = np.load(f / "embedding.npz")["integrated"]
+    isx = cells["dataset"].isin(xd).to_numpy()
+    ref = ~isx & cells["label"].notna().to_numpy() & (cells["label"] != HELD_OUT).to_numpy()
+    sup = TR.support(cells["cluster"].to_numpy(), ref)
+    out, classes = TR.transfer(H[ref], cells["label"].to_numpy()[ref], H[isx],
+                               query_support=cells.loc[isx, "cluster"].map(sup).to_numpy())
+    key = cells.loc[isx, ["dataset", "row"]].reset_index(drop=True)
+    ty = key.merge(truth[["dataset", "row", "type"]], on=["dataset", "row"], how="left")["type"].to_numpy()
+    held = ty == HELD_OUT
+    novel = (out["status"] == TR.NOVEL).to_numpy()
+    caught, false = float(novel[held].mean()), float(novel[~held].mean())
+    wrong = int(((out["status"] == TR.ASSIGNED).to_numpy() & held).sum())
+    res.add(f"cells of a type the reference lacks ({HELD_OUT}, left out of it) are flagged novel (≥ "
+            f"{lim['uns15_novel']:.0%}), other cells seldom (≤ {lim['uns15_false_novel']:.0%})",
+            caught >= lim["uns15_novel"] and false <= lim["uns15_false_novel"] and HELD_OUT not in classes,
+            f"{caught:.1%} of {held.sum()} {HELD_OUT} cells novel, {wrong} given another label; {false:.2%} of the "
+            f"other {(~held).sum()} cells novel")
+    # traceable: the cells' table carries the labels; the run records the transfer
+    ct = cells.loc[isx, "transferred"].to_numpy(dtype=object)
+    same = bool(np.array_equal(pd.Series(ct).fillna("").to_numpy(), tab["label"].fillna("").to_numpy()))
+    res.add("the cells' table carries the transferred labels, and the run records the transfer",
+            same and run.get("transfer", {}).get("query_cells") == int(isx.sum()),
+            f"equal: {same}; run.json transfer {run.get('transfer')}")
+    res.notes.append("Myofibroblasts are labelled fibroblasts: the snRNA-seq reference labels them so. Transferred "
+                     "labels are the reference's vocabulary.")
+    res.notes.append("Novelty is read from the joint clusters at the run's chosen resolution: a population the "
+                     "reference lacks must form its own cluster to be flagged.")
+    res.metrics.update({"accuracy": acc, "assigned": share, "families": per_fam, "ece": ece, "leave_donor_out": lo,
+                        "novel_caught": caught, "novel_false": false, "run": run["run_id"]})
+    return res
+
+
+CHECKS = {"uns15_transfer": uns15_transfer, "uns08_domains": uns08_domains, "uns11_views": uns11_views, "uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
           "uns04_flags": uns04_flags, "uns05_trajectories": uns05_trajectories}

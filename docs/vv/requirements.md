@@ -100,6 +100,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-UNS-05 | Unsupervised | Trajectories recover pseudotime and branches | validation | A | E4 | G5 | checked |
 | VV-UNS-06 | Unsupervised | Cohort tests along trajectories are calibrated and powered | validation | A | E4 | G4 | checked |
 | VV-UNS-08 | Unsupervised | Spatial domains, gradients and spot states are recovered | validation | A | E4 | G4, G5 | checked |
+| VV-UNS-15 | Unsupervised | An atlas RNA reference labels Xenium cells by transfer | validation | A | E4 | G4, G5 | checked |
 | VV-UNS-11 | Unsupervised | The Analyses views keep their web path | verification | B | E4 | G2 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
 | VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
@@ -115,8 +116,8 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-VIZ-10, VV-VIZ-12, VV-VIZ-06, VV-VIZ-07, VV-NBH-09, VV-UNS-11, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
-| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-NBH-06, VV-UNS-04, VV-UNS-06, VV-UNS-08, VV-PERF-02 |
-| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-07, VV-NBH-12, VV-NBH-10, VV-NBH-14, VV-NBH-11, VV-UNS-02, VV-UNS-03, VV-UNS-05, VV-UNS-08 |
+| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-NBH-06, VV-UNS-04, VV-UNS-06, VV-UNS-08, VV-UNS-15, VV-PERF-02 |
+| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-07, VV-NBH-12, VV-NBH-10, VV-NBH-14, VV-NBH-11, VV-UNS-02, VV-UNS-03, VV-UNS-05, VV-UNS-08, VV-UNS-15 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-NBH-08, VV-UNS-01, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
 
@@ -1674,6 +1675,23 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the cortex → injury gradient follows the spots' planted mean PT pseudotime (r ≥ 0.8, also on noisy spots)
 - each spot's mean PT pseudotime from its state fractions follows the planted one (r ≥ 0.8)
 - the failed lineage's share of PT over neighbourhoods follows the planted share (r ≥ 0.8)
+
+*kind: validation; risk class A; gate E4; goals G4, G5*
+
+## VV-UNS-15: An atlas RNA reference labels Xenium cells by transfer
+
+**Requirement.** snRNA-seq and Xenium shall be analysed in one embedding on their shared genes, with technology and panel family as batch; Xenium cells shall get the reference's labels by transfer, with a calibrated confidence, and cells of a type the reference lacks shall be flagged, not labelled (E4.8).
+
+**Feature.** unsupervised.transfer (transfer: weighted kNN votes, the novelty score; leave_donor_out); unsupervised.spec (transfer); unsupervised.run (_transfer, transfer.parquet, the batch level for datasets without a key)
+
+**Method.** Test: S5's snRNA-seq (labelled) and Xenium v1 and 5K sections, harmonised by panel family (snRNA-seq its own level) and site; then the same embedding with podocytes left out of the reference.
+
+**Acceptance criteria.**
+
+- labelled Xenium cells ≥ 95 % right, each panel family ≥ 90 %, ≥ 90 % labelled
+- the confidence's expected calibration error ≤ 0.05; the reference's leave-one-donor-out accuracy reported
+- cells of a type missing from the reference ≥ 85 % flagged novel; other cells ≤ 2 %
+- the cells' table carries the transferred labels, and the run records the transfer
 
 *kind: validation; risk class A; gate E4; goals G4, G5*
 

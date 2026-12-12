@@ -303,3 +303,34 @@ def test_gradient_between_domains():
     with pytest.raises(ValueError, match="twice"):
         AnalysisSpec.model_validate({"name": "x", "release": "r1", "select": {}, "domains": {
             "n": 3, "gradients": [{"start": 0, "end": 1}, {"start": 0, "end": 1}]}})
+
+
+def test_label_transfer_confidence_support_and_cross_validation():
+    from metaatlas.unsupervised import transfer as TR
+    rng = np.random.default_rng(1)
+    centres = {"A": (0, 0), "B": (6, 0), "C": (0, 6)}
+
+    def blob(c, n):
+        return rng.normal(centres[c], 0.5, (n, 2))
+    H_ref = np.vstack([blob("A", 100), blob("B", 100)])
+    lab = np.array(["A"] * 100 + ["B"] * 100)
+    donors = np.tile(["d1", "d2", "d3", "d4"], 50)
+    H_q = np.vstack([blob("A", 50), blob("B", 50), blob("C", 50)])
+    clusters = np.r_[np.zeros(100, int), np.ones(100, int), np.zeros(50, int), np.ones(50, int), np.full(50, 2)]
+    ref_mask = np.r_[np.ones(200, bool), np.zeros(150, bool)]
+    sup = TR.support(clusters, ref_mask)
+    assert sup[2] == 0 and sup[0] == pytest.approx(sup[1])
+    out, classes = TR.transfer(H_ref, lab, H_q, k=10, query_support=sup.reindex(clusters[200:]).to_numpy())
+    assert classes == ["A", "B"]
+    assert (out["label"][:50] == "A").all() and (out["label"][50:100] == "B").all()
+    assert (out["status"][100:] == TR.NOVEL).all() and out["label"][100:].isna().all()
+    assert np.allclose(out[["p:A", "p:B"]].sum(axis=1), 1) and (out["confidence"][:100] > 0.99).all()
+    # without clusters nothing is novel; a high bar leaves cells unlabelled as low confidence
+    out2, _ = TR.transfer(H_ref, lab, H_q, k=10, min_confidence=1.01)
+    assert (out2["status"] == TR.LOW).all() and out2["label"].isna().all()
+    cv = TR.leave_donor_out(H_ref, lab, donors, k=10)
+    assert cv["donors"] == 4 and cv["accuracy"] == 1.0 and cv["recall"] == {"A": 1.0, "B": 1.0}
+    assert TR.leave_donor_out(H_ref, lab, np.full(200, "d1"))["accuracy"] is None
+    with pytest.raises(ValueError, match="give a modality or datasets"):
+        AnalysisSpec.model_validate({"name": "x", "release": "r1", "select": {},
+                                     "transfer": {"reference": {}, "query": {"modality": ["xenium"]}}})
