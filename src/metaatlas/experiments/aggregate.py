@@ -10,6 +10,8 @@ The same summaries per dataset are kept too, for models with datasets nested in 
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -48,8 +50,77 @@ def composition(objects_store, units: pd.DataFrame, comp: Composition, level="un
     return out
 
 
+def niche_run(objects_store, src) -> tuple[Path, pd.DataFrame]:
+    """The integration run a `NicheSource` names (default: its latest with niches) and its
+    niche_windows.csv."""
+    root = Path(objects_store.root).parent / "integrations" / src.integration
+    if src.run:
+        folder = root / src.run
+    else:
+        runs = sorted(p for p in root.glob("*") if (p / "niche_windows.csv").exists()) if root.exists() else []
+        if not runs:
+            raise ValueError(f"integration {src.integration!r} has no run with niches")
+        folder = runs[-1]
+    if not (folder / "niche_windows.csv").exists():
+        raise ValueError(f"integration {src.integration!r}: run {folder.name} has no niches")
+    return folder, pd.read_csv(folder / "niche_windows.csv", dtype={"barcode": str})
+
+
+def niche_labels(frame: pd.DataFrame, windows: pd.DataFrame, dataset, modality=None) -> np.ndarray:
+    """Each object's niche (None where it has none): a spot's own (by barcode), else the niche
+    of the nearest window centre within 1.5 × the windows' spacing."""
+    from scipy.spatial import cKDTree
+    w = windows[windows["dataset"] == dataset]
+    mods = w["modality"].astype(str)
+    w = w[mods == modality] if modality else w[~mods.str.endswith(":corrected")]
+    out = np.full(len(frame), None, dtype=object)
+    if w.empty:
+        return out
+    if "spots: barcode" in frame.columns and "barcode" in w.columns and w["barcode"].notna().any():
+        m = dict(zip(w["barcode"].astype(str), w["niche"], strict=False))
+        return frame["spots: barcode"].astype(str).map(m).astype(object).where(lambda x: x.notna(), None).to_numpy()
+    c = w[["x", "y"]].to_numpy(float)
+    xy = frame[["centroid_x_um", "centroid_y_um"]].to_numpy(float)
+    if len(c) > 1:
+        sp, _ = cKDTree(c).query(c, k=2)
+        reach = 1.5 * float(np.median(sp[:, 1]))
+    else:
+        reach = np.inf
+    d, i = cKDTree(c).query(xy)
+    lab = w["niche"].to_numpy(object)[i]
+    lab[d > reach] = None
+    return lab
+
+
+def _feature_by_niche(objects_store, units, feat, level):
+    _, win = niche_run(objects_store, feat.niches)
+    rows = []
+    for ds, unit in sorted(zip(units["dataset_id"], units["unit"], strict=True)):
+        frame = objects_store.read(ds)
+        if feat.name not in frame.columns:
+            continue
+        lab = niche_labels(frame, win, ds, feat.niches.modality)
+        rows.append(pd.DataFrame({"unit": unit if level == "unit" else ds, "dataset_id": ds, "cell_type": lab,
+                                  "x": pd.to_numeric(frame[feat.name], errors="coerce").to_numpy(float)}))
+    cols = ["unit", "cell_type", "n_cells", "mean", "median", "sd", "n_datasets"]
+    if not rows:
+        raise ValueError(f"no object table has a column {feat.name!r}")
+    t = pd.concat(rows, ignore_index=True).dropna(subset=["cell_type", "x"])
+    g = t.groupby(["unit", "cell_type"])
+    out = pd.DataFrame({"n_cells": g["x"].count(), "mean": g["x"].mean(), "median": g["x"].median(),
+                        "sd": g["x"].std(), "n_datasets": g["dataset_id"].nunique()}).reset_index()
+    if feat.types:
+        out = out[out["cell_type"].isin(feat.types)]
+    out = out[cols]
+    out.insert(0, "feature", feat.name)
+    return out.reset_index(drop=True)
+
+
 def feature(objects_store, units: pd.DataFrame, feat: Feature, level="unit") -> pd.DataFrame:
-    """unit, [cell_type], n_cells, mean, median, sd, n_datasets."""
+    """unit, [cell_type], n_cells, mean, median, sd, n_datasets. With `by: niche`, cell_type is
+    the object's niche (E3.7, niche protein profiles)."""
+    if feat.by == "niche":
+        return _feature_by_niche(objects_store, units, feat, level)
     con = _connect(objects_store, units)
     cols = {r[0] for r in con.sql("DESCRIBE objects").fetchall()}
     if feat.name not in cols:
@@ -152,11 +223,15 @@ def expression(objects_store, units: pd.DataFrame, ex: Expression) -> tuple[pd.D
         notes.append(f"{len(without)} dataset(s) have no counts in the expression store and are not used: "
                      + ", ".join(without[:10]) + (" …" if len(without) > 10 else ""))
     unit_of = dict(zip(units["dataset_id"], units["unit"], strict=True))
+    win = niche_run(objects_store, ex.niches)[1] if ex.by == "niche" else None
     for ds in with_counts:
         frame = objects_store.read(ds)
-        if ex.by not in frame.columns:
+        if win is not None:            # E3.7: niche pseudobulk, each spot (or cell) under its niche
+            lab = pd.Series(niche_labels(frame, win, ds, ex.niches.modality), dtype=object)
+        elif ex.by not in frame.columns:
             raise ValueError(f"{ds}: the object table has no column {ex.by!r}")
-        lab = frame[ex.by]
+        else:
+            lab = frame[ex.by]
         keep = lab.notna().to_numpy()
         cells.append(pd.DataFrame({"dataset_id": ds, "row": range(len(frame)), "unit": unit_of[ds],
                                    "cell_type": lab.astype(object).to_numpy()})[keep])
@@ -168,8 +243,10 @@ def expression(objects_store, units: pd.DataFrame, ex: Expression) -> tuple[pd.D
         cells = cells[cells["cell_type"].isin(ex.types)]
     pb = es.pseudobulk(cells)
     # genes measured by only some of a unit's datasets: missing for that unit
-    n_ds = cells.groupby("unit")["dataset_id"].nunique()
-    partial = pb["datasets"] < pb["unit"].map(n_ds)
+    # (against the datasets with cells of that type: a type, or niche, absent from a section is no gap)
+    n_ds = cells.astype({"unit": str, "cell_type": str}).groupby(["unit", "cell_type"])["dataset_id"].nunique()
+    key = pd.MultiIndex.from_arrays([pb["unit"].astype(str), pb["cell_type"].astype(str)])
+    partial = pb["datasets"].to_numpy() < n_ds.reindex(key).to_numpy()
     if partial.any():
         pb.loc[partial, ["counts", "library_size"]] = float("nan")
         notes.append(f"{int(partial.sum())} unit × type × gene value(s) set missing: not all of the unit's "

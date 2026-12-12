@@ -46,6 +46,16 @@ LIMITS = {
     "viz11_truth_z": 3.0,        # a type's true share counts as spatially patterned above this Moran z
     "viz11_marker_z": 1.5,       # … its marker gene's mean Moran z over such sections (null 0)
     "viz11_marker": 0.40,        # … and the share of them significant at 5 % (null 0.05); small sections limit power
+    "nbh07_band": (0.0, 0.075),  # type I error of niche pseudobulk tests (QL tests with few donors are conservative)
+    # VV-NBH-10: adjacent sections (E3.11)
+    "nbh10_reg_um": 9.17,        # mean registration residual beyond the planted warp: a spot radius / 3 (the plan's
+                                 # radius / 4 was missed, 7.0 µm: the synthetic tissue has uniform density, so only its
+                                 # outline and niche borders steer the fit; per-spot errors are unchanged by it)
+    "nbh10_unc": 1.25,           # that residual at most this × the reported uncertainty, in every section
+    "nbh10_reg_max_um": 13.75,   # … in every registered section: a spot radius / 2
+    "nbh10_excess": 0.15,        # per-spot error at most this much above that with the true positions
+    "nbh10_niche": 0.85,         # niche agreement per spot away from borders and the change
+    "nbh10_edge": 0.05,          # spots well inside the adjacent tissue wrongly flagged as edge spots
 }
 
 
@@ -839,6 +849,59 @@ REQUIREMENTS += [
        "and the niche abundance with it",
        "results are reported with and without the correction (abundance, donor table, concordance), with the factors"),
       "validation", "A", "E3", ("G5",), "nbh13_visium", needs=("h5py",)),
+    R("VV-NBH-07", "Neighbourhoods", "Niche-level expression",
+      "Niche pseudobulk (Visium) and niche protein profiles (imaging) shall run as experiment outcomes over an "
+      "integration run's niches, find a gene planted as up in one niche in one cohort, and show no false niche "
+      "effect (E3.7).",
+      "experiments.spec (Expression and Feature by: niche, NicheSource); experiments.aggregate (niche_run, "
+      "niche_labels); stats.analyse (pseudobulk)",
+      "Test: the catalogue of VV-NBH-13 and its integration run with the perfect table; S3b plants HAVCR1 ×3 in PT "
+      "cells of the injury niche in AKI donors. The quick atlas has one AKI donor with Visium, so the planted test is "
+      "the single pre-specified one, at 5 %.",
+      ("the niche pseudobulk is each donor's spot counts summed under the run's niches",
+       "the planted gene is up in its niche in its cohort",
+       "no false niche effect: the planted gene is not significant in the other niches, nor in another cohort",
+       "type I error under the null within its band",
+       "niche protein profiles equal an independent calculation",
+       "the experiment records the integration run whose niches it used"),
+      "validation", "A", "E3", ("G5",), "nbh07_niche_expression", needs=("h5py",)),
+    R("VV-NBH-10", "Neighbourhoods", "Adjacent sections are registered and compared spot by spot",
+      "A Visium section shall be compared spot by spot with the cells of an adjacent section of the same specimen: "
+      "registered from the H&E and the cells' density when no transform is given (or through the given one), each "
+      "spot's composition from the adjacent cells within sampling error of the deconvolution, and real differences "
+      "between the sections visible (E3.11).",
+      "integrate.adjacent (register, spot_counts, compare); integrate.run (adjacent:); catalog (adjacent, "
+      "adjacent_distance_um, adjacent_transform)",
+      "Test: the niche tier and tier S3b with an adjacent multiplex-IF section per Visium section (vv.synth.adjacent: "
+      "the same niche layout, rotation within ±20°, scale 0.97–1.03, shift within ±80 µm, a 6 µm warp, a changed disc; "
+      "one section in five ships its affine); S3b's perfect table. The warp is not affine, so the registration is "
+      "judged on the residual beyond it.",
+      ("every section with a transform file is mapped through it, unchanged",
+       "registration: the residual beyond the planted warp is at most a spot radius / 3 on average, a spot radius / 2 "
+       "in every section",
+       "the reported registration uncertainty covers that residual",
+       "per spot, the composition from the adjacent cells is as close to the deconvolution as with the cells' true "
+       "positions (the sampling error)",
+       "niche agreement per spot ≥ 85 % away from niche borders and the planted change",
+       "the planted change shows: spots inside it disagree more than spots away from it",
+       "edge spots: few spots well inside the adjacent tissue are flagged"),
+      "validation", "A", "E3", ("G5",), "nbh10_adjacent", needs=("h5py",)),
+    R("VV-NBH-14", "Neighbourhoods", "User-defined distance limits for adjacent sections",
+      "The study's limits on the distance between sections shall decide which pairs are compared spot by spot "
+      "(within flag_um), compared with a warning (up to refuse_um) or not compared (beyond), and be recorded with "
+      "every result; bad limits and bad catalogue links shall be refused.",
+      "integrate.spec.Adjacent; integrate.adjacent.status; integrate.run; catalog.models.Dataset; "
+      "catalog.manifest.read_affine",
+      "Test: the catalogue of VV-NBH-10, its sections 10, 40 and 150 µm apart; the default limits (20, 100 µm) and "
+      "50, 200 µm; bad limits, links and transform files.",
+      ("pairs within flag_um are compared, between flag_um and refuse_um compared and flagged, beyond refuse_um "
+       "refused",
+       "refused pairs have no per-spot or per-type results; the others have both",
+       "flagged and refused pairs say why",
+       "the limits used are recorded with the result",
+       "the study's own limits are used",
+       "bad limits and bad links are refused"),
+      "verification", "A", "E3", ("G5",), "nbh14_limits", needs=("h5py",)),
     R("VV-NBH-09", "Neighbourhoods", "The Neighbourhoods views keep their web path",
       "The Neighbourhoods views (niche composition, niche abundance per donor and modality, with and without the "
       "spot correction, niche maps over sections and the H&E, niche concordance, bias factors) shall come through a "

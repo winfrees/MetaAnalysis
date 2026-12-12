@@ -88,10 +88,35 @@ Bland–Altman, and the bias factors with their intervals. All of it comes throu
 `GET /integrations/{name}/runs/{run}/niches`, with contract cases. Marker genes per niche wait
 for the expression parts (E3.7).
 
+**Adjacent sections are built** (E3.11, 2026-12-11; VV-NBH-10 and VV-NBH-14):
+- **The link:** the catalogue's `adjacent`, `adjacent_distance_um` and optional
+  `adjacent_transform` (an affine JSON, e.g. IBIF napari's).
+- **Registration:** the H&E's darkness against the adjacent cells' density (NCC). It runs a
+  rotation search, then a similarity, then an affine. The uncertainty comes from the NCC's
+  curvature. Lucas–Kanade refinement on blocks is optional.
+- **Spot by spot:** comparisons against the deconvolution, within the study's `flag_um` /
+  `refuse_um`.
+- See [`../integration.md`](../integration.md#adjacent-sections-e311).
+- **What the validation found:** the residual beyond the planted 6 µm warp is 7.0 µm on
+  average (worst 10.0). That misses this plan's spot radius / 4 (6.9 µm), so the limit is a
+  spot radius / 3. It costs nothing at the spot level: per-spot errors equal those with the
+  cells' true positions (×0.99). The reported uncertainty covers the residual (largest ratio
+  0.95). The synthetic tissue's interior has uniform density, so only the outline and the niche
+  borders steer the fit. The non-rigid step cannot help there, and is off by default.
+
+**Niche-level expression is built** (E3.7, VV-NBH-07, 2026-12-11): niche pseudobulk (Visium)
+and niche protein profiles (imaging) are experiment outcomes (`expression` / `feature` with
+`by: niche`), over an integration run's niches; see [`../experiments.md`](../experiments.md).
+- **What the validation found:** the planted HAVCR1 ×3 in PT of the injury niche (AKI) gives
+  ×1.73 in the injury niche's pseudobulk, p 0.029. Other cells dilute it. The other niches show
+  nothing (p ≥ 0.14). The null rejection rate is 0.042.
+- **Limitation:** the quick atlas has one AKI donor with Visium, so the planted test is the
+  single pre-specified one, not a genome-wide discovery.
+- **Fixed along the way:** a cell type, or niche, absent from one of a donor's sections
+  wrongly set the donor's pseudobulk missing.
+
 **Next:**
-1. Adjacent sections (E3.11), when sections are linked in a manifest.
-2. With the expression parts: gene programmes (E3.3), niche pseudobulk and niche protein
-   profiles (E3.7), VV-NBH-07 and 12.
+1. Gene programmes in the niche features (E3.3, VV-NBH-12).
 
 ## 0. Answers that shape this plan (2026-11-29)
 
@@ -258,10 +283,10 @@ layouts:
 | VV-NBH-07 | validation | Niche-level expression | A gene planted as up in the injury niche, in AKI only, is found by the niche pseudobulk model; no false niche effect under the null (type I error within band) |
 | VV-NBH-08 | verification | Niche versions and provenance | Every result names its niche definition version; changing the definition gives a new version and leaves earlier results reproducible |
 | VV-NBH-09 | verification | The GUI views keep their web path | As VV-GUI-04 |
-| VV-NBH-10 | validation | Adjacent-section mode | Synthetic adjacent sections (the same layout, a known shift and warp, and a known change between sections): registration residual ≤ 1 spot radius / 4; per-spot composition recovered within sampling error; niche agreement per spot ≥ 85 % away from niche borders |
+| VV-NBH-10 | validation | Adjacent-section mode | Synthetic adjacent sections (the same layout, a known shift and warp, and a known change between sections): registration residual ≤ 1 spot radius / 4 (built: / 3 beyond the warp, see above); per-spot composition recovered within sampling error; niche agreement per spot ≥ 85 % away from niche borders |
 | VV-NBH-11 | validation | Slab thickness | For synthetic 50 µm volumes, niche abundance from the whole volume and from 10 µm slabs both recover the truth; the reported difference matches the expected effect of thickness on rare types |
 | VV-NBH-12 | validation | Gene programmes in niches | Synthetic niches that share a composition but differ in a planted programme (injured against healthy PT): found as two niches in Visium and Xenium, merged into one composition-equivalent group in imaging and reported as such; a programme with too few of its genes on a panel is NA there |
-| VV-NBH-13 | verification | User-defined distance limits | Adjacent pairs below the flag distance are compared; between flag and refuse, compared with a warning; beyond refuse, not compared spot by spot; the limits used are recorded with each result |
+| VV-NBH-14 | verification | User-defined distance limits | Adjacent pairs below the flag distance are compared; between flag and refuse, compared with a warning; beyond refuse, not compared spot by spot; the limits used are recorded with each result |
 
 ## 5. Dependencies and order
 

@@ -73,11 +73,31 @@ class Composition(BaseModel):
     unassigned: Literal["drop", "keep"] = "drop"
 
 
+class NicheSource(BaseModel):
+    """Where an outcome's niches come from (E3.7): an integration run's niche assignment
+    (`niche_windows.csv`). Visium spots take their own niche; cells of an imaging section take
+    the niche of the nearest window centre (within 1.5 × the windows' spacing)."""
+
+    model_config = ConfigDict(extra="forbid")
+    integration: str = Field(min_length=1)
+    run: str | None = None                    # default: the integration's latest run with niches
+    modality: str | None = None               # e.g. "visium:corrected"; default: each dataset's own
+
+
 class Feature(BaseModel):
+    """An object-table column per unit × cell type (or × niche, `by: niche`, E3.7: niche
+    protein profiles)."""
     model_config = ConfigDict(extra="forbid")
     name: str                                 # an object table column, e.g. "cells: CD68 mean"
     by: str | None = "cell_type"
     types: list[str] | None = None
+    niches: NicheSource | None = None         # with by: niche
+
+    @model_validator(mode="after")
+    def _niches(self):
+        if (self.by == "niche") != (self.niches is not None):
+            raise ValueError("by: niche needs niches: {integration: ...}, and niches: needs by: niche")
+        return self
 
 
 class Expression(BaseModel):
@@ -92,6 +112,13 @@ class Expression(BaseModel):
     min_cells: int = Field(10, ge=1)          # units with fewer cells of a type are left out
     min_count: int = Field(10, ge=0)          # a gene needs this many counts in enough units
     normalize: Literal["TMM", "none"] = "TMM"   # library sizes scaled by edgeR's TMM factors
+    niches: NicheSource | None = None         # with by: niche (E3.7: niche pseudobulk; min_cells counts spots)
+
+    @model_validator(mode="after")
+    def _niches(self):
+        if (self.by == "niche") != (self.niches is not None):
+            raise ValueError("by: niche needs niches: {integration: ...}, and niches: needs by: niche")
+        return self
 
 
 class Niche(BaseModel):

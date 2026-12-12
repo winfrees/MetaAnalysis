@@ -191,9 +191,12 @@ class Experiments:
             nich, nwin, refs = [], [], {}
             acs, dacs = [], []
             expr_notes = []
+            niche_runs = {}
             for i, (kind, o) in enumerate(outcomes):
                 if units.empty:
                     continue
+                if getattr(o, "niches", None) is not None and kind in ("feature", "expression"):
+                    niche_runs[str(i)] = f"{o.niches.integration}/{aggregate.niche_run(store, o.niches)[0].name}"
                 if kind == "composition":
                     comps.append(aggregate.composition(store, units, o).assign(outcome=i))
                     dcomps.append(aggregate.composition(store, units, o, level="dataset").assign(outcome=i))
@@ -233,6 +236,8 @@ class Experiments:
                 summary[v.id]["expression_notes"] = expr_notes
             if refs:
                 summary[v.id]["niche_definitions"] = refs      # outcome -> name@version used
+            if niche_runs:
+                summary[v.id]["niche_runs"] = niche_runs       # outcome -> integration/run whose niches were used
         used_rel = sel.selected.get("source_release")
         data_releases = ({str(k): int(v) for k, v in used_rel.dropna().value_counts().sort_index().items()}
                          if used_rel is not None else {})

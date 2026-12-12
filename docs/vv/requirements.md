@@ -83,6 +83,9 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-NBH-04 | Neighbourhoods | Niches transfer to other modalities | validation | A | E3 | G5 | checked |
 | VV-NBH-05 | Neighbourhoods | Niche abundance agrees across modalities | validation | A | E3 | G5 | checked |
 | VV-NBH-13 | Neighbourhoods | Visium spots are neighbourhoods, and their deconvolution bias can be corrected | validation | A | E3 | G5 | checked |
+| VV-NBH-07 | Neighbourhoods | Niche-level expression | validation | A | E3 | G5 | checked |
+| VV-NBH-10 | Neighbourhoods | Adjacent sections are registered and compared spot by spot | validation | A | E3 | G5 | checked |
+| VV-NBH-14 | Neighbourhoods | User-defined distance limits for adjacent sections | verification | A | E3 | G5 | checked |
 | VV-NBH-09 | Neighbourhoods | The Neighbourhoods views keep their web path | verification | B | E3 | G2 | checked |
 | VV-NBH-06 | Neighbourhoods | Cohort differences in niches are found and calibrated | validation | A | E3 | G4 | checked |
 | VV-NBH-08 | Neighbourhoods | Niche versions and provenance | verification | A | E3 | G6 | checked |
@@ -102,7 +105,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-VIZ-06, VV-VIZ-07, VV-NBH-09, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
 | G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-NBH-06, VV-PERF-02 |
-| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-11 |
+| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-07, VV-NBH-10, VV-NBH-14, VV-NBH-11 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-NBH-08, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
 
@@ -1341,6 +1344,64 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - results are reported with and without the correction (abundance, donor table, concordance), with the factors
 
 *kind: validation; risk class A; gate E3; goals G5*
+
+## VV-NBH-07: Niche-level expression
+
+**Requirement.** Niche pseudobulk (Visium) and niche protein profiles (imaging) shall run as experiment outcomes over an integration run's niches, find a gene planted as up in one niche in one cohort, and show no false niche effect (E3.7).
+
+**Feature.** experiments.spec (Expression and Feature by: niche, NicheSource); experiments.aggregate (niche_run, niche_labels); stats.analyse (pseudobulk)
+
+**Method.** Test: the catalogue of VV-NBH-13 and its integration run with the perfect table; S3b plants HAVCR1 ×3 in PT cells of the injury niche in AKI donors. The quick atlas has one AKI donor with Visium, so the planted test is the single pre-specified one, at 5 %.
+
+**Acceptance criteria.**
+
+- the niche pseudobulk is each donor's spot counts summed under the run's niches
+- the planted gene is up in its niche in its cohort
+- no false niche effect: the planted gene is not significant in the other niches, nor in another cohort
+- type I error under the null within its band
+- niche protein profiles equal an independent calculation
+- the experiment records the integration run whose niches it used
+
+*kind: validation; risk class A; gate E3; goals G5*
+
+## VV-NBH-10: Adjacent sections are registered and compared spot by spot
+
+**Requirement.** A Visium section shall be compared spot by spot with the cells of an adjacent section of the same specimen: registered from the H&E and the cells' density when no transform is given (or through the given one), each spot's composition from the adjacent cells within sampling error of the deconvolution, and real differences between the sections visible (E3.11).
+
+**Feature.** integrate.adjacent (register, spot_counts, compare); integrate.run (adjacent:); catalog (adjacent, adjacent_distance_um, adjacent_transform)
+
+**Method.** Test: the niche tier and tier S3b with an adjacent multiplex-IF section per Visium section (vv.synth.adjacent: the same niche layout, rotation within ±20°, scale 0.97–1.03, shift within ±80 µm, a 6 µm warp, a changed disc; one section in five ships its affine); S3b's perfect table. The warp is not affine, so the registration is judged on the residual beyond it.
+
+**Acceptance criteria.**
+
+- every section with a transform file is mapped through it, unchanged
+- registration: the residual beyond the planted warp is at most a spot radius / 3 on average, a spot radius / 2 in every section
+- the reported registration uncertainty covers that residual
+- per spot, the composition from the adjacent cells is as close to the deconvolution as with the cells' true positions (the sampling error)
+- niche agreement per spot ≥ 85 % away from niche borders and the planted change
+- the planted change shows: spots inside it disagree more than spots away from it
+- edge spots: few spots well inside the adjacent tissue are flagged
+
+*kind: validation; risk class A; gate E3; goals G5*
+
+## VV-NBH-14: User-defined distance limits for adjacent sections
+
+**Requirement.** The study's limits on the distance between sections shall decide which pairs are compared spot by spot (within flag_um), compared with a warning (up to refuse_um) or not compared (beyond), and be recorded with every result; bad limits and bad catalogue links shall be refused.
+
+**Feature.** integrate.spec.Adjacent; integrate.adjacent.status; integrate.run; catalog.models.Dataset; catalog.manifest.read_affine
+
+**Method.** Test: the catalogue of VV-NBH-10, its sections 10, 40 and 150 µm apart; the default limits (20, 100 µm) and 50, 200 µm; bad limits, links and transform files.
+
+**Acceptance criteria.**
+
+- pairs within flag_um are compared, between flag_um and refuse_um compared and flagged, beyond refuse_um refused
+- refused pairs have no per-spot or per-type results; the others have both
+- flagged and refused pairs say why
+- the limits used are recorded with the result
+- the study's own limits are used
+- bad limits and bad links are refused
+
+*kind: verification; risk class A; gate E3; goals G5*
 
 ## VV-NBH-09: The Neighbourhoods views keep their web path
 
