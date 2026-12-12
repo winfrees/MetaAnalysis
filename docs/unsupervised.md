@@ -1,0 +1,466 @@
+# Unsupervised analysis and trajectories (E4)
+
+metaatlas can find structure in the cells themselves. It reduces and integrates the selected
+datasets, clusters the cells, checks that the integration and the clusters are sound, and fits
+trajectories between **cell states** that you define. The plan is
+[plans/unsupervised-trajectories.md](plans/unsupervised-trajectories.md); this page covers what
+is built: snRNA-seq and scRNA-seq counts (E4 step 1), and Xenium and imaging cytometry (E4.1).
+
+Embeddings, clusters and pseudotime describe cells. Cohort comparisons along them stay at the
+donor level (E4.11, to come).
+
+## Setup
+
+```bash
+pip install -e ".[unsupervised]"            # harmonypy, leidenalg, igraph
+# on Windows the extra leaves out harmonypy: version 2 has no Windows wheels and does not build with
+# MSVC. Install the pure-Python 0.0.10 by hand (pip install "harmonypy==0.0.10"); its corrections are
+# not the same numbers as version 2's, and the VV-UNS checks are run with version 2.
+# trajectories use vtea-core's Slingshot port (the one IBIF napari uses):
+pip install --no-deps "vtea-core @ git+https://github.com/winfrees/vtea-python#subdirectory=packages/vtea-core"
+```
+
+## An analysis spec
+
+```yaml
+metaatlas_analysis_version: 1
+name: kidney-states
+release: r1
+select: {cohorts: [REF, AKI, CKD], modality: [snrnaseq]}
+features: {hvg: 2000}                 # or genes: [...] for a fixed list
+reduce: {pcs: 30}
+integrate: {method: harmony, batch: [site]}
+cluster:
+  resolution: [0.2, 0.5, 1.0]
+  k: 15
+  stability: {seeds: 3, leave_donors_out: 0.2, repeats: 3}
+quality: {k: 30, dominated: 0.5, keys: [donor, dataset]}
+states:
+  PT: {labels: [PT]}
+  PT healthy: {rule: "LRP2 > 3.6", within: PT}
+  PT repaired: {rule: "PROM1 > 2.6", within: PT}
+  PT failed: {rule: "CCL2 > 3.3", within: PT}
+  EC: {labels: [Endothelial]}
+  EC resting: {rule: "PLVAP > 3.3", within: EC}
+  EC activated: {rule: "SELE > 3.9", within: EC}
+trajectories:
+  - {name: pt, scope: PT, start: PT healthy, ends: [PT repaired, PT failed]}
+  - {name: ec, scope: EC, start: EC resting, ends: [EC activated], method: dpt}
+seed: 0
+```
+
+```python
+from metaatlas.unsupervised import Analyses, load
+a = Analyses(catalog)
+ref = a.register(load("kidney-states.yaml"))    # "kidney-states@1"; the same content keeps its version
+run = a.run(ref)                                 # run["folder"]
+```
+
+`select` is the experiment selection (cohorts, modality, region, QC, `where`, datasets).
+Datasets without counts in the expression store are left out, and `run.json` lists them with the
+reason.
+
+## What a run does
+
+1. **Genes:** the genes every selected dataset measures.
+2. **Normalisation:** log1p of counts per 10,000.
+3. **Variable genes:** dispersion z-scores computed within each dataset and then averaged, so a
+   difference between datasets does not count as variation.
+4. **PCA:** the SVD of the scaled genes, with each component signed so that its largest loading
+   is positive.
+5. **Integration:** Harmony (harmonypy) on the batch keys, or `none`.
+   - **Batch keys:** `dataset`, `site`, `run`, `panel_family`, `modality`, or any column of the
+     dataset view.
+   - **Choosing keys:** a key confounded with the donor (one dataset per donor) also removes
+     donor biology, such as a cohort's shift along a trajectory. Prefer keys that vary within
+     donors or groups.
+6. **Clusters:** Leiden (RB configuration) on the kNN graph, at each resolution.
+   - **Stability:** reported for each resolution, as the ARI across Leiden seeds and with a
+     share of donors left out (graph and clusters remade).
+   - **Choice:** the chosen resolution is the lowest one within 0.02 of the most stable, unless
+     `cluster.choose` sets it.
+7. **Markers:** per cluster, the log2 fold, mean and fraction expressing.
+8. **Quality** (`quality.json`):
+   - **Batch mixing:** per batch key, iLISI and kBET's rejection rate, before and after
+     integration.
+   - **Labels kept apart:** for the cells' existing labels, cLISI and silhouette before and
+     after integration. `over_corrected` is set if the silhouette falls, or cLISI rises, by more
+     than 0.05.
+   - **Dominated clusters:** clusters with more than half their cells from one donor or dataset
+     are flagged as possible artefacts, not types.
+9. **States:** which cells belong to each state (`states.csv`).
+10. **Trajectories:** each one runs within its scope:
+    1. the scope's own variable genes, PCA and the same integration;
+    2. a diffusion map (Haghverdi et al. 2016);
+    3. k-means on the first `dcs` components;
+    4. the start cluster is the one with the largest **share** of start-state cells, and each
+       end likewise;
+    5. **Slingshot** (vtea-core) fits a lineage per end, or **diffusion pseudotime** is taken
+       from the start state's most extreme cell (`method: dpt`).
+
+    Slingshot gives a lineage to every leaf of its tree. The reported `pseudotime` averages only
+    over lineages that end in a declared end state, so a side branch nobody asked for does not
+    set the clock of the cells near it. Per-lineage pseudotime and weights are kept as well.
+
+    Use Slingshot for branching lineages. For one unbranched lineage, diffusion pseudotime is
+    the more stable choice.
+
+## Feature spaces per technology (E4.1)
+
+An analysis works in one technology's feature space. `features.space: auto` (the default) picks
+it from the selected datasets' modality. Imaging and sequencing datasets are not analysed
+together: each technology is analysed on its own, and they are related through the integrated
+deliverables (E4.8–E4.10, to come).
+
+| Space | Datasets | Features | Normalisation |
+|---|---|---|---|
+| `rna` | snRNA-seq, scRNA-seq, Visium spots (E4.7) | the genes every dataset measures; the most variable ones | log1p CP10k |
+| `xenium` | Xenium | panel genes; across v1 and 5K, the **shared genes** only; a small panel uses all its genes | `normalise: area` (the default): log1p(counts per 100 µm² of cell); or `cp10k`. `min_counts` leaves out cells with fewer transcripts |
+| `imaging` | 3D cytometry, multiplex IF, CODEX, IMC | marker intensities (`stat`, default `mean`), matched by **HGNC target**; optionally `morphology: [volume_um3]` or `area_um2` | arcsinh(x / `cofactor`), default 150 (or per marker); log for sizes. Then, per level of `scale_by` (default `site`; `none` to skip), centred on the median and divided by the spread to the 99th percentile |
+
+Notes on Xenium:
+- **Panel families:** v1 and 5K differ in probe efficiency gene by gene. Integrate with
+  `batch: [panel_family]`.
+- **Normalising by area:** this keeps a cell's total, which CP10k would remove. A cell that is
+  bigger because it is injured keeps that signal.
+
+Notes on imaging:
+- **Which markers:** the default is every marker with an HGNC target measured in every selected
+  dataset. A second channel for the same target (another clone) is averaged in. Different sites'
+  panels line up by target whatever the channel order or channel name (a channel named `KIM1`
+  with target HGNC:17866 is `HAVCR1`).
+- **Markers on some panels only:** they are left out and listed in `run.json`
+  (`features_excluded`), never imputed. To use them, narrow the selection to the datasets that
+  stain them.
+- **Pooling is assumed for now:** comparability records for markers (E4.17) will make it
+  explicit.
+- **Why a quantile scale:** a staining or site gain multiplies the signal but not the
+  background. Centring alone leaves it; scaling the median-to-99th-percentile spread removes it.
+- **Choosing `scale_by`:** scaling per site rather than per dataset keeps donor biology, since
+  each dataset is one donor. `run` (staining run) can be integrated with Harmony on top.
+- **Clustering:** imaging can also use vtea-core's `cluster.method`:
+  - `kmeans` or `gmm` with `n: [k, …]`;
+  - `auto`, k-means with k chosen by BIC over `n: [k_min, k_max]`.
+
+  Stability is computed the same way as for Leiden (other seeds, donors left out). Centroid
+  methods suit the identity markers (`features.markers`). On every feature, PT's spread along its
+  programmes makes k-means split PT while merging small types (ARI 0.66 on S5, against 1.0 for
+  Leiden). On S5, BIC chose too many clusters.
+
+**Trajectories** may name their own features (`trajectories[].features`): genes or markers, used
+instead of the scope's variable genes. This is useful when most features do not vary within a
+type (imaging), or counts are sparse (Xenium).
+
+**In the GUI:** `gene:<marker>` colours an imaging run by arcsinh(intensity / cofactor) from the
+object tables.
+
+**Not yet for imaging:** the `along_pseudotime` outcome reads counts, so it covers RNA and Xenium
+only. `progression` and `clusters` work for every space.
+
+## Spatial domains (E4.7)
+
+A `domains:` block gives each Visium spot (or any dataset whose object table has positions)
+probabilities of belonging to each of `n` spatial domains:
+
+```yaml
+select: {cohorts: [REF, AKI, CKD], modality: [visium]}
+features: {hvg: 500}
+reduce: {pcs: 20, scale: false}     # keep the log scale for spots (below)
+integrate: {method: none}
+cluster: {resolution: [0.3]}
+domains:
+  n: 4               # domains (2–50)
+  smoothing: 3.0     # the neighbour prior's strength β; 0 turns it off
+  dims: 10           # the embedding's first dims
+  radius_um: 150     # neighbours: spots of the same section within this (Visium: the six nearest)
+  depth: regress     # or none
+```
+
+**The model.** Each domain is a Gaussian, with a diagonal variance, over the spots' first `dims`
+dimensions of the run's embedding. The neighbour prior is a Potts model fitted by mean field:
+
+    q_ik ∝ π_k · N(y_i | μ_k, σ²_k + t / depth_i) · exp(β · mean over neighbours j of q_jk)
+
+This is the hidden Potts model of HMRF-EM (Zhang et al. 2001). BayesSpace (Zhao et al. 2021) fits
+the same prior by MCMC. Taking the mean over neighbours makes β mean the same at a section's edge
+as inside it.
+
+Three choices make it work on spots. Each was needed on S5:
+- **Depth.** A spot's total counts would otherwise take the first principal component and a
+  domain of their own. `depth: regress` removes log(1 + total counts) from the embedding.
+  The variance then gains a technical term t / depth, with t estimated per dimension. A shallow
+  spot's transcriptome therefore counts for less and its neighbours for more, which is the
+  point of smoothing.
+- **No z-scores (`reduce.scale: false`).** A spot is a sum of about 7 cells, so composition
+  noise is large. Z-scored sparse genes weigh as much as the well-expressed genes that tell
+  compositions apart. Spots that, by chance, hold PT cells only then become a domain of their
+  own.
+- **Diagonal, not full, covariances.** A full covariance per domain lets the chance-pure spots
+  claim a domain (on S5, ARI fell from 0.78 to 0.27, even when starting from the truth).
+
+**Outputs:**
+- **`domains.parquet`:** per spot, the dataset, row, donor, position, the most likely domain
+  `domain`, its probability `p_max`, and `p_0 … p_{n-1}`. Domains are numbered by size, 0 the
+  largest.
+- **`domains.json`:** the fit: weights, means, variances, the technical variance,
+  log-likelihood, iterations and convergence, mean neighbours, and spots without neighbours.
+- **`cells.parquet`** gains `domain`. `total_counts` is kept for every RNA run.
+
+**Reading the probabilities.** Inside a region they can be taken at face value (S5: 98 % of the
+spots given ≥ 95 % are right). A spot that straddles a boundary holds two regions' cells, while
+the model gives it one domain. Its middling probabilities are therefore overconfident (S5: spots
+given 0.6–0.7 are right 43 % of the time). The expected calibration error over all spots is
+0.055.
+
+**Comparing cohorts.** The `clusters` outcome with `of: domains` counts each unit's expected
+spots per domain: the sum of its spots' probabilities, so an uncertain spot counts towards each
+domain by its probability. These are compared with the composition models like cluster counts.
+Rows are named `domain k`, and the counts are not whole numbers (noted).
+
+## Spatial gradients and states in spots (E4.7b)
+
+**Gradients.** Name a gradient between two domains, by their numbers in a run of the same spec
+(domains are numbered by size, and a rerun with the same spec and seed numbers them the same):
+
+```yaml
+domains:
+  n: 4
+  gradients:
+    - {start: 0, end: 3, name: injury}    # e.g. cortex → the injured region
+```
+
+Each spot is placed on the axis from the start domain's mean to the end domain's mean, in the
+same depth-corrected space the domains use: 0 at the start's mean, 1 at the end's. The value is
+then averaged with its neighbours' mean `steps` times (default 2), half its own value and half
+theirs. `domains.parquet` gains `gradient:<name>`, and `domains.json` records each gradient's
+domains, steps and the distance between the means. Values outside 0–1 are kept.
+
+It is a **gradient of mixtures**: how far a spot's transcriptome has moved from one region
+towards another. It is not a trajectory of cells. On S5, the cortex → injury gradient follows
+the planted mean PT pseudotime of each spot's cells with r = 0.85, and r = 0.84 on the
+low-depth spots. Diffusion pseudotime over the spots did much worse (ρ 0.31), because spot
+noise dominates its graph.
+
+**States in spots.** A cell-resolved trajectory reaches Visium through the deconvolution
+reference (docs/deconvolution.md, "Trajectory states"). The reference's `states` block splits
+one type, such as PT, into pseudotime bins, and splits each bin past the branch by lineage.
+Deconvolution then estimates each spot's fraction of each state, and
+`deconvolution.spot_states` gives, per spot:
+- the type's share;
+- each state's share of the type;
+- the spot's **mean pseudotime**.
+
+On S5, with PT in 4 bins split past 0.5:
+- spot mean pseudotime against the planted one: r = 0.89;
+- the failed lineage's share of PT over 150 µm neighbourhoods: r = 0.90 (single spots: 0.65);
+- the repaired lineage, in only 67 spots: r = 0.63 over neighbourhoods.
+
+Read states over neighbourhoods or regions: a spot holds about three PT cells.
+
+## An atlas RNA reference and label transfer (E4.8)
+
+snRNA-seq, scRNA-seq and Xenium can be analysed together: the `rna` space takes the genes
+every selected dataset measures. Give the technologies as batch keys. A dataset without a key
+gets the level `(none)`: snRNA-seq has no panel family, so `panel_family` separates snRNA-seq,
+Xenium v1 and Xenium 5K.
+
+A `transfer:` block labels the query cells, such as Xenium, from labelled reference cells:
+
+```yaml
+select: {cohorts: [REF, AKI, CKD], modality: [snrnaseq, xenium]}
+features: {hvg: 500}
+integrate: {method: harmony, batch: [panel_family, site]}
+cluster: {resolution: [0.2]}
+transfer:
+  reference: {modality: [snrnaseq]}     # or datasets: [...]
+  query: {modality: [xenium]}
+  k: 15
+  min_confidence: 0.5
+  min_support: 0.1
+  exclude_labels: []                    # reference labels to leave out
+```
+
+**How a cell is labelled.** Its k nearest labelled reference cells in the integrated embedding
+vote, each weighted by 1 / distance. The winning label's share of the vote is the
+**confidence**. Below `min_confidence` the cell stays unlabelled (`low confidence`).
+
+**Novel cells.** kNN always finds neighbours, so a cell of a type the reference lacks would
+otherwise get a confident wrong label. The run's joint clusters, at the chosen resolution, are
+used instead. A cluster's **reference support** is its share of labelled reference cells,
+relative to that share over the whole run. Query cells in clusters with support below
+`min_support` are `novel` and stay unlabelled.
+
+A distance score (`distance_z`) is reported beside it but not used: on S5 it found a held-out
+type at 10 embedding dimensions and missed it at 30 and at 5.
+
+**Outputs.**
+- `transfer.parquet`, per query cell:
+  - `label`, `best`, `confidence`, `support`, `distance_z` and `status`;
+  - each label's probability (`p:<label>`);
+  - the cell's own label, if it has one (`own_label`).
+- `transfer.json`:
+  - the settings and the reference labels;
+  - the counts per status and per label;
+  - each cluster's support;
+  - the query's own labels against the transferred ones, as a cross-tabulation, not as truth;
+  - the reference labelled from itself, leaving one donor out at a time: accuracy, recall per
+    label and calibration error. This is what to expect where the query resembles the
+    reference.
+- `cells.parquet` gains `transferred`.
+
+Transferred labels are in the reference's vocabulary. S5's snRNA-seq calls myofibroblasts
+fibroblasts, so its Xenium myofibroblasts are labelled fibroblasts too.
+
+## Cell states
+
+A state is one of:
+- `labels`: the cells' labels;
+- `clusters`: clusters of the run, with `resolution` (the chosen one if left out);
+- `rule`: a marker rule over the space's values, `"LRP2 > 4 and HAVCR1 < 3"`. These are log CP10k
+  (RNA), log counts per 100 µm² (Xenium), or scaled arcsinh intensities (imaging; 1 is a site's
+  99th percentile).
+
+Any of them can be restricted with `within: <state>`. States are written inline or registered as
+versioned records (`StateRegistry.of(catalog).register(CellState(...))`) and named
+`name@version`. Hierarchy nodes as states come with E4.16.
+
+## The run folder
+
+`<store>/analyses/<name>/runs/<run_id>/`:
+
+| File | Contents |
+|---|---|
+| `analysis.yaml` | the spec |
+| `cells.parquet` | per cell: dataset, row, donor, cohort, label, batch keys, a cluster per resolution, the chosen `cluster` |
+| `embedding.npz` | `pca`, `integrated`, the loadings, variance explained and genes |
+| `markers.csv` | markers per cluster |
+| `states.csv` | one column per state |
+| `quality.json` | per-resolution stability, mixing, label conservation, flags |
+| `trajectory_<name>.parquet` / `.json` | pseudotime (0–1), lineage, per-lineage pseudotime and weights; the tree and settings |
+| `run.json` | spec hash and version, release, datasets with their object tables' hashes, software versions, seed, timings |
+
+The same spec, release and seed give identical results (VV-UNS-01).
+
+## Comparing cohorts (E4.11)
+
+Experiments take three outcomes that read an analysis run:
+
+```yaml
+design:
+  outcomes:
+    - progression: {analysis: kidney-states@1, trajectory: pt}       # run: <run_id>, default the latest
+    - clusters: {analysis: kidney-states@1}                          # resolution: default the chosen one
+    - along_pseudotime: {analysis: kidney-states@1, trajectory: pt, lineage: PT repaired, bins: 5}
+  contrasts: [[AKI, REF], [CKD, REF]]
+```
+
+### progression
+
+For each unit (donor by default), the outcome gives:
+- `mean pseudotime`: the mean over its cells in the trajectory;
+- `share <end state>`: for a branching Slingshot trajectory, among its cells clearly on one
+  declared lineage (past the trunk), the share on each lineage.
+
+Each measure is compared between groups with an OLS fit on the unit values, never on pooled
+cells. The experiment writes `progression.csv` (per unit) and `progression_cells.csv`.
+
+### clusters
+
+The outcome counts each unit's cells per cluster. It is compared with the composition models,
+like cell types, and written to `clusters.csv`. With `of: domains`, it counts a run's spatial
+domains instead: each unit's expected spots per domain (see Spatial domains).
+
+### along_pseudotime
+
+The outcome tests whether a gene changes along the trajectory differently between cohorts (a
+cohort × pseudotime interaction), with the donor as the unit:
+1. **Cells:** the trajectory's cells, or with `lineage: <end state>` those on that lineage (weight
+   ≥ 0.5, trunk included, pseudotime along it).
+2. **Bins:** the cells are binned by pseudotime (`bins`, default 5). Per unit and bin, a
+   pseudobulk of `genes` (default: every measured gene) and of the whole library.
+3. **Slope per unit:** log2 CPM, minus the mean over units of the same bin. Taking out the
+   shared curve means units placed differently along pseudotime do not differ for a gene whose
+   curve is not a line. The slope over the bins' centres is weighted by cells. Bins with fewer
+   than `min_cells` cells are left out, and a unit needs `min_bins` bins.
+4. **Test:** the slopes are compared between groups with an OLS fit, gene by gene, then
+   corrected for multiple testing.
+
+The experiment writes `along_pseudotime.csv` (unit × bin × gene).
+
+### Provenance
+
+The run's `run.json` names the analysis run each outcome used (`analysis_runs`).
+
+## In the GUI (E4.12)
+
+The **Analyses** section opens a run and has three tabs:
+- **Embedding:** the first two integrated (Harmony) or PCA dimensions, coloured by cluster, a
+  resolution's clusters, label, donor, cohort, dataset, a state, a trajectory's pseudotime, or a
+  gene (log1p CP10k). Above 50,000 cells, the cells are binned.
+- **Clusters:**
+  - the quality summary;
+  - stability per resolution, where clicking a resolution recolours the embedding by its
+    clusters;
+  - markers per cluster;
+  - cluster sizes, with the clusters flagged as one donor's or dataset's.
+- **Lineages:** each donor's mean pseudotime by cohort, and a gene along pseudotime (one line per
+  cohort over one point per donor and bin). Clicking a donor opens it in the Atlas.
+
+The demo store (`metaatlas-vv demo`) includes S5 and an analysis run of it, `kidney-states`.
+Endpoints and plot specifications: `gui/web/analyses.md` (VV-UNS-11).
+
+## Verification (tier S5)
+
+`vv.synth.trajectories.add` gives every donor an snRNA-seq dataset of 700 nuclei in the quick
+suite (1,500 in full). It plants:
+- **a branching PT lineage:** healthy → injured → repaired or failed;
+- **a linear endothelial lineage:** resting → activated;
+- **cohort shifts along both lineages;**
+- **a cohort × pseudotime interaction:** SPP1 rises along PT in AKI donors only;
+- **myofibroblasts:** a sub-type labelled Fibroblast;
+- **a stressed-nuclei artefact** in one donor;
+- **gene-wise site and dataset batch effects.**
+
+`add(batch=False)` writes the same nuclei without the batch effects, as a control.
+
+`add(technologies=("xenium", "imaging"))` measures the same donors' positions again (E4.1):
+- **Xenium:** a section per donor, alternately on a v1-sized panel (121 genes) and a 5K-sized one
+  (300 genes). Counts scale with cell area, and each panel family has its own probe efficiency
+  per gene.
+- **3D cytometry:** a dataset per donor, with 18 markers plus cell volume (PT cells swell with
+  injury). Each site has its own panel: channel order, reagents, a CD3 clone, KIM-1 under its
+  alias, and a gain per marker. Each staining run adds its own gain. SOX9 is on one site's panel
+  only.
+
+`add(technologies=("visium",))` adds a Visium section per donor (E4.7), Space Ranger outs over a
+1.3 mm field in the quick suite (2 mm in full). It plants:
+- **four regions:** cortex; glomeruli as disks; an injured region whose radius grows with the
+  donor's injury; a fibrotic band whose width grows with the donor's failed repair (`VISIUM_DOMAINS`
+  gives each region's cell-type composition);
+- **about 7 cells per spot:** a spot's counts are the sum of its cells' profiles;
+- **an injury gradient:** PT injury and endothelial activation fall over one injured-region radius
+  from its centre;
+- **noisy spots:** 15 % of the spots at a tenth of the depth.
+
+The truth per spot (`truth/s5/<dataset>.spots.csv`): the region at its centre, cells per type and
+per PT state, the PT cells' mean position, the distance from the injured centre, and whether it
+is noisy.
+
+| Requirement | Result on the quick suite |
+|---|---|
+| VV-UNS-01 | PCA equals NumPy's SVD, Harmony equals harmonypy, Leiden equals leidenalg, and a rerun is identical |
+| VV-UNS-02 | Harmony brings the site mixing to the control's level and keeps the types apart. An integration that merges PT and endothelium is flagged |
+| VV-UNS-03 | Clusters recover the planted populations, myofibroblasts included: snRNA-seq ARI 1.00. Xenium ARI: 5K 1.00, v1 0.98, both panels on shared genes 0.98. 3D cytometry ARI: Leiden 1.00, k-means on the identity markers 1.00. SOX9 is left out and listed |
+| VV-UNS-04 | The artefact is one cluster, flagged as one donor's. The chosen resolution is stable across seeds and with donors left out |
+| VV-UNS-05 | snRNA-seq: PT pseudotime ρ 0.98 with the planted position, branches 99.6 % right past the branch point, endothelial ρ 0.92. Xenium: PT ρ 0.91, branches 94 %, endothelial ρ 0.83. 3D cytometry: PT ρ 0.96, branches 99 %, endothelial ρ 0.91. The limit is 0.8 for Xenium and imaging |
+| VV-UNS-08 | Domains on S5's Visium sections: ARI 0.78 against the planted regions (91 % of spots right), each region its own domain, the same as the fit started from the truth. Smoothing raises ARI from 0.53 to 0.78 (noisy spots: 0.59 to 0.71); smoothing 0 is the plain mixture. Expected calibration error 0.055; 98 % of confident spots inside regions are right. Per-donor shares follow the planted ones (r 0.93–0.94). The experiment's counts are the probabilities' sums, and the injured domain's AKI excess is found (propeller q 5 × 10⁻⁵). The cortex → injury gradient follows the spots' planted PT pseudotime (r 0.85; noisy spots 0.84). Against a reference with PT's trajectory states, each spot's mean pseudotime follows the planted one (r 0.89), and the failed lineage's share over neighbourhoods follows it too (r 0.90) |
+| VV-UNS-15 | snRNA-seq and Xenium (v1 and 5K) in one embedding on 121 shared genes: 99.9 % of the labelled Xenium cells are right (v1 99.8 %, 5K 99.9 %), with 100.0 % labelled. Calibration error 0.0015; the reference's leave-one-donor-out accuracy 99.7 %. With podocytes left out of the reference, 99.1 % of the Xenium podocytes are flagged novel and no other cell is |
+| VV-UNS-11 | The Analyses views come through declared endpoints with contract cases and valid plot specifications. They show the run unchanged: positions, clusters, LRP2 against an independent log1p CP10k, and progression and cohort lines exactly |
+| VV-UNS-06 | Per-donor progression follows the planted donor positions, and the planted AKI and CKD shifts are detected. The donor-level test holds its level under permuted cohorts; a test pooling cells does not. Along pseudotime, the planted SPP1 × AKI interaction is found (q ≈ 0.002), 7.6 % of the other gene tests reach p < 0.05, and the slope test holds its level under permutation (4.8 %) |
+
+**Still to come:**
+- R fixtures (Harmony, Slingshot);
+- `along_pseudotime` with imaging intensities;
+- the GUI's remaining views: UMAP for display, the correspondence view, tissue maps of domains, gradients and states, and transferred labels;
+- clusters of a joint analysis as a deconvolution reference's types (the rest of E4.8);
+- the other integrated deliverables (E4.9, E4.10).

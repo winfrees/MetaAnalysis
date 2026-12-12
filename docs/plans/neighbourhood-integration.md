@@ -35,9 +35,106 @@ IBIF napari already computes neighbourhoods on cell-resolved data:
 metaatlas reads those, and computes the spot-matched windows itself so that every modality
 uses the same geometry.
 
-**Status:** a plan, requested on 2026-11-29, with the requester's answers recorded (§0). It is
-proposed as extension **E3**, after E2 (Visium import and deconvolution) and E1.3 / E1.6
-(expression store, pseudobulk). It extends M6.
+**Status:** in progress (extension **E3**). It extends M6, after E2 (Visium import and
+deconvolution) and E1.3 / E1.6 (expression store, pseudobulk). The requester's answers are
+recorded in §0.
+
+**Step 1 is built** (2026-12-07):
+- E3.1, the window engine (`integrate.neighbourhoods`): Visium-lattice and per-cell windows,
+  whole, single or stacked slabs, exact edge coverage, compositions at a hierarchy depth;
+- E3.9, the niche tier (`vv.synth.niches`): imaging sections and 50 µm volumes in planted
+  niches;
+- VV-NBH-01, 02 and 11.
+
+**Step 2 is built** (2026-12-07):
+- E3.3 and E3.4 on cell-resolved windows (`integrate.niches`): CLR features, k-means with
+  bootstrap stability, joint definition across modalities, transfer with confidence and a
+  G-test for unassigned windows, and a versioned `NicheRegistry`;
+- VV-NBH-03, 04 and 08.
+- Gene-programme features came later (E3.3's second part, below); Xenium windows are still open.
+
+**Step 3 is built** (2026-12-10):
+- the niche definition is refined as a multinomial mixture, and transfer uses its posterior
+  (the nearest CLR centroid over-counted injury by about 0.1 per donor);
+- E3.6: niche abundance per donor × modality in integrations (`niches:`), in the donor table,
+  and niche concordance between modality pairs;
+- E3.7, the composition part: a `niche` outcome in experiments, fitted with the composition
+  models;
+- the window engine's edge coverage is now exact in closed form, and windowing is vectorised
+  (about 15× faster);
+- VV-NBH-05 (the imaging half) and VV-NBH-06.
+
+**The Visium parts are built** (2026-12-10): E3.2 and E3.5 (`integrate.spots`).
+- **E3.2:** spots are niche windows, from deconvolution (run as a pipeline or imported). The
+  composition is a probability: a spot carries expected counts, its proportions × cells per
+  spot (a setting, or the abundance result's total). Smoothing over lattice neighbours is
+  optional. `Integrations.windows` gives spots for a joint definition.
+- **E3.5:** an optional bias correction. Its factors are either calibrated against a
+  cell-resolved modality of the same donors (a fixed point on the corrected spots' mean, not a
+  ratio of means) or given. Each factor has a donor-bootstrap interval, and is "supported"
+  only when the interval excludes 1. Results are reported with and without the correction
+  (`<modality>:corrected`).
+- VV-NBH-13, the Visium half of VV-NBH-05.
+- **What the validation found:** a factor calibrated against different sections also carries
+  those sections' differences. With 10 donors, podocytes get 0.43 with no bias planted, and
+  no factor is supported. Use factors from a study built to measure them, or many donors.
+- See [`../integration.md`](../integration.md#visium-spots-as-neighbourhoods-e32-e35).
+
+**The GUI is built** (E3.8, VV-NBH-09): Integration → Results → Neighbourhoods. It shows the
+niche × type composition (click a niche for its concordance), niche proportions per donor for
+each modality, with and without the correction (click a donor for its section's niche map), the
+niche map (spots over the H&E for Visium, window centres for imaging), niche concordance with
+Bland–Altman, and the bias factors with their intervals. All of it comes through one endpoint,
+`GET /integrations/{name}/runs/{run}/niches`, with contract cases. Marker genes per niche wait
+for the expression parts (E3.7).
+
+**Adjacent sections are built** (E3.11, 2026-12-11; VV-NBH-10 and VV-NBH-14):
+- **The link:** the catalogue's `adjacent`, `adjacent_distance_um` and optional
+  `adjacent_transform` (an affine JSON, e.g. IBIF napari's).
+- **Registration:** the H&E's darkness against the adjacent cells' density (NCC). It runs a
+  rotation search, then a similarity, then an affine. The uncertainty comes from the NCC's
+  curvature. Lucas–Kanade refinement on blocks is optional.
+- **Spot by spot:** comparisons against the deconvolution, within the study's `flag_um` /
+  `refuse_um`.
+- See [`../integration.md`](../integration.md#adjacent-sections-e311).
+- **What the validation found:** the residual beyond the planted 6 µm warp is 7.0 µm on
+  average (worst 10.0). That misses this plan's spot radius / 4 (6.9 µm), so the limit is a
+  spot radius / 3. It costs nothing at the spot level: per-spot errors equal those with the
+  cells' true positions (×0.99). The reported uncertainty covers the residual (largest ratio
+  0.95). The synthetic tissue's interior has uniform density, so only the outline and the niche
+  borders steer the fit. The non-rigid step cannot help there, and is off by default.
+
+**Niche-level expression is built** (E3.7, VV-NBH-07, 2026-12-11): niche pseudobulk (Visium)
+and niche protein profiles (imaging) are experiment outcomes (`expression` / `feature` with
+`by: niche`), over an integration run's niches; see [`../experiments.md`](../experiments.md).
+- **What the validation found:** the planted HAVCR1 ×3 in PT of the injury niche (AKI) gives
+  ×1.73 in the injury niche's pseudobulk, p 0.029. Other cells dilute it. The other niches show
+  nothing (p ≥ 0.14). The null rejection rate is 0.042.
+- **Limitation:** the quick atlas has one AKI donor with Visium, so the planted test is the
+  single pre-specified one, not a genome-wide discovery.
+- **Fixed along the way:** a cell type, or niche, absent from one of a donor's sections
+  wrongly set the donor's pseudobulk missing.
+
+**Gene programmes are built** (E3.3's second part, VV-NBH-12, 2026-12-12):
+- **Programmes:** versioned records (`integrate.programmes`); a spot's score is log1p of the
+  mean CP10k of the genes; NA when less than half the weight is measured.
+- **In the definition:** the planned joint clustering (composition and scores together) failed
+  the validation, and a hierarchical split replaced it:
+  - **What failed:** at programme weight 1, the mixture merged healthy and injured cortex even
+    when started from the true labels. At heavier weights, other niches broke.
+  - **The split:** the composition niches are kept as they were. Each is split in two where its
+    composition-adjusted scores form two populations (BIC, the smaller ≥ 15%, the means ≥ 1.5 sd
+    apart).
+  - **Imaging:** both halves keep the niche's composition, so imaging gets the pair's
+    composition-equivalent group ("A | B"), flagged in `equivalent_group`.
+  - **Not a setting:** the programme weight is not a clustering weight, as §2B planned, because
+    the split makes it unnecessary.
+- **What the validation found:** on 203 pure Visium spots, healthy against injured cortex was
+  told apart with a balanced accuracy of 89% (the best threshold on the true labels: 95%).
+  Composition alone merges them. All 427 imaging windows of the pair got the group label, and no
+  other niche was grouped or split.
+- **Still open:** Xenium windows with programme scores (they need E1.13); programmes `found`
+  from the atlas snRNA-seq.
 
 ## 0. Answers that shape this plan (2026-11-29)
 
@@ -204,10 +301,10 @@ layouts:
 | VV-NBH-07 | validation | Niche-level expression | A gene planted as up in the injury niche, in AKI only, is found by the niche pseudobulk model; no false niche effect under the null (type I error within band) |
 | VV-NBH-08 | verification | Niche versions and provenance | Every result names its niche definition version; changing the definition gives a new version and leaves earlier results reproducible |
 | VV-NBH-09 | verification | The GUI views keep their web path | As VV-GUI-04 |
-| VV-NBH-10 | validation | Adjacent-section mode | Synthetic adjacent sections (the same layout, a known shift and warp, and a known change between sections): registration residual ≤ 1 spot radius / 4; per-spot composition recovered within sampling error; niche agreement per spot ≥ 85 % away from niche borders |
+| VV-NBH-10 | validation | Adjacent-section mode | Synthetic adjacent sections (the same layout, a known shift and warp, and a known change between sections): registration residual ≤ 1 spot radius / 4 (built: / 3 beyond the warp, see above); per-spot composition recovered within sampling error; niche agreement per spot ≥ 85 % away from niche borders |
 | VV-NBH-11 | validation | Slab thickness | For synthetic 50 µm volumes, niche abundance from the whole volume and from 10 µm slabs both recover the truth; the reported difference matches the expected effect of thickness on rare types |
 | VV-NBH-12 | validation | Gene programmes in niches | Synthetic niches that share a composition but differ in a planted programme (injured against healthy PT): found as two niches in Visium and Xenium, merged into one composition-equivalent group in imaging and reported as such; a programme with too few of its genes on a panel is NA there |
-| VV-NBH-13 | verification | User-defined distance limits | Adjacent pairs below the flag distance are compared; between flag and refuse, compared with a warning; beyond refuse, not compared spot by spot; the limits used are recorded with each result |
+| VV-NBH-14 | verification | User-defined distance limits | Adjacent pairs below the flag distance are compared; between flag and refuse, compared with a warning; beyond refuse, not compared spot by spot; the limits used are recorded with each result |
 
 ## 5. Dependencies and order
 

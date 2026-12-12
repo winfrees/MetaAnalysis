@@ -176,6 +176,417 @@ genes **every** RNA dataset measures, so v1 and 5K sections are on one scale.
 This is an association across donors: RNA and protein come from different sections and cells.
 A per-cell comparison needs a stain registered to the Xenium cells (E1.12).
 
+## Visium (E2.5)
+
+A spot modality takes its cell types from a stored deconvolution result:
+
+```yaml
+modalities: {imaging: [3d-cytometry, multiplex-if], visium: [visium]}
+deconvolution:
+  visium: {result: rctd@atlas-snrna@1, weight: spots}   # or weight: total (abundance results)
+```
+
+- **Counts:** a donor's count of a node is the sum of its spots' proportions, in
+  spot-equivalents.
+- **Proportions:** a donor's proportion is the mean over its spots.
+- **Unmapped columns** are listed in `labels.csv` and left out.
+- **Missing results:** a dataset without the result is not used, with the reason.
+
+Importing results, mappings and the checks are in [visium.md](visium.md).
+
+## Neighbourhoods: windows (E3, step 1)
+
+The niche analyses of E3 (`docs/plans/neighbourhood-integration.md`) describe every modality
+by spot-sized **windows**. Step 1 is the window engine, `metaatlas.integrate.neighbourhoods`:
+
+```python
+from metaatlas.integrate import neighbourhoods as nb
+cells = nb.dataset_cells(object_table)                    # or (hierarchy, mappings) and a depth
+w, members = nb.windows(cells, nb.WindowSpec(), z_extent=(0, 50))
+composition = nb.fractions(w)
+```
+
+**`WindowSpec`:**
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `diameter_um` | 55 | Visium's spot |
+| `spacing_um` | 100 | the hexagonal lattice's spacing (Visium's) |
+| `layout` | `lattice` | or `cells`: one window around each cell |
+| `slab` | `whole` | 3D: the whole volume; `single`: one slab of `slab_um`, centred; `stack`: consecutive slabs |
+| `slab_um` | 10 | a Visium-matched section |
+| `edge` | `drop` | windows covered less than `min_covered` (0.5) are dropped; `keep` keeps them with their covered fraction |
+
+**What each window has:** its position, slab and thickness, covered fraction, number of cells,
+and a count per type. A cell is in a window if its x, y distance is at most the radius and, in
+3D, its z is in `[z_lo, z_hi)`. `members` lists each window's cells, for drill-down.
+
+**Thickness matters.** A 50 µm cylinder holds about five times the cells of a 10 µm one, so it
+finds rare types more often. VV-NBH-11 checks this against the expected effect. The thickness
+is recorded with every window.
+
+## Niche types (E3, step 2)
+
+`metaatlas.integrate.niches` defines niche types from window compositions, transfers them to
+other datasets, and keeps them as versioned records:
+
+```python
+from metaatlas.integrate import niches as N
+d, train = N.define({"multiplex-if": w2d, "3d-cytometry": w3d}, types, name="kidney-niches")
+d = d.rename(["cortex", "glomerular", "injury", "fibrotic"])
+ref = N.NicheRegistry(store / "niches").register(d).ref        # "kidney-niches@1"
+labels = N.assign(d, other_windows, "multiplex-if")           # niche, confidence, fit_p, definition
+```
+
+- **Features:** the centred log-ratio of each window's counts (pseudocount 0.5); Hellinger is
+  available.
+- **Clustering:** k-means (k-means++, fixed seed). For each k, the stability is the mean ARI
+  between bootstrap clusterings. The suggested k is the largest with stability ≥ 0.8; the
+  stability of every k is kept, and the curator can give k.
+- **The mixture** (`refine="em"`, the default): the k-means niches are refined as a multinomial
+  mixture, each niche a composition and a weight. A window's counts are scored as cells drawn
+  from a niche, so a 6-cell and a 20-cell window are weighed correctly. Without it, the nearest
+  CLR centroid moved about 0.1 of each donor's windows from healthy cortex to injury: one
+  macrophage makes a small healthy window look injured in CLR space.
+- **Several modalities** are defined jointly: each modality's features are centred on its own
+  mean, and each niche records its share of windows from each modality.
+- **Transfer:** the most probable niche under the mixture, with its posterior probability as
+  the confidence (`rule="centroid"`: the nearest centroid, confidence 1 − d₁/d₂). A window whose
+  counts fail a G-test against the niche's composition (p < 0.001) is **unassigned**, not
+  forced into a niche.
+- **Records:** the same content registers as the same version; new content under a name gets
+  the next. Every assignment cites `name@version`.
+
+**Validation** (VV-NBH-03, 04, 08), judged against a multinomial classifier that knows the
+planted compositions (the best any method can do on windows of a few cells), on the same
+windows:
+
+| Measure | metaatlas | The ceiling |
+|---|---|---|
+| k chosen | 4 (planted 4) | |
+| ARI, 2D sections (windows of ≥ 5 cells) | 0.89 | 0.90 |
+| ARI, joint definition, on the 3D volumes | 0.95 | 0.95 |
+| Transfer accuracy, 2D definition on the 3D volumes | 97.7% | 97.9% |
+| Ordinary windows left unassigned | 0.7% | |
+
+Before the mixture (k-means and the nearest centroid alone) these were 0.72, 0.81 and 90.9%.
+
+## Niche abundance (E3, step 3)
+
+**In an integration** (E3.6), `niches:` assigns a registered definition's niches to each used
+dataset's windows, with cells typed by the run's hierarchy and mappings:
+
+```yaml
+niches:
+  definition: kidney-niches@2       # name@version; a name alone is the latest
+  modalities: [if2d, cyto3d]        # default: every modality
+  depth: 2                          # atlas types at this depth (default: the table's)
+  window: {diameter_um: 55, slab: whole}
+  pairs: [[if2d, cyto3d]]           # concordance pairs (default: concordance.pairs)
+```
+
+The run writes:
+- `niche_windows.csv`: each window's dataset, donor, modality, position, cells, niche,
+  confidence and definition;
+- `niches.csv`: per donor × modality × niche, the windows, the total of assigned windows, the
+  proportion, the unassigned windows, the cells, and the niche's mean composition there (a
+  donor without windows in a modality is NA, never 0);
+- columns `<modality>:niche:<niche>:windows` and `:proportion` in the donor table;
+- `niche_concordance.csv`: Lin's CCC, Bland–Altman and Pearson's r per niche, as for cell types.
+
+`run.json` records the definition (`name@version`), the window settings, depth and rule.
+
+**In an experiment** (E3.7), a `niche` outcome counts each unit's windows per niche and compares
+them with the composition models (propeller by default):
+
+```yaml
+outcomes:
+  - niche: {definition: kidney-niches@2, level: cell_type, window: {}, niches: [injury, fibrotic]}
+```
+
+Every result row cites the definition, and `run.json` records it per outcome. The windows are in
+`niche_windows.csv` of the variant.
+
+**Validation** (VV-NBH-05, 06):
+
+| Measure | metaatlas | The ceiling |
+|---|---|---|
+| Mean absolute error of a donor's niche proportion (worst niche and modality) | 0.054 | 0.062 |
+| Mean error beyond the windows' own (worst) | +0.017 | ≤ 0.03 |
+| Power for the planted ×1.5 injury niche in AKI (30 donors per group, 1 mm sections) | 0.51 | 0.49 (the cells' true niches) |
+| Type I error at α = 0.05, without an effect | 0.062 | [0.003, 0.097] |
+
+- **The ceiling for abundance** is the oracle labelling of the same windows. Windows sample area
+  on a lattice and straddle niche borders, so even the oracle's proportions are a little off
+  (up to 0.04 on average for healthy cortex in 2D).
+- **Concordance:** 2D sections and 3D volumes are different layouts of the same donor
+  proportions, with no bias between them, and none is found. Their CCC is low (0.04–0.45),
+  as it is for the planted layouts themselves (0.17–0.52): a 1 mm field holds only about 25
+  niche patches, so one section says little about a donor.
+- **Power** is limited by the same thing. The windows lose no power against the cells' true
+  niches.
+
+Niche pseudobulk and niche protein profiles (E3.7's feature outcomes) are `by: niche`
+expression and feature outcomes; see [experiments.md](experiments.md).
+
+### Gene programmes in niches (E3.3)
+
+A **programme** is a gene set with weights, kept as a versioned record
+(`<store>/programmes/<name>/v<N>.json`):
+
+```python
+from metaatlas.integrate.programmes import Programme, ProgrammeRegistry
+p = ProgrammeRegistry.of(catalog).register(Programme.read("pt-injury.yaml"))   # "pt-injury@1"
+```
+
+```yaml
+# pt-injury.yaml
+name: pt-injury
+genes: [HAVCR1, LCN2, VCAM1]   # or gene: weight
+source: curated                # curated, found or imported
+min_fraction: 0.5              # the share of the weight a dataset must measure
+```
+
+**Using programmes in an integration.** Add them to the integration's niches with
+`niches: {programmes: [pt-injury@1]}`. Each Visium spot then carries a `p:<name>` score: log1p of
+the weighted mean CP10k of the genes. The score is NA where less than `min_fraction` of the
+weight is measured, never 0.
+
+**How they enter the definition** (`define(..., programmes=[...])`):
+1. The composition niches are found exactly as without programmes.
+2. Each modality's scores are regressed on the windows' type proportions. The coefficients are
+   kept, and the residual is the cells' state rather than their number.
+3. Each composition niche is split in two if its residual scores are two populations:
+   - two Gaussians beat one by BIC;
+   - the smaller part holds ≥ 15% (`split_min_share`);
+   - the means are ≥ 1.5 sd apart (`split_separation`).
+
+   The high part is named "<niche> (<programme> high)", and `settings["splits"]` records each
+   split.
+4. **Transfer** (`assign`): windows with scores use them, with a Gaussian per niche in the
+   posterior. Windows without scores, such as imaging or a panel without the genes, cannot tell
+   the two halves apart. They get the pair's **composition-equivalent group** ("A | B"), with
+   `equivalent_group` set. Abundance counts the group as a row of its own.
+
+A joint clustering of composition and scores was tried first. It merged the two niches at equal
+weight, and broke the others at higher weights.
+
+**Validation (VV-NBH-12):** half the healthy-cortex patches of tier S3b are an "injured cortex"
+with the same composition, whose PT cells express 20 genes ×4.
+
+| Measure | Result |
+|---|---|
+| Splits found (k = 4 composition niches) | 1: the healthy + injured niche (separation 1.9 sd, high part 28%) |
+| Balanced accuracy, pure spots of the pair | 89% (oracle threshold 95%) |
+| Composition alone | both in one niche |
+| Imaging windows of the pair given the group | 100% of 427 |
+| Other niches | unchanged, none grouped |
+
+## Visium spots as neighbourhoods (E3.2, E3.5)
+
+A spot modality, one with a `deconvolution:` entry, takes part in `niches:` through its spots.
+Each spot under tissue is a window: a 55 µm disc in a 10 µm section, at its position.
+
+Its composition is the deconvolved one: a **probability**, not counted cells. A spot window
+carries **expected counts**, the proportions × `cells` per spot. The niche mixture reads those
+as it reads counted cells:
+- it weighs a spot by its cells;
+- its test of fit uses them.
+
+```yaml
+deconvolution:
+  visium: {result: rctd@atlas-snrna@1}
+niches:
+  definition: kidney-niches@2
+  spots:
+    cells: 8              # expected cells per spot; or "abundance" (the result's per-spot total, e.g. cell2location)
+    smooth: 0.0           # 0..1: each spot becomes (1 − s) × its own + s × its neighbours' mean composition
+    smooth_um: 150        # neighbours: centres within this distance (Visium's six nearest are 100 µm away)
+  correction: if2d        # optional (E3.5): calibrate the deconvolution bias against this modality
+  # correction: {Podocyte: 0.5, Macrophage: 1.3}   # or give the factors (e.g. from a larger study)
+```
+
+**Cells per spot** sets how much one spot weighs against the niches' prior. Count nuclei in
+the H&E of your tissue to choose it; 8 is a common kidney value.
+
+**Smoothing** borrows strength from neighbouring spots against deconvolution noise, at the cost
+of blurred niche borders. It is off by default.
+
+**Types.** Deconvolved columns are mapped onto the hierarchy and summed to the niches' depth.
+A column mapped to a coarser node (a reference type "Immune" when the niches split immune
+cells) cannot be split. Its share is reported per dataset (`unresolved_share` in `run.json`).
+
+**Defining niches with spots** (the joint definition, the plan's default):
+`Integrations(catalog).windows(spec)` returns every used dataset's windows by modality, with
+spots for spot modalities, for `niches.define`.
+
+### The bias correction (E3.5)
+
+Deconvolution under- or over-recovers some types; fragile podocytes are one example. The
+correction divides each spot's proportion of a type by that type's **factor**, then
+renormalises the spot.
+
+**Calibrated factors** (`correction: <modality>`) make the corrected spots' mean composition
+equal that modality's, over the donors measured in both. They are found by a fixed-point
+iteration.
+
+A plain ratio of the two modalities' means is not the bias. Each spot is renormalised after
+the bias acts, so a type that clusters in some spots shows a weaker bias in the means than it
+has per spot. On tier S3b, a planted ×0.5 for podocytes shows as 0.70 in the means. The ratio
+is reported beside the factor.
+
+**What the factors carry.** Calibrated factors measure the deconvolution bias **and the
+sections' own differences**: Visium and imaging are different sections, laid out differently.
+With few donors, those differences are large for patchy types. On S3b's 10 donors with no bias
+planted, the factor for podocytes is 0.43. So each factor has a donor-bootstrap interval (95 %,
+100 resamples). It is **supported** only when the interval excludes 1. `run.json` lists the
+supported types under `correction.supported`.
+
+Apply a correction only where its factors are supported, or use factors from a study designed
+to measure them (`correction: {type: factor}`), such as adjacent sections of many donors.
+
+**Reporting.** Results are always given with and without the correction. The corrected spots
+are a modality of their own, `<modality>:corrected`, in:
+- `niche_windows.csv`;
+- `niches.csv`;
+- the donor table;
+- niche concordance, where every pair with the spot modality is repeated with the corrected one.
+
+`niche_bias_factors.csv` has, for each type: the factors, their intervals and support, the
+spot and target means, and the corrected mean.
+
+### Validation (VV-NBH-13, the Visium half of VV-NBH-05)
+
+This runs on the niche tier and tier S3b in one catalogue. S3b's sections follow the same
+donors' niche proportions. The niches are defined on the 2D windows, then transferred to the
+spots.
+
+| Measure | Result |
+|---|---|
+| Spots as windows: positions, expected counts | all 580 spots; 2e-4 µm; exact |
+| Mean absolute error of a donor's niche proportion, perfect table (worst niche) | 0.047, against 0.042 for the oracle labelling of the spots' true cells |
+| Calibrated factors, noisy table ÷ perfect table, against the planted bias | Podocyte 0.60 (0.54), Macrophage 1.32 (1.40) |
+| Factors supported where no bias is planted (10 donors) | none: every interval holds 1 |
+| Mean-composition error after correcting with the planted factors | 0.017 → 0.004 |
+| Largest niche-abundance shift from the perfect table, after correcting | 0.019 → 0.006 |
+
+The noisy table's deconvolution bias moves niche abundance only a little (0.02). The mixture
+assigns niches from the whole composition, and a ×0.5 on one rare type seldom changes the most
+likely niche.
+
+### In the GUI (E3.8)
+
+Integration → Results → pick a run with niches → **Neighbourhoods**:
+
+- **Modality**: the niche proportions per donor for each modality, including
+  `visium:corrected` when a correction ran.
+- **Composition** (niche × type): click a niche to show its concordance.
+- **Niches per donor**: click a donor's bar to open their section's niche map.
+- **Niche map**: Visium spots at true size over the H&E, or imaging window centres, coloured by
+  niche.
+- **Concordance**: scatter and Bland–Altman of the niche's proportions between the two
+  modalities of a concordance pair.
+- **Spot bias factors**: each type's factor, its donor-bootstrap interval, and whether it is
+  supported and applied.
+
+Everything comes from `GET /integrations/{name}/runs/{run}/niches` (with `modality`,
+`dataset`, `res`), so a web front end shows the same views. VV-NBH-09 checks that the views
+show the run's tables unchanged, that drill-down works, and that bad requests are refused.
+
+## Adjacent sections (E3.11)
+
+A Visium section can be compared spot by spot with an **adjacent section** of the same
+specimen, imaged (multiplex IF, CODEX, 3D cytometry) or Xenium. This sits beside the
+per-donor comparison. The curator links the two in the manifest's `datasets` sheet (see
+[catalog.md](catalog.md)):
+
+| Column | Meaning |
+|---|---|
+| `adjacent` | the other dataset (the same specimen) |
+| `adjacent_distance_um` | the distance between the sections, µm (required with `adjacent`) |
+| `adjacent_transform` | optional: a JSON file `{"matrix": 2 × 3 or 3 × 3}`, the affine from the Visium µm frame (the H&E's) to the adjacent section's, e.g. from IBIF napari's registration |
+
+The spec turns the mode on for a spot modality:
+
+```yaml
+adjacent:
+  modality: visium        # a spot modality (in deconvolution:)
+  flag_um: 20             # sections further apart: compared, with a warning ("flagged")
+  refuse_um: 100          # further apart still: not compared spot by spot ("refused")
+  use_transform: true     # use adjacent_transform when given; else register
+  raster_um: 10           # registration grid
+  sigma_um: 15            # smoothing of both images
+  max_rotation_deg: 45
+  non_rigid: false        # local Lucas–Kanade shifts on top of the affine
+  min_score: 0.3          # a registration scoring less (NCC): flagged
+  min_coverage: 0.8       # spots less covered by the adjacent tissue: edge spots, left out
+  min_cells: 3            # adjacent cells a spot needs to be compared
+```
+
+**The limits are the study's.** The defaults (20 and 100 µm) are provisional until the first
+real data. The limits used are recorded in `run.json` (`adjacent.limits`), with the status of
+every pair.
+
+**Registration.** When no transform is given, two images of the tissue are made on a grid in
+the Visium frame:
+- the H&E's darkness, from the hires image;
+- the adjacent section's cell density, sampled through the transform being estimated.
+
+Their normalised cross-correlation is then maximised:
+1. rotations searched with the centroids matched;
+2. a similarity fitted;
+3. a full affine fitted.
+
+Only cell positions are used, never their types or the deconvolution, so the comparison is not
+circular. Each registered pair reports:
+- its `score` (the NCC);
+- its `uncertainty_um`: the shift that lowers the NCC by 1 %, from its curvature;
+- its rotation and scale.
+
+**Per spot.** The adjacent cells are mapped into the Visium frame and typed at the
+integration's depth. Each spot counts the cells within its radius (27.5 µm). Its `coverage`
+is the share of the spot's footprint inside the adjacent tissue. The adjacent proportions are
+compared with the deconvolution's, at the same depth. Spots with too little coverage, or too
+few cells, are left out.
+
+| File | Contents |
+|---|---|
+| `adjacent_pairs.csv` | per pair: distance, status (ok / flagged / refused), transform (given / registered), score, uncertainty, rotation, scale, the matrix, spots, edge spots, spots compared, mean absolute error, dominant-type agreement and its chance level, why a pair is flagged or refused |
+| `adjacent_types.csv` | per pair and type: Lin's concordance (CCC), Pearson r, mean absolute error, and the mean proportion in each section |
+| `adjacent_spots.csv` | per spot: position, coverage, adjacent cells, compared, and `deconvolution:<type>` beside `adjacent:<type>` |
+
+Neighbouring sections are different cells, so the per-spot agreement is limited by sampling.
+In the quick synthetic atlas a spot holds about 10 cells, and the mean absolute error per
+type is about 0.12 even with perfect registration. Read the CCC per type across many spots;
+the error of one spot means little.
+
+### Validation (VV-NBH-10, VV-NBH-14)
+
+The test data is the niche tier and tier S3b. Each Visium section has a synthetic adjacent
+multiplex-IF section (`vv.synth.adjacent`):
+- the same niche layout, sampled anew;
+- rotation within ±20°, scale 0.97–1.03 and shift within ±80 µm;
+- a 6 µm warp;
+- a disc where the niche changes;
+- distances of 10, 40 and 150 µm;
+- one section in five ships its affine.
+
+| Measure | Result |
+|---|---|
+| Sections mapped through a given transform | 3, unchanged |
+| Registration residual beyond the warp (8 sections) | mean 7.0 µm, worst 10.0 µm (limit: a spot radius / 3, 9.2 µm) |
+| Residual ÷ reported uncertainty | at most 0.95 |
+| Per-spot error ÷ the error with the cells' true positions | 0.99 (337 spots) |
+| Niche agreement per spot, away from borders and the change | 100 % (291 spots) |
+| Error inside the changed disc against outside | 0.263 against 0.120 |
+| Spots well inside the tissue flagged as edge spots | 8 of 252 |
+| Statuses at 10 / 40 / 150 µm with limits 20 / 100 µm, and 50 / 200 µm | as set |
+
+The plan asked for a residual within a spot radius / 4 (6.9 µm); 7.0 µm misses it. The
+synthetic tissue has uniform density inside, so only its outline and niche borders steer the
+fit. The residual does not reach the per-spot comparison, which matches that with the true
+positions.
+
 ## Plug-ins
 
 Plug-ins do deeper integration, such as MOFA+ factor models or reference transfer, without

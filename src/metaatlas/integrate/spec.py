@@ -19,6 +19,17 @@
       - {name: pca}
     rna_protein:                      # RNA against protein per gene, donor level (E1.7)
       - {rna: xenium, protein: imaging}   # genes: every gene both measure, unless listed
+    niches:                           # niche abundance per donor × modality (E3.6)
+      definition: kidney-niches@2     # a registered niche definition (name@version)
+      modalities: [imaging]           # default: every modality
+      depth: 2                        # atlas types at this depth (default: the table's)
+      window: {diameter_um: 55, spacing_um: 100, slab: whole}
+    deconvolution:                    # spot modalities: types from a deconvolution result (E2.5)
+      visium: {result: rctd@atlas-snrna@1, weight: spots}
+    adjacent:                         # spots against an adjacent section's cells (E3.11)
+      modality: visium                # a spot modality (in `deconvolution:`)
+      flag_um: 20                     # sections further apart are compared with a warning
+      refuse_um: 100                  # further still: not compared spot by spot
 """
 from __future__ import annotations
 
@@ -62,6 +73,65 @@ class RnaProtein(BaseModel):
     min_cells: int = Field(20, ge=1)          # cells of the type a donor needs in each modality
 
 
+class Niches(BaseModel):
+    """Niche abundance (E3.6): each dataset's windows, assigned a registered definition's niches."""
+
+    model_config = ConfigDict(extra="forbid")
+    definition: str = Field(min_length=1)          # name@version (or name: the latest, resolved at run)
+    modalities: list[str] | None = None
+    depth: int | None = Field(None, ge=1)
+    window: dict[str, Any] = {}                    # WindowSpec settings
+    rule: Literal["likelihood", "centroid"] | None = None
+    pairs: list[tuple[str, str]] | None = None     # concordance pairs (default: concordance.pairs)
+    # spot modalities (those with `deconvolution:`): their spots are the windows (E3.2)
+    spots: dict[str, Any] = {}                     # SpotSpec settings: cells, smooth, smooth_um
+    programmes: list[str] = []                     # gene programmes (name@version) scored on RNA windows (E3.3)
+    # E3.5: correct each spot modality's deconvolution bias, reported beside the uncorrected
+    # (`<modality>:corrected`). A modality: factors measured by M6 concordance against this
+    # cell-resolved modality; or the factors themselves ({type: factor}, e.g. from a larger study)
+    correction: str | dict[str, float] | None = None
+
+
+class Deconvolution(BaseModel):
+    """Where a spot modality's cell types come from: a stored deconvolution result
+    (`metaatlas.deconvolution`), named `method@reference`."""
+
+    model_config = ConfigDict(extra="forbid")
+    result: str = Field(min_length=3, pattern=r"^[^@/\\]+@.+$")
+    # spots: each spot counts once (the donor's proportion is the mean over spots);
+    # total: each spot weighs its estimated cells (abundance results only, e.g. cell2location)
+    weight: Literal["spots", "total"] = "spots"
+    mapping: dict[str, str | None] = {}          # type column -> atlas node (None: not a cell type)
+
+
+class Adjacent(BaseModel):
+    """Spots of a spot modality compared with the cells of the adjacent section the catalogue
+    links them to (E3.11; `integrate.adjacent`). The limits are the study's: they are recorded
+    with every result."""
+    model_config = ConfigDict(extra="forbid")
+    modality: str
+    flag_um: float = Field(20.0, ge=0)            # sections further apart: compared, flagged
+    refuse_um: float = Field(100.0, ge=0)         # further apart: not compared spot by spot
+    use_transform: bool = True                    # a given adjacent_affine instead of registering
+    raster_um: float = Field(10.0, gt=0)
+    sigma_um: float = Field(15.0, gt=0)
+    max_rotation_deg: float = Field(45.0, ge=0, le=180)
+    non_rigid: bool = False
+    min_score: float = Field(0.3, ge=-1, le=1)    # a registration scoring less: flagged
+    min_coverage: float = Field(0.8, ge=0, le=1)  # spots less covered by the adjacent tissue: edge spots
+    min_cells: int = Field(3, ge=1)               # adjacent cells a spot needs to be compared
+
+    @model_validator(mode="after")
+    def _limits(self):
+        if self.refuse_um < self.flag_um:
+            raise ValueError(f"adjacent: refuse_um ({self.refuse_um:g}) is below flag_um ({self.flag_um:g})")
+        return self
+
+    def limits(self) -> dict:
+        return {"flag_um": self.flag_um, "refuse_um": self.refuse_um, "min_score": self.min_score,
+                "min_coverage": self.min_coverage, "min_cells": self.min_cells}
+
+
 class Plugin(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
@@ -88,6 +158,9 @@ class IntegrationSpec(BaseModel):
     concordance: Concordance = Concordance()
     plugins: list[Plugin] = []
     rna_protein: list[RnaProtein] = []
+    niches: Niches | None = None
+    deconvolution: dict[str, Deconvolution] = {}
+    adjacent: Adjacent | None = None
 
     @model_validator(mode="after")
     def _checks(self):
@@ -112,6 +185,17 @@ class IntegrationSpec(BaseModel):
             for m in (rp.rna, rp.protein):
                 if m not in self.modalities:
                     raise ValueError(f"rna_protein ({rp.rna}, {rp.protein}): unknown modality {m!r}")
+        for m in self.deconvolution:
+            if m not in self.modalities:
+                raise ValueError(f"deconvolution: unknown modality {m!r}")
+        if self.adjacent is not None and self.adjacent.modality not in self.deconvolution:
+            raise ValueError(f"adjacent: {self.adjacent.modality!r} is not a spot modality (in deconvolution:)")
+        if self.niches is not None:
+            from .neighbourhoods import WindowSpec
+            WindowSpec(**self.niches.window)
+            for m in (self.niches.modalities or []) + [x for p in (self.niches.pairs or []) for x in p]:
+                if m not in self.modalities:
+                    raise ValueError(f"niches: unknown modality {m!r}")
         return self
 
     def hash(self) -> str:
@@ -119,6 +203,12 @@ class IntegrationSpec(BaseModel):
         d.pop("name")
         if not d.get("rna_protein"):      # added in E1.7: older specs keep their hash
             d.pop("rna_protein", None)
+        if d.get("niches") is None:       # added in E3.6
+            d.pop("niches", None)
+        if not d.get("deconvolution"):    # added in E2.5
+            d.pop("deconvolution", None)
+        if d.get("adjacent") is None:     # added in E3.11
+            d.pop("adjacent", None)
         d.pop("description")
         return digest(d)
 

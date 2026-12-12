@@ -41,6 +41,7 @@ NUCLEI = (1500, 3000)
 GENES = {"LRP2": "PT", "NPHS1": "Podocyte", "PECAM1": "Endothelial", "CD68": "Macrophage", "CD3E": "T cell",
          "COL1A1": "Fibroblast", "PTPRC": ("Macrophage", "T cell"), "ACTB": None, "GAPDH": None, "MALAT1": None}
 SOURCE = "anndata:cell_type"
+EMBED_TYPES = list(CELL_TYPES) + ["(doublet)", "(unknown)"]   # the planted embedding's clusters (E2.1)
 IMAGING_SOURCE = "ibif-napari phenotype"
 
 HIERARCHY = [
@@ -134,10 +135,22 @@ def add(folder, seed: int | None = None) -> dict:
             want = (want,) if isinstance(want, str) else want
             rate[np.isin(true_type, want), j] = 8.0
         X = rng.poisson(rate * (lib / 2500)[:, None]).astype(np.float32)
+        # embeddings and a doublet score (E2.1), from a separate random stream so the counts
+        # and labels above are unchanged: a known centre per true type, Gaussian spread
+        erng = np.random.default_rng([seed, 31, len(rows)])
+        centre = {t: (6.0 * np.cos(2 * np.pi * i / len(EMBED_TYPES)), 6.0 * np.sin(2 * np.pi * i / len(EMBED_TYPES)))
+                  for i, t in enumerate(EMBED_TYPES)}
+        cxy = np.array([centre[t] for t in true_type], float)
+        umap = (cxy + erng.normal(0, 0.8, (n, 2))).astype(np.float32)
+        pca = np.column_stack([cxy * 2.0, np.zeros((n, 1))]) + erng.normal(0, 1.0, (n, 3))
+        doublet_score = np.where(true_type == "(doublet)", erng.beta(8, 2, n), erng.beta(1.5, 12, n))
         obs = pd.DataFrame({"cell_type": pd.Categorical(labels), "total_counts": X.sum(1),
-                            "n_genes_by_counts": (X > 0).sum(1).astype(np.int64)},
+                            "n_genes_by_counts": (X > 0).sum(1).astype(np.int64),
+                            "doublet_score": doublet_score.astype(np.float32)},
                            index=[f"{d['dataset']}-{i + 1}" for i in range(n)])
         adata = anndata.AnnData(X=sp.csr_matrix(X), obs=obs, var=pd.DataFrame(index=genes))
+        adata.obsm["X_umap"] = umap
+        adata.obsm["X_pca"] = pca.astype(np.float32)
         name = f"data/{d['dataset']}.h5ad"
         adata.write_h5ad(man / name)
         files.append((d["dataset"], name, "table", "anndata"))

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import Context, Result
 
-SECTIONS_WITH_NOTES = ("atlas", "cohorts", "datasets", "pipelines", "designer", "runs", "results", "integration",
+SECTIONS_WITH_NOTES = ("atlas", "cohorts", "datasets", "genes", "analyses", "pipelines", "designer", "runs", "results", "integration",
                        "export")
 
 
@@ -403,7 +403,7 @@ def gui04_web_path(ctx: Context) -> Result:
     # every finished section has its web-readiness note
     notes = Path(__file__).resolve().parents[2] / "gui" / "web"
     absent = [s for s in SECTIONS_WITH_NOTES if not (notes / f"{s}.md").exists()]
-    res.add("every finished section has its web-readiness note", not absent, ", ".join(absent) or "9 notes", "all")
+    res.add("every finished section has its web-readiness note", not absent, ", ".join(absent) or f"{len(SECTIONS_WITH_NOTES)} notes", "all")
     return res
 
 

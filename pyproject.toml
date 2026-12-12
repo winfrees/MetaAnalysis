@@ -35,6 +35,10 @@ bayes = ["numpyro>=0.15", "jax[cpu]>=0.4"]
 report = ["matplotlib>=3.7"]
 # the desktop application (M7); PySide6 or PyQt (qtpy picks), matplotlib for the plots
 gui = ["qtpy>=2.4", "PySide6>=6.5", "matplotlib>=3.7"]
+# unsupervised analysis (E4): Harmony and Leiden; trajectories also need vtea-core, installed with
+# --no-deps from its repository (see docs/unsupervised.md). harmonypy 2 has no Windows wheels and
+# does not build there with MSVC, so the extra leaves it out on Windows (see the docs for 0.0.10).
+unsupervised = ["harmonypy>=2.0; sys_platform != 'win32'", "leidenalg>=0.10", "igraph>=0.11"]
 # the REST server and client (M7, D1)
 server = ["fastapi>=0.110", "uvicorn>=0.27", "httpx>=0.27"]
 dev = ["pytest>=8", "pytest-cov", "pytest-qt>=4.4", "hypothesis>=6", "ruff>=0.5"]
@@ -49,7 +53,8 @@ where = ["src"]
 [tool.setuptools.package-data]
 metaatlas = ["ontology/data/*", "catalog/migrations/*.ini", "catalog/migrations/*.mako",
              "vv/fixtures/adapters/*", "vv/fixtures/adapters/*/*", "vv/fixtures/adapters/*/*/*",
-             "vv/fixtures/adapters/*/*/*/*", "vv/fixtures/stats/*", "vv/fixtures/stats/*/*", "gui/manual/*", "gui/manual/images/*", "gui/web/*"]
+             "vv/fixtures/adapters/*/*/*/*", "vv/fixtures/stats/*", "vv/fixtures/stats/*/*", "gui/manual/*", "gui/manual/images/*", "gui/web/*",
+             "pipelines/deconv_scripts/*", "pipelines/deconv_scripts/envs/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

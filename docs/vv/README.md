@@ -70,6 +70,18 @@ the truth themselves, so a plain `generate` is enough to run them. They need h5p
 committed under `vv/fixtures/stats/pseudobulk/`. Those are rebuilt with
 `scripts/make_pseudobulk_fixtures.py`, which needs R with limma and edgeR.
 
+## Synthetic niches (extension E3)
+
+`vv/synth/niches.py` adds two imaging datasets per donor, each laid out in planted tissue
+niches:
+- a 2D multiplex IF section, 1 mm square;
+- a 3D volume, 50 µm thick.
+
+The niches are healthy cortex, glomerular, injury and fibrotic, each with a known composition.
+The injury niche is ×1.5 in AKI and the fibrotic niche ×1.5 in CKD. The truth is in
+`truth/niches.json`, `truth/niche_donors.csv` and `truth/niches/<dataset>.csv`. VV-NBH-* add
+this tier to a copy of the truth themselves.
+
 ## The adapter fixtures (M2)
 
 `src/metaatlas/vv/fixtures/adapters/` holds tables written by the real IBIF napari and vtea-core

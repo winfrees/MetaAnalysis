@@ -1,0 +1,1051 @@
+"""Checks for extension E4, unsupervised analysis: VV-UNS-01 to 06, 08 and 11 on tier S5.
+
+One catalogue holds S5's snRNA-seq datasets (with planted site and dataset batch effects); a
+control catalogue holds the same nuclei without them (`trajectories.add(batch=False)`). The
+main analysis clusters every nucleus and fits two trajectories between states written as
+marker rules (PT: healthy → repaired / failed; endothelium: resting → activated). VV-UNS-08
+analyses S5's Visium sections for spatial domains and gradients in a catalogue of their own,
+with S5's snRNA-seq as the deconvolution reference whose PT is split into trajectory states.
+"""
+from __future__ import annotations
+
+import shutil
+
+import numpy as np
+import pandas as pd
+
+from ...objects import ObjectStore
+from ..synth import trajectories as T
+from . import Context, Result
+
+STATES, TRAJECTORIES = T.ANALYSIS_STATES, T.ANALYSIS_TRAJECTORIES
+
+
+def _catalog(ctx, key, batch=True, technologies=("snrnaseq",), ingest=None):
+    folder = ctx.scratch(f"{key}-truth")
+    shutil.copytree(ctx.truth, folder, dirs_exist_ok=True)
+    summary = T.add(folder, batch=batch, technologies=technologies)
+    cat = ctx.new_catalog(key)
+    shutil.copy(folder / "rrid_cache.tsv", cat.store_dir / "rrid_cache.tsv")    # with S5's antibodies
+    rep = cat.import_manifest(folder / "manifest")
+    if not rep.ok:
+        raise RuntimeError("the manifest with tier S5 does not import: " + "; ".join(map(str, rep.errors))[:500])
+    cat.freeze("synthetic-kidney", "r1")
+    res = ObjectStore.of(cat).ingest(cat, all_datasets(summary) if ingest is None else summary[ingest]["datasets"])
+    if any(r.status == "failed" for r in res):
+        raise RuntimeError("S5 datasets failed to ingest: " + "; ".join(r.message for r in res
+                                                                       if r.status == "failed")[:500])
+    return folder, cat, summary
+
+
+def all_datasets(summary) -> list[str]:
+    return list(summary["datasets"]) + [d for k in ("xenium", "imaging", "visium") if k in summary
+                                        for d in summary[k]["datasets"]]
+
+
+def spec(summary, **kw):
+    from ...unsupervised.spec import AnalysisSpec
+    d = {"name": kw.pop("name", "vv-s5"), "release": "r1",
+         "select": {"cohorts": sorted(T.COHORTS), "modality": ["snrnaseq"], "datasets": summary["datasets"]},
+         "features": {"hvg": 500}, "reduce": {"pcs": 30}, "integrate": {"method": "harmony", "batch": ["site"]},
+         "cluster": {"resolution": [0.1, 0.2, 0.4]}, "states": STATES, "trajectories": TRAJECTORIES, "seed": 0}
+    d.update(kw)
+    return AnalysisSpec.model_validate(d)
+
+
+def setup(ctx: Context):
+    """S5 (with batches) and its control (without), each analysed once."""
+    if "e4" in ctx.memo:
+        return ctx.memo["e4"]
+    from ...unsupervised import Analyses
+    folder, cat, summary = _catalog(ctx, "e4", technologies=("snrnaseq", "xenium", "imaging"))
+    run = Analyses(cat).run(spec(summary))
+    truth = truth_cells(folder, summary)
+    ctx.memo["e4"] = (folder, cat, summary, run, truth)
+    return ctx.memo["e4"]
+
+
+def control(ctx: Context):
+    if "e4c" in ctx.memo:
+        return ctx.memo["e4c"]
+    from ...unsupervised import Analyses
+    folder, cat, summary = _catalog(ctx, "e4c", batch=False)
+    run = Analyses(cat).run(spec(summary, integrate={"method": "none", "batch": ["site"]}, trajectories=[]))
+    ctx.memo["e4c"] = (folder, cat, summary, run)
+    return ctx.memo["e4c"]
+
+
+def truth_cells(folder, summary, datasets=None) -> pd.DataFrame:
+    parts = [pd.read_csv(folder / "truth" / "s5" / f"{d}.cells.csv").assign(dataset=d)
+             for d in (summary["datasets"] if datasets is None else datasets)]
+    return pd.concat(parts, ignore_index=True)
+
+
+def tech_spec(summary, tech, name, datasets=None, trajectories=True, **kw):
+    """An analysis of S5's Xenium sections (harmonised by panel family; the shared genes) or its
+    imaging (markers by target, volume, scaled per site; harmonised by staining run)."""
+    from ...unsupervised.spec import AnalysisSpec
+    states, trajs = (T.XENIUM_STATES, T.XENIUM_TRAJECTORIES) if tech == "xenium" else \
+        (T.IMAGING_STATES, T.IMAGING_TRAJECTORIES)
+    d = {"name": name, "release": "r1",
+         "select": {"cohorts": sorted(T.COHORTS), "datasets": datasets or summary[tech]["datasets"]},
+         "reduce": {"pcs": 30}, "cluster": {"resolution": [0.1, 0.2], "stability": {"seeds": 1, "repeats": 1}},
+         "states": states if trajectories else {}, "trajectories": trajs if trajectories else [], "seed": 0}
+    if tech == "xenium":
+        d.update(features={"hvg": 500}, integrate={"method": "harmony", "batch": ["panel_family"]})
+    else:
+        d.update(features={"morphology": ["volume_um3"]}, integrate={"method": "harmony", "batch": ["run"]})
+    d.update(kw)
+    return AnalysisSpec.model_validate(d)
+
+
+def tech_runs(ctx: Context) -> dict:
+    """Per technology (E4.1): Xenium v1 and 5K together (with trajectories), each panel alone,
+    imaging with Leiden (with trajectories) and with vtea-core's k-means."""
+    if "e4t" in ctx.memo:
+        return ctx.memo["e4t"]
+    from ...unsupervised import Analyses
+    folder, cat, summary, _, _ = setup(ctx)
+    a = Analyses(cat)
+    x = summary["xenium"]
+    fam = {o: [d for d, f in zip(x["datasets"], _families(folder, x["datasets"]), strict=True) if f == o]
+           for o in ("xenium-v1", "xenium-prime-5k")}
+    runs = {"xenium": a.run(tech_spec(summary, "xenium", "vv-s5-xenium")),
+            "xenium-v1": a.run(tech_spec(summary, "xenium", "vv-s5-xenium-v1", fam["xenium-v1"], False,
+                                         integrate={"method": "none", "batch": []})),
+            "xenium-5k": a.run(tech_spec(summary, "xenium", "vv-s5-xenium-5k", fam["xenium-prime-5k"], False,
+                                         integrate={"method": "none", "batch": []})),
+            "imaging": a.run(tech_spec(summary, "imaging", "vv-s5-imaging")),
+            "imaging-kmeans": a.run(tech_spec(summary, "imaging", "vv-s5-imaging-kmeans", None, False,
+                                              features={"markers": T.IMAGING_IDENTITY},
+                                              cluster={"method": "kmeans", "n": [7],
+                                                       "stability": {"seeds": 1, "repeats": 1}})),
+            "imaging-kmeans-all": a.run(tech_spec(summary, "imaging", "vv-s5-imaging-kmeans-all", None, False,
+                                                  cluster={"method": "kmeans", "n": [7],
+                                                           "stability": {"seeds": 0, "repeats": 0}}))}
+    truth = {t: truth_cells(folder, summary, summary[t]["datasets"]) for t in ("xenium", "imaging")}
+    ctx.memo["e4t"] = (summary, runs, truth)
+    return ctx.memo["e4t"]
+
+
+def _families(folder, datasets):
+    t = pd.read_csv(folder / "truth" / "s5.csv").set_index("dataset")
+    return [t.at[d, "family"] for d in datasets]
+
+
+def cells_of(run) -> pd.DataFrame:
+    from pathlib import Path
+    return pd.read_parquet(Path(run["folder"]) / "cells.parquet")
+
+
+def trajectory_of(run, name):
+    import json
+    from pathlib import Path
+    f = Path(run["folder"])
+    return pd.read_parquet(f / f"trajectory_{name}.parquet"), json.loads((f / f"trajectory_{name}.json").read_text())
+
+
+def truth_label(t: pd.DataFrame) -> np.ndarray:
+    """The planted populations: the types, with the myofibroblasts and the artefact apart."""
+    lab = t["type"].astype(str).to_numpy().copy()
+    lab[t["myofibroblast"].to_numpy() == 1] = "Myofibroblast"
+    lab[t["artefact"].to_numpy() == 1] = "(artefact)"
+    return lab
+
+
+def _quality(run):
+    import json
+    from pathlib import Path
+    return json.loads((Path(run["folder"]) / "quality.json").read_text())
+
+
+def _matrix(cat, run):
+    """The run's log-normalised counts and variable genes, rebuilt from the catalogue."""
+    from pathlib import Path
+
+    from ...unsupervised import Analyses
+    from ...unsupervised import methods as M
+    a = Analyses(cat)
+    spec = a.get(run["ref"])
+    X, genes, cells = a._cells(spec, a.datasets(spec))
+    emb = np.load(Path(run["folder"]) / "embedding.npz", allow_pickle=False)
+    gi = {g: j for j, g in enumerate(genes)}
+    hv = np.array([gi[g] for g in emb["genes"]])
+    return M.log_cp10k(X), hv, cells, emb, spec
+
+
+def uns01_exact(ctx: Context) -> Result:
+    """VV-UNS-01: reduction, integration and clustering equal direct calls of the reference
+    implementations, and a rerun is identical."""
+    from pathlib import Path
+
+    import harmonypy
+    import igraph as ig
+    import leidenalg
+
+    from ...unsupervised import Analyses
+    from ...unsupervised import methods as M
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    L, hv, cells, emb, spec = _matrix(cat, run)
+    Z = M.scale(L[:, hv])
+    # PCA against NumPy's SVD, signs aside
+    Zc = Z - Z.mean(0)
+    U, S, _ = np.linalg.svd(Zc, full_matrices=False)
+    ref = (U * S)[:, : spec.reduce.pcs]
+    P = emb["pca"]
+    sign = np.sign((ref * P).sum(0))
+    d_pca = float(np.abs(P - ref * sign).max() / np.abs(ref).max())
+    res.add("PCA equals NumPy's SVD of the scaled variable genes (signs aside)", d_pca <= lim["uns01_pca"],
+            f"largest difference {d_pca:.1e} of the largest score (limit {lim['uns01_pca']:g})")
+    # Harmony against harmonypy called directly
+    meta = cells[spec.integrate.batch].astype(str).reset_index(drop=True)
+    h = harmonypy.run_harmony(P, meta, list(spec.integrate.batch), random_state=spec.seed, verbose=False)
+    Hd = np.asarray(h.Z_corr)
+    Hd = Hd.T if Hd.shape[0] != len(P) else Hd
+    d_h = float(np.abs(emb["integrated"] - Hd).max())
+    res.add("Harmony equals harmonypy on the same embedding, keys and seed", d_h <= lim["uns01_harmony"],
+            f"largest difference {d_h:.1e} (limit {lim['uns01_harmony']:g}; the R package's fixtures are to come)")
+    # Leiden against leidenalg on the same graph
+    H = emb["integrated"]
+    e = M.graph_edges(M.knn(H, spec.cluster.k))
+    g = ig.Graph(n=len(H), edges=e.tolist(), directed=False)
+    part = leidenalg.find_partition(g, leidenalg.RBConfigurationVertexPartition,
+                                    resolution_parameter=run["chosen_resolution"], seed=spec.seed, n_iterations=-1)
+    c = cells_of(run)
+    same = M.ari(c["cluster"], part.membership)
+    res.add("Leiden equals leidenalg on the same graph, resolution and seed", same == 1.0,
+            f"ARI {same:.6f} (the same partition, numbered by size)")
+    # a rerun is identical
+    run2 = Analyses(cat).run(run["ref"])
+    f1, f2 = Path(run["folder"]), Path(run2["folder"])
+    c2 = cells_of(run2)
+    e2 = np.load(f2 / "embedding.npz")
+    t1, _ = trajectory_of(run, "pt")
+    t2, _ = trajectory_of(run2, "pt")
+    ident = (c.equals(c2) and np.array_equal(emb["integrated"], e2["integrated"])
+             and t1.equals(t2) and (f1 / "quality.json").read_text() == (f2 / "quality.json").read_text())
+    res.add("the same spec, release and seed give identical results", ident,
+            f"cells, clusters, embedding, quality and trajectory {'identical' if ident else 'differ'} "
+            f"({run['run_id']} vs {run2['run_id']}, the same version {run2['ref']})")
+    res.metrics.update({"pca_diff": d_pca, "harmony_diff": d_h, "leiden_ari": same})
+    return res
+
+
+def uns02_integration(ctx: Context) -> Result:
+    """VV-UNS-02: Harmony mixes the planted sites as well as a batch-free control, keeps the
+    types apart as well as the control, and a run that merges types is flagged."""
+    from ...unsupervised import methods as M
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    cfolder, _, csummary, crun = control(ctx)
+    q, qc = _quality(run), _quality(crun)
+    i, ic = q["integration"]["site"], qc["integration"]["site"]
+    res.add("site mixing (iLISI) after Harmony reaches the batch-free control's",
+            i["ilisi_after"] >= ic["ilisi_before"] - lim["uns02_ilisi"],
+            f"iLISI {i['ilisi_before']:.2f} → {i['ilisi_after']:.2f} of {i['levels']}; control "
+            f"{ic['ilisi_before']:.2f} (within {lim['uns02_ilisi']})")
+    res.add("kBET's rejection rate after Harmony reaches the control's",
+            i["kbet_after"] <= ic["kbet_before"] + lim["uns02_kbet"],
+            f"{i['kbet_before']:.2f} → {i['kbet_after']:.2f}; control {ic['kbet_before']:.2f} "
+            f"(within {lim['uns02_kbet']})")
+    res.add("without integration the planted sites are not mixed (the test has power)",
+            i["ilisi_before"] < ic["ilisi_before"] - lim["uns02_ilisi"],
+            f"iLISI before {i['ilisi_before']:.2f} vs control {ic['ilisi_before']:.2f}")
+    # label conservation against the control, on the planted populations
+    from pathlib import Path
+    tl = cells_of(run).merge(truth, on=["dataset", "row"])
+    tlc = cells_of(crun).merge(truth_cells(cfolder, csummary), on=["dataset", "row"])
+    emb = np.load(Path(run["folder"]) / "embedding.npz")
+    embc = np.load(Path(crun["folder"]) / "embedding.npz")
+    lab, labc = truth_label(tl), truth_label(tlc)
+    k = 30
+    a = M.label_conservation(emb["pca"], emb["integrated"], lab, k)
+    b = M.label_conservation(embc["pca"], embc["pca"], labc, k)
+    for name in ("clisi", "silhouette"):
+        d = abs(a[f"{name}_after"] - b[f"{name}_before"])
+        res.add(f"{name} of the planted populations within {lim['uns02_labels']} of the control's",
+                d <= lim["uns02_labels"], f"{a[f'{name}_after']:.3f} vs control {b[f'{name}_before']:.3f}")
+    res.add("the run is not flagged as over-corrected", not q.get("over_corrected", True),
+            f"labels before/after {q.get('labels')}")
+    # over-correction: a linear correction (each batch centred) by a key that follows the types
+    # (PT in one 'batch', endothelium in the other) moves the two onto each other; the flag must
+    # show it. (Harmony itself does not merge types even then: its clusters keep them apart.)
+    pick = np.isin(lab, ["PT", "Endothelial"])
+    Pp = emb["pca"][pick]
+    key = lab[pick] == "PT"
+    Hbad = Pp.copy()
+    for v in (True, False):
+        Hbad[key == v] -= Pp[key == v].mean(0)
+    bad = M.label_conservation(Pp, Hbad, lab[pick], k)
+    good = M.label_conservation(Pp, emb["integrated"][pick], lab[pick], k)
+    res.add("a run that merges two planted types is flagged as over-corrected, and the real run is not",
+            bad["over_corrected"] and not good["over_corrected"],
+            f"each batch centred, by a key confounded with PT vs endothelium: silhouette "
+            f"{bad['silhouette_before']:.2f} → {bad['silhouette_after']:.2f}, cLISI {bad['clisi_before']:.2f} → "
+            f"{bad['clisi_after']:.2f}; Harmony by site: silhouette {good['silhouette_after']:.2f}")
+    res.metrics.update({"ilisi": i, "ilisi_control": ic, "labels": a, "labels_control": b, "over_corrected": bad})
+    return res
+
+
+def uns03_clusters(ctx: Context) -> Result:
+    """VV-UNS-03: the chosen clusters recover the planted populations (snRNA-seq)."""
+    from ...unsupervised import methods as M
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    c = cells_of(run).merge(truth, on=["dataset", "row"])
+    lab = truth_label(c)
+    a = M.ari(c["cluster"], lab)
+    res.add(f"ARI of the chosen clusters against the planted types ≥ {lim['uns03_ari']}", a >= lim["uns03_ari"],
+            f"{a:.3f} at resolution {run['chosen_resolution']:g}, {run['clusters']} clusters, {len(c)} nuclei")
+    tab = pd.crosstab(c["cluster"], lab)
+    purity = float((tab.max(axis=1) / tab.sum(axis=1)).min())
+    res.add("every cluster is mostly one planted population", purity >= lim["uns03_purity"],
+            f"least pure cluster {purity:.1%}")
+    res.add("the planted sub-type the hierarchy lacks (myofibroblasts) is its own cluster",
+            float(tab["Myofibroblast"].max() / tab["Myofibroblast"].sum()) >= lim["uns03_purity"]
+            and float(tab["Myofibroblast"].max() / tab.loc[tab["Myofibroblast"].idxmax()].sum()) >= lim["uns03_purity"],
+            f"largest cluster share {tab['Myofibroblast'].max() / tab['Myofibroblast'].sum():.1%}")
+    res.tables["uns03_clusters"] = tab.reset_index()
+    res.metrics.update({"ari": a, "purity": purity})
+    # the other technologies (E4.1)
+    from ...unsupervised import methods as M
+    summary, runs, ttruth = tech_runs(ctx)
+    rows = []
+    for key, tech, limit, what in (
+            ("xenium-5k", "xenium", "uns03_ari", "Xenium 5K panel"),
+            ("xenium-v1", "xenium", "uns03_ari_sparse", "Xenium v1 panel"),
+            ("xenium", "xenium", "uns03_ari_sparse", "Xenium v1 and 5K together (shared genes, Harmony on panel family)"),
+            ("imaging", "imaging", "uns03_ari_sparse", "3D cytometry, Leiden (markers matched by HGNC target, volume)"),
+            ("imaging-kmeans", "imaging", "uns03_ari_sparse",
+             "3D cytometry, k-means from vtea-core (k = 7) on the identity markers")):
+        r = runs[key]
+        cc = cells_of(r).merge(ttruth[tech], on=["dataset", "row"])
+        ar = M.ari(cc["cluster"], truth_label(cc))
+        res.add(f"{what}: ARI ≥ {lim[limit]}", ar >= lim[limit],
+                f"{ar:.3f}, {r['clusters']} clusters, {len(cc)} cells")
+        rows.append({"analysis": key, "space": r["space"], "cells": len(cc), "genes": r["genes"],
+                     "clusters": r["clusters"], "ari": ar, "excluded": "; ".join(e["feature"] for e in
+                                                                                 r["features_excluded"])})
+    r = runs["imaging-kmeans-all"]
+    cc = cells_of(r).merge(ttruth["imaging"], on=["dataset", "row"])
+    ar_all = M.ari(cc["cluster"], truth_label(cc))
+    res.notes.append(f"k-means (k = 7) on every imaging feature reaches ARI {ar_all:.2f}: PT spreads along its "
+                     "programmes and k-means splits it while merging small types. Centroid methods suit the "
+                     "identity markers; Leiden suits the full space.")
+    res.metrics["imaging_kmeans_all_ari"] = ar_all
+    ex = runs["imaging"]["features_excluded"]
+    only = summary["imaging"]["only_at"]
+    res.add("a marker on some panels only is left out and listed, not imputed",
+            sorted(e["feature"] for e in ex) == sorted(only), f"excluded {[e['feature'] for e in ex]}; "
+            f"planted {only}")
+    res.tables["uns03_technologies"] = pd.DataFrame(rows)
+    res.metrics["technologies"] = rows
+    return res
+
+
+def uns04_flags(ctx: Context) -> Result:
+    """VV-UNS-04: the planted artefact is flagged as one donor's cluster; stability is reported and
+    the stable resolutions reach ARI ≥ 0.9 across seeds."""
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    q = _quality(run)
+    c = cells_of(run).merge(truth, on=["dataset", "row"])
+    art = c["artefact"] == 1
+    acl = int(c.loc[art, "cluster"].mode()[0])
+    share = float((c.loc[art, "cluster"] == acl).mean())
+    flagged = {(f["cluster"], f["key"]) for f in q["flags"]}
+    res.add("the planted artefact is (nearly all) one cluster", share >= lim["uns04_artefact"],
+            f"{share:.1%} of its {int(art.sum())} nuclei in cluster {acl}")
+    res.add("that cluster is flagged as dominated by one donor", (acl, "donor") in flagged,
+            f"flags {sorted(flagged)}")
+    others = {cl for cl, k in flagged if k == "donor"} - {acl}
+    res.add("no planted type is flagged", not others, f"other flagged clusters: {sorted(others) or 'none'}")
+    stable = [r for r in q["resolutions"] if r["resolution"] == q["chosen"]][0]
+    res.add(f"the chosen resolution is stable across seeds (ARI ≥ {lim['uns04_seeds']}) and with donors left out",
+            stable["ari_seeds"] >= lim["uns04_seeds"] and stable["ari_leave_donors_out"] >= lim["uns04_seeds"],
+            f"seeds {stable['ari_seeds']:.3f}, donors left out {stable['ari_leave_donors_out']:.3f}")
+    res.add("stability is reported for every resolution",
+            all(r["ari_seeds"] is not None and r["ari_leave_donors_out"] is not None for r in q["resolutions"]),
+            "; ".join(f"{r['resolution']:g}: k={r['clusters']}, seeds {r['ari_seeds']:.3f}, "
+                      f"donors {r['ari_leave_donors_out']:.3f}" for r in q["resolutions"]))
+    res.metrics.update({"resolutions": q["resolutions"], "artefact_share": share})
+    return res
+
+
+def uns05_trajectories(ctx: Context) -> Result:
+    """VV-UNS-05: pseudotime and branches between marker-rule states recover the planted lineages."""
+    from scipy.stats import spearmanr
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    t, info = trajectory_of(run, "pt")
+    m = t.merge(truth, on=["dataset", "row"])
+    ok = m["s"].notna()
+    rho = float(spearmanr(m.loc[ok, "pseudotime"], m.loc[ok, "s"]).statistic)
+    res.add(f"PT (branching, Slingshot): Spearman with the true position ≥ {lim['uns05_rho']}",
+            rho >= lim["uns05_rho"], f"{rho:.3f} over {int(ok.sum())} nuclei, {info['lineages']} lineages")
+    lin = info["lineage_of_end"]
+    res.add("each declared end has its own lineage",
+            None not in lin.values() and len(set(lin.values())) == len(lin), f"{lin}")
+    past = ok & (m["s"] > T.BRANCH + lim["uns05_margin"]) & (m["branch"] >= 0)
+    want = np.where(m.loc[past, "branch"] == 1, lin.get("PT failed"), lin.get("PT repaired"))
+    acc = float((m.loc[past, "lineage"].to_numpy() == want).mean())
+    res.add(f"branch assignment past the branch point ≥ {lim['uns05_branch']:.0%} correct", acc >= lim["uns05_branch"],
+            f"{acc:.1%} of {int(past.sum())} nuclei with s > {T.BRANCH + lim['uns05_margin']:g}")
+    te, ie = trajectory_of(run, "ec")
+    me = te.merge(truth, on=["dataset", "row"])
+    ok = me["a"].notna()
+    rho_e = float(spearmanr(me.loc[ok, "pseudotime"], me.loc[ok, "a"]).statistic)
+    res.add(f"endothelium (linear, diffusion pseudotime): Spearman ≥ {lim['uns05_rho']}", rho_e >= lim["uns05_rho"],
+            f"{rho_e:.3f} over {int(ok.sum())} nuclei")
+    res.notes.append("Trajectories run in diffusion-map space of their scope (its own variable genes, PCA and "
+                     "Harmony). States are marker rules within the PT and endothelial labels. R Slingshot "
+                     "fixtures (verification) are to come.")
+    res.metrics.update({"pt_rho": rho, "pt_branch": acc, "ec_rho": rho_e})
+    # the other technologies (E4.1): Xenium and imaging, each against its own limit
+    summary, runs, ttruth = tech_runs(ctx)
+    rows = []
+    for tech, limit in (("xenium", "uns05_rho_sparse"), ("imaging", "uns05_rho_imaging")):
+        r = runs[tech]
+        t, info = trajectory_of(r, "pt")
+        m = t.merge(ttruth[tech], on=["dataset", "row"])
+        ok = m["s"].notna() & m["pseudotime"].notna()
+        rp = float(spearmanr(m.loc[ok, "pseudotime"], m.loc[ok, "s"]).statistic)
+        lin = info["lineage_of_end"]
+        past = ok & (m["s"] > T.BRANCH + lim["uns05_margin"]) & (m["branch"] >= 0)
+        want = np.where(m.loc[past, "branch"] == 1, lin.get("PT failed"), lin.get("PT repaired"))
+        ba = float((m.loc[past, "lineage"].to_numpy() == want).mean())
+        te, _ = trajectory_of(r, "ec")
+        me = te.merge(ttruth[tech], on=["dataset", "row"])
+        oke = me["a"].notna()
+        re_ = float(spearmanr(me.loc[oke, "pseudotime"], me.loc[oke, "a"]).statistic)
+        name = "Xenium (v1 and 5K)" if tech == "xenium" else "3D cytometry"
+        res.add(f"{name}, PT: Spearman ≥ {lim[limit]}", rp >= lim[limit],
+                f"{rp:.3f} over {int(ok.sum())} cells, {info['lineages']} lineages")
+        res.add(f"{name}, PT: branch assignment ≥ {lim['uns05_branch']:.0%} correct", ba >= lim["uns05_branch"],
+                f"{ba:.1%} of {int(past.sum())} cells")
+        res.add(f"{name}, endothelium: Spearman ≥ {lim[limit]}", re_ >= lim[limit], f"{re_:.3f}")
+        rows.append({"technology": tech, "pt_rho": rp, "pt_branch": ba, "ec_rho": re_, "lineages": info["lineages"],
+                     "pt_cells_without_pseudotime": int((~m["pseudotime"].notna()).sum())})
+    res.notes.append("Xenium and imaging trajectories are fitted on their programmes' genes or markers "
+                     "(`trajectories[].features`): Xenium's counts are about ten times sparser than the "
+                     "nuclei's, and most imaging markers do not vary within a type. Their limit is 0.8 "
+                     "(the plan's draft for imaging; Xenium reached it, not the RNA limit).")
+    res.tables["uns05_technologies"] = pd.DataFrame(rows)
+    res.metrics["technologies"] = rows
+    return res
+
+
+def _experiment(ctx, cat, summary, run):
+    from ...experiments.run import Experiments
+    from ...experiments.spec import ExperimentSpec
+    if "e4-exp" not in ctx.memo:
+        a = {"analysis": run["ref"], "run": run["run_id"]}
+        spec = ExperimentSpec(
+            name="vv-uns06", release="r1", source={"objects": "ingested"},
+            select={"cohorts": sorted(T.COHORTS), "datasets": summary["datasets"]},
+            design={"outcomes": [{"progression": {**a, "trajectory": "pt"}},
+                                 {"progression": {**a, "trajectory": "ec"}},
+                                 {"clusters": a},
+                                 {"along_pseudotime": {**a, "trajectory": "pt", "lineage": "PT repaired"}}],
+                    "contrasts": [["AKI", "REF"], ["CKD", "REF"]]}, seed=0)
+        ex = Experiments(cat)
+        ctx.memo["e4-exp"] = ex.run(ex.plan(spec))
+    return ctx.memo["e4-exp"]
+
+
+def uns06_cohorts(ctx: Context) -> Result:
+    """VV-UNS-06: cohorts compared along trajectories with the donor as the unit: the per-donor
+    progression follows the planted donor positions, the planted shifts are detected, tests on
+    donor summaries hold their level under permuted cohorts, and a test pooling cells does not."""
+    from pathlib import Path
+
+    from scipy.stats import mannwhitneyu, spearmanr
+
+    from ...stats import linear
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    rec = _experiment(ctx, cat, summary, run)
+    f = Path(rec["folder"])
+    donors = pd.read_csv(folder / "truth" / "s5_donors.csv")
+    units = pd.read_csv(f / "datasets.csv")
+    unit_of = dict(zip(units["id"], units["unit"].astype(str), strict=False))
+    donors["unit"] = donors["dataset"].map(unit_of)
+    pg = pd.read_csv(f / "base" / "progression.csv")
+    pg["unit"] = pg["unit"].astype(str)
+    # 1. the per-donor summaries follow the planted donor positions
+    rows = []
+    for o, measure, col in ((0, "mean pseudotime", "mean_s"), (0, "share PT failed", "failed"),
+                            (1, "mean pseudotime", "mean_a")):
+        y = pg[(pg["outcome"] == o) & (pg["measure"] == measure)].merge(donors, on="unit")
+        rho = float(spearmanr(y["value"], y[col]).statistic)
+        rows.append({"outcome": o, "measure": measure, "truth": col, "donors": len(y), "rho": rho})
+    tab = pd.DataFrame(rows)
+    res.tables["uns06_donor_truth"] = tab
+    worst = tab.loc[tab["measure"] == "mean pseudotime", "rho"].min()
+    res.add(f"per-donor mean pseudotime follows the planted donor positions (Spearman ≥ {lim['uns06_donor_rho']})",
+            worst >= lim["uns06_donor_rho"], "; ".join(f"{r.measure} ({r.truth}): {r.rho:.3f} over {r.donors}"
+                                                       for r in tab.itertuples()))
+    fr = float(tab.loc[tab["measure"] == "share PT failed", "rho"].iloc[0])
+    res.add(f"the per-donor share of failed repair follows the planted share (Spearman ≥ {lim['uns06_share_rho']})",
+            fr >= lim["uns06_share_rho"], f"{fr:.3f}")
+    # 2. the planted shifts are detected
+    r = pd.read_csv(f / "stats" / "results.csv")
+    r = r[r["kind"] == "progression"]
+    hit = r[(r["contrast"] == "AKI vs REF") & (r["outcome"] == 0) & r["feature"].str.startswith("mean pseudotime")]
+    hit_e = r[(r["contrast"] == "AKI vs REF") & (r["outcome"] == 1) & r["feature"].str.startswith("mean pseudotime")]
+    ok = len(hit) == 1 and len(hit_e) == 1 and hit["p"].iloc[0] < 0.05 and hit_e["p"].iloc[0] < 0.05 \
+        and hit["estimate"].iloc[0] > 0 and hit_e["estimate"].iloc[0] > 0
+    res.add("the planted AKI shift along both lineages is detected (AKI vs REF, p < 0.05, positive)", ok,
+            f"PT: {hit[['estimate', 'p']].to_dict('records')}; EC: {hit_e[['estimate', 'p']].to_dict('records')}")
+    fail = r[(r["contrast"] == "CKD vs REF") & (r["outcome"] == 0) & r["feature"].str.startswith("share PT failed")]
+    res.add("the planted CKD excess of failed repair is detected (p < 0.05, positive)",
+            len(fail) == 1 and fail["p"].iloc[0] < 0.05 and fail["estimate"].iloc[0] > 0,
+            f"{fail[['estimate', 'p']].to_dict('records')}")
+    # 3. calibration: cohorts permuted among donors; the donor-level test vs a test pooling cells
+    cells = pd.read_csv(f / "base" / "progression_cells.csv")
+    cells = cells[cells["outcome"] == 0].assign(unit=lambda d: d["unit"].astype(str))
+    y = pg[(pg["outcome"] == 0) & (pg["measure"] == "mean pseudotime")].set_index("unit")["value"]
+    ref_aki = donors[donors["cohort"].isin(["REF", "AKI"])]
+    ids = ref_aki["unit"].to_numpy()
+    n_a = int((ref_aki["cohort"] == "AKI").sum())
+    rng = np.random.default_rng(ctx.spec.seed)
+    reps = lim["uns06_reps"]
+    rej_d = rej_c = 0
+    by_unit = {u: g["pseudotime"].to_numpy() for u, g in cells.groupby("unit")}
+    for _ in range(reps):
+        lab = np.zeros(len(ids), bool)
+        lab[rng.choice(len(ids), n_a, replace=False)] = True
+        X = np.column_stack([np.ones(len(ids)), lab.astype(float)])
+        fit = linear.ols(y.reindex(ids).to_numpy(), X)
+        rej_d += fit.contrast(np.array([0.0, 1.0]))["p"][0] < 0.05
+        a = np.concatenate([by_unit[u] for u in ids[lab]])
+        b = np.concatenate([by_unit[u] for u in ids[~lab]])
+        rej_c += mannwhitneyu(a, b).pvalue < 0.05
+    lo, hi = lim["uns06_band"]
+    res.add(f"under permuted cohorts the donor-level test holds its level ({lo:.1%}–{hi:.1%})",
+            lo <= rej_d / reps <= hi, f"{rej_d / reps:.1%} of {reps} permutations rejected at 5 %")
+    res.add("a test pooling cells is shown to be anticonservative (as VV-STAT-02)",
+            rej_c / reps >= lim["uns06_pooled"],
+            f"{rej_c / reps:.1%} rejected (cells as if independent; {sum(len(by_unit[u]) for u in ids)} cells, {len(ids)} donors)")
+    # 4. clusters: counts are the run's cells per donor and cluster; the run is recorded
+    cl = pd.read_csv(f / "base" / "clusters.csv")
+    c = cells_of(run)
+    c["unit"] = c["dataset"].map(unit_of)
+    want = c.groupby(["unit", "cluster"]).size()
+    got = cl.assign(cluster=cl["cell_type"].str.replace("cluster ", "").astype(int),
+                    unit=cl["unit"].astype(str)).set_index(["unit", "cluster"])["count"]
+    same = bool((got.reindex(want.index).fillna(-1) == want).all() and got.sum() == want.sum())
+    res.add("cluster counts per donor equal an independent count of the run's cells, and the run is recorded",
+            same and rec["variants"]["base"].get("analysis_runs", {}).get("2", "").endswith(run["run_id"]),
+            f"{int(want.sum())} cells; analysis runs {rec['variants']['base'].get('analysis_runs')}")
+    # 5. along pseudotime: the planted cohort × pseudotime gene is found; the other genes are not
+    gene = T.INTERACTION["gene"]
+    ap = pd.read_csv(f / "stats" / "results.csv")
+    ap = ap[(ap["kind"] == "along_pseudotime") & ap["p"].notna()]
+    hit = ap[(ap["gene"] == gene) & (ap["contrast"] == f"{T.INTERACTION['cohort']} vs REF")]
+    res.add(f"along pseudotime: the planted {gene} × AKI interaction is found (q < 0.05, rising)",
+            len(hit) == 1 and hit["q"].iloc[0] < 0.05 and hit["estimate"].iloc[0] > 0,
+            f"{hit[['estimate', 'p', 'q', 'n_units']].to_dict('records')}")
+    null = ap[~((ap["gene"] == gene) & (ap["contrast"] == f"{T.INTERACTION['cohort']} vs REF"))]
+    fp = float((null["p"] < 0.05).mean())
+    fq = int((null["q"] < 0.05).sum())
+    res.add(f"along pseudotime: genes without an interaction are rarely significant (≤ {lim['uns06_along_fp']:.0%} "
+            "at p < 0.05)", fp <= lim["uns06_along_fp"],
+            f"{fp:.1%} of {len(null)} gene × contrast tests at p < 0.05; {fq} at q < 0.05")
+    # permutation calibration of the slope test, all genes but the planted one at once
+    from ...experiments.aggregate import pseudotime_slopes
+    at = pd.read_csv(f / "base" / "along_pseudotime.csv")
+    at = at[at["outcome"] == 3].assign(unit=lambda d: d["unit"].astype(str))
+    sl = pseudotime_slopes(at, 10, 3)
+    S = sl[sl["gene"] != gene].pivot(index="unit", columns="gene", values="slope").reindex(ids)
+    S = S.dropna(axis=0, how="all").dropna(axis=1)            # units with a slope; genes with one in each
+    kept = S.index.to_numpy()
+    n_k = int(donors.set_index("unit").loc[kept, "cohort"].eq("AKI").sum())
+    rej = 0.0
+    for _ in range(lim["uns06_reps"]):
+        lab = np.zeros(len(kept), bool)
+        lab[rng.choice(len(kept), n_k, replace=False)] = True
+        X = np.column_stack([np.ones(len(kept)), lab.astype(float)])
+        rej += float((linear.ols(S.to_numpy(), X).contrast(np.array([0.0, 1.0]))["p"] < 0.05).mean())
+    rate = rej / lim["uns06_reps"]
+    res.add(f"along pseudotime: under permuted cohorts the slope test holds its level ({lo:.1%}–{hi:.1%})",
+            lo <= rate <= hi, f"{rate:.1%} over {S.shape[1]} genes × {lim['uns06_reps']} permutations of {len(kept)} donors")
+    res.metrics.update({"donor_rho": rows, "null_donor": rej_d / reps, "null_cells": rej_c / reps,
+                        "along_fp": fp, "along_null": rate})
+    return res
+
+
+def uns11_views(ctx: Context) -> Result:
+    """VV-UNS-11: the Analyses views (E4.12) through their web path, on the S5 run."""
+    import inspect
+    from pathlib import Path
+
+    from ...expression import ExpressionStore
+    from ...gui import plotspec
+    from ...gui.viewmodels import AnalysesVM
+    from ...service import ENDPOINTS, ServiceError, contract
+    from ...service.local import LocalService
+    res = Result()
+    folder, cat, summary, run, truth = setup(ctx)
+    svc = LocalService(cat)
+    name, rid = run["analysis"], run["run_id"]
+    eps = ("analyses", "analysis_run", "analysis_embedding", "analysis_trajectory")
+    src = inspect.getsource(contract._analysis_cases)
+    ok = all(e in ENDPOINTS and f'("{e}"' in src for e in eps)
+    res.add("the endpoints are declared and have contract cases (in-process against REST, run by VV-GUI-04)", ok,
+            ", ".join(ENDPOINTS[e].path for e in eps if e in ENDPOINTS), "declared, with cases")
+    f = Path(run["folder"])
+    cells = pd.read_parquet(f / "cells.parquet")
+    emb = np.load(f / "embedding.npz")
+    s = svc.analysis_run(name, rid)
+    e = svc.analysis_embedding(name, rid, color="cluster", max_points=10 ** 7)
+    xy = np.array([[r["x"], r["y"]] for r in e["rows"]])
+    same_xy = e["mode"] == "points" and np.array_equal(xy, emb["integrated"][:, :2])
+    same_c = [r["value"] for r in e["rows"]] == cells["cluster"].astype(str).tolist()
+    # a gene: log1p CP10k from the expression store, computed here independently
+    es = ExpressionStore.of(cat)
+    g = svc.analysis_embedding(name, rid, color="gene:LRP2", max_points=10 ** 7)
+    want = []
+    for d, part in cells.groupby("dataset", sort=False):
+        m = es.matrix(d).tocsr()
+        feats = es.features(d)
+        is_gene = (feats["type"] == "Gene Expression").to_numpy()
+        lib = np.asarray(m[:, np.flatnonzero(is_gene)].sum(1)).ravel()
+        x = np.asarray(m[:, int(np.flatnonzero(feats["name"].to_numpy() == "LRP2")[0])].todense()).ravel()
+        want.append(pd.Series(np.log1p(x[part["row"]] / lib[part["row"]] * 1e4), index=part.index))
+    want = pd.concat(want).sort_index().to_numpy()
+    d_gene = float(np.abs(np.array([r["value"] for r in g["rows"]]) - want).max())
+    t, _ = trajectory_of(run, "pt")
+    tr = svc.analysis_trajectory(name, rid, "pt", gene="SPP1", bins=8)
+    got = {r["donor"]: r["pseudotime"] for r in tr["donors"]}
+    ind = t.dropna(subset=["pseudotime"]).groupby("donor")["pseudotime"].mean()
+    d_prog = max(abs(got[k] - v) for k, v in ind.items()) if set(got) == set(ind.index) else np.inf
+    per = pd.DataFrame(tr["along"])
+    line = pd.DataFrame(tr["cohorts"]).set_index(["cohort", "bin"])["value"]
+    d_line = float((per.groupby(["cohort", "bin"])["value"].mean() - line).abs().max())
+    res.add("the views show the run unchanged: embedding positions and clusters, a gene's log1p CP10k, each donor's "
+            "mean pseudotime, cohort lines as the mean of their donors",
+            same_xy and same_c and d_gene < 1e-9 and d_prog < 1e-12 and d_line < 1e-12,
+            f"positions {'identical' if same_xy else 'differ'}, clusters {'identical' if same_c else 'differ'}; "
+            f"gene {d_gene:.1e}; progression {d_prog:.1e}; lines {d_line:.1e}", "identical")
+    specs = [*s["specs"].values(), e["spec"], g["spec"], *tr["specs"].values(),
+             svc.analysis_embedding(name, rid, color="pseudotime:ec", space="pca", max_points=200, bins=30)["spec"],
+             svc.analysis_embedding(name, rid, color="state:PT failed", max_points=200, bins=30)["spec"]]
+    probs = [p for x in specs for p in plotspec.problems(x)]
+    res.add("every view is a valid plot specification (stability, markers, embeddings, progression, gene along "
+            "pseudotime)", not probs, "; ".join(probs[:3]) or f"{len(specs)} valid", "no problems")
+    sel = {k: (x.get("usermeta") or {}).get("select", {}).get("field") for k, x in
+           {**s["specs"], **tr["specs"]}.items()}
+    v = AnalysesVM(svc)
+    v.load()
+    v.open(name, rid)
+    v.color(f"cluster@{s['quality']['resolutions'][-1]['resolution']:g}")
+    v.lineage("ec", gene="SELE")
+    vm_ok = v.error is None and v.embedding and v.trajectory and v.trajectory["gene"] == "SELE"
+    res.add("drill-down: a resolution recolours the embedding by its clusters, a cluster selects its markers, a donor "
+            "point selects the donor", sel == {"stability": "resolution", "markers": "cluster", "progression": "donor",
+                                               "along": "donor"} and bool(vm_ok),
+            f"select {sel}; view-model {'works' if vm_ok else v.error}", "all")
+    errs = []
+    for fn, kw, status in ((svc.analysis_run, {"name": name, "run": "nope"}, 404),
+                           (svc.analysis_embedding, {"name": name, "run": rid, "color": "nope"}, 404),
+                           (svc.analysis_embedding, {"name": name, "run": rid, "space": "umap"}, 400),
+                           (svc.analysis_trajectory, {"name": name, "run": rid, "trajectory": "pt", "bins": 1}, 400),
+                           (svc.analysis_trajectory, {"name": name, "run": rid, "trajectory": "pt",
+                                                      "gene": "NOT-A-GENE"}, 404)):
+        try:
+            fn(**kw)
+            errs.append(f"{fn.__name__} {kw}: no error")
+        except ServiceError as err:
+            if err.status != status:
+                errs.append(f"{fn.__name__}: {err.status}")
+    res.add("bad requests are refused with their status", not errs, "; ".join(errs) or "404, 400", "as declared")
+    note = (Path(__file__).resolve().parents[2] / "gui" / "web" / "analyses.md").read_text(encoding="utf-8")
+    listed = all(f"`{ENDPOINTS[x].path}`" in note for x in eps)
+    res.add("the web-readiness note lists the endpoints", listed, "listed" if listed else "absent", "listed")
+    return res
+
+
+def domain_spec(summary, name="vv-s5-visium", **kw):
+    """S5's Visium sections: log CP10k without z-scores (spots' compositions show in their
+    well-expressed genes), no integration (one panel), and four domains."""
+    from ...unsupervised.spec import AnalysisSpec
+    d = {"name": name, "release": "r1", "select": {"cohorts": sorted(T.COHORTS), "datasets": summary["visium"]["datasets"]},
+         "features": {"hvg": 500}, "reduce": {"pcs": 20, "scale": False}, "integrate": {"method": "none", "batch": []},
+         "cluster": {"resolution": [0.3], "stability": {"seeds": 0, "repeats": 0}},
+         "domains": {"n": len(T.VISIUM_DOMAINS)}, "seed": 0}
+    d.update(kw)
+    return AnalysisSpec.model_validate(d)
+
+
+def visium(ctx: Context):
+    """S5 with its Visium sections (E4.7), analysed once with domains."""
+    if "e4v" in ctx.memo:
+        return ctx.memo["e4v"]
+    from ...unsupervised import Analyses
+    folder, cat, summary = _catalog(ctx, "e4v", technologies=("snrnaseq", "visium"))
+    run = Analyses(cat).run(domain_spec(summary))
+    ctx.memo["e4v"] = (folder, cat, summary, run)
+    return ctx.memo["e4v"]
+
+
+STATE_BINS, STATE_BRANCH = 4, 0.5
+
+
+def state_reference(cat, summary, analysis="vv-s5", bins=STATE_BINS):
+    """A reference of S5's snRNA-seq with PT split by the analysis' PT trajectory (E4.7b)."""
+    from ...references import ReferenceRegistry, ReferenceSpec
+    from ..synth.omics import HIERARCHY, MAPPINGS
+    have = {(m["source"], m["label"]) for m in MAPPINGS}
+    maps = list(MAPPINGS) + [{"source": "anndata:cell_type", "label": x, "to": x} for x in T.TYPES
+                             if ("anndata:cell_type", x) not in have]
+    spec = ReferenceSpec(name="vv-s5-states", release="r1", select={"modality": ["snrnaseq"],
+                                                                    "datasets": summary["datasets"]},
+                         hierarchy={"nodes": HIERARCHY, "mappings": maps},
+                         states={"analysis": analysis, "trajectory": "pt", "type": "PT", "bins": bins,
+                                 "branch": STATE_BRANCH})
+    return ReferenceRegistry.of(cat).build(cat, spec)
+
+
+def visium_states(ctx: Context):
+    """The snRNA-seq analysis (with the PT trajectory), the reference with its states, and every
+    Visium section deconvolved against it with the built-in nnls through the engine."""
+    if "e4vs" in ctx.memo:
+        return ctx.memo["e4vs"]
+    from ...engine import Engine
+    from ...pipelines.spec import PipelineSpec
+    from ...unsupervised import Analyses
+    folder, cat, summary, run = visium(ctx)
+    rna = Analyses(cat).run(spec(summary))
+    rec = state_reference(cat, summary)
+    ps = PipelineSpec.model_validate({"metaatlas_pipeline_version": 1, "name": "vv-s5-states", "version": 1,
+                                      "adapter": "deconvolution", "requires": {"modality": ["visium"]},
+                                      "steps": [{"method": "nnls", "reference": rec["ref"]}]})
+    cat.register_pipeline(ps)
+    eng = Engine(cat)
+    out = eng.run(eng.plan(ps.ref))
+    ctx.memo["e4vs"] = (rna, rec, out)
+    return ctx.memo["e4vs"]
+
+
+def _expected_calibration(p_max, correct, bins=10) -> float:
+    p_max, correct = np.asarray(p_max, float), np.asarray(correct, float)
+    edges = np.linspace(0, 1, bins + 1)
+    k = np.clip(np.digitize(p_max, edges[1:-1]), 0, bins - 1)
+    return float(sum(abs(p_max[k == b].mean() - correct[k == b].mean()) * (k == b).sum()
+                     for b in range(bins) if (k == b).any()) / len(p_max))
+
+
+def uns08_domains(ctx: Context) -> Result:
+    """VV-UNS-08 (domains, E4.7): spatial domains recover the planted regions of S5's Visium
+    sections, their probabilities are calibrated, smoothing helps the noisy spots, and the donor
+    proportions follow the planted ones and reach the cohort comparison."""
+    from pathlib import Path
+
+    from ...experiments.run import Experiments
+    from ...experiments.spec import ExperimentSpec
+    from ...unsupervised import domains as D
+    from ...unsupervised import methods as M
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run = visium(ctx)
+    f = Path(run["folder"])
+    ost = ObjectStore.of(cat)
+    tr = pd.concat([pd.read_csv(folder / "truth" / "s5" / f"{d}.spots.csv").assign(dataset=d)
+                    for d in summary["visium"]["datasets"]], ignore_index=True)
+    bc = pd.concat([ost.read(d)[["spots: barcode"]].rename(columns={"spots: barcode": "barcode"})
+                    .assign(dataset=d, row=lambda x: np.arange(len(x))) for d in summary["visium"]["datasets"]])
+    dom = pd.read_parquet(f / "domains.parquet")
+    t = (dom.merge(bc, on=["dataset", "row"]).merge(tr.drop(columns=["x_um", "y_um"]).rename(columns={"domain": "truth"}),
+                                                    on=["dataset", "barcode"]))
+    names = list(T.VISIUM_DOMAINS)
+    codes = pd.Categorical(t["truth"], categories=names).codes
+    a = M.ari(t["domain"], codes)
+    mp = pd.crosstab(t["domain"], t["truth"]).idxmax(axis=1)
+    found = sorted(set(mp.values)) == sorted(names)
+    correct = (t["domain"].map(mp) == t["truth"]).to_numpy()
+    res.add(f"the most likely domain recovers the planted regions (ARI ≥ {lim['uns08_ari']}), each region its own "
+            "domain", a >= lim["uns08_ari"] and found,
+            f"ARI {a:.3f}; {correct.mean():.1%} of {len(t)} spots right; domains → {mp.to_dict()}")
+    # the same model on the same embedding: smoothing off, and started from the truth (the oracle)
+    cells = pd.read_parquet(f / "cells.parquet")
+    H = np.load(f / "embedding.npz")["integrated"]
+    dm = domain_spec(summary).domains
+    tot = cells["total_counts"].to_numpy(float)
+    Y = D.regress_depth(H[:, : dm.dims], tot)
+    depth = tot / np.median(tot)
+    W = D.section_weights(dom[["x_um", "y_um"]].to_numpy(), dom["dataset"].to_numpy(), dm.radius_um)
+    key = cells[["dataset", "row"]].merge(t[["dataset", "row", "truth", "noisy"]], on=["dataset", "row"], how="left")
+    kc = pd.Categorical(key["truth"], categories=names).codes
+    noisy = key["noisy"].to_numpy() == 1
+    oracle = D.fit(Y, W, dm.n, dm.smoothing, 0, dm.iterations, depth=depth, init=kc)
+    ao = M.ari(oracle["q"].argmax(1), kc)
+    res.add(f"the fit reaches the model's optimum near the truth (ARI within {lim['uns08_oracle']} of the fit "
+            "started from the planted regions)", a >= ao - lim["uns08_oracle"], f"{a:.3f} against {ao:.3f}")
+    plain = D.fit(Y, W, dm.n, 0.0, 0, dm.iterations, depth=depth)
+    none = D.fit(Y, None, dm.n, 0.0, 0, dm.iterations, depth=depth)
+    same = bool(np.allclose(plain["q"], none["q"], atol=1e-12))
+    smooth = dom.set_index(["dataset", "row"]).loc[list(zip(cells["dataset"], cells["row"], strict=True)), "domain"]
+    an_s = M.ari(smooth.to_numpy()[noisy], kc[noisy])
+    an_0 = M.ari(plain["q"].argmax(1)[noisy], kc[noisy])
+    a_0 = M.ari(plain["q"].argmax(1), kc)
+    res.add(f"smoothing helps the noisy spots (ARI on them up by ≥ {lim['uns08_noisy_gain']}); smoothing 0 is the "
+            "plain mixture", an_s - an_0 >= lim["uns08_noisy_gain"] and same,
+            f"noisy spots ({noisy.sum()}): {an_0:.3f} → {an_s:.3f}; all spots {a_0:.3f} → {a:.3f}; "
+            f"smoothing 0 equals no neighbours: {same}")
+    # calibration
+    ece = _expected_calibration(t["p_max"], correct)
+    cal = pd.DataFrame(D.calibration(t["p_max"], correct))
+    Wc = D.section_weights(t[["x_um", "y_um"]].to_numpy(), t["dataset"].to_numpy(), dm.radius_um).tocsr()
+    tc = pd.Categorical(t["truth"], categories=names).codes
+    interior = np.array([bool(np.all(tc[Wc.indices[Wc.indptr[i]:Wc.indptr[i + 1]]] == tc[i])) for i in range(len(t))])
+    confident = interior & (t["p_max"].to_numpy() >= 0.95)
+    acc_in = float(correct[confident].mean())
+    res.add(f"the probabilities are calibrated: expected calibration error ≤ {lim['uns08_ece']}; spots inside a "
+            f"region given ≥ 95 % are right ≥ {lim['uns08_interior']:.0%}",
+            ece <= lim["uns08_ece"] and acc_in >= lim["uns08_interior"],
+            f"ECE {ece:.3f}; inside regions {acc_in:.1%} of {confident.sum()}; per bin "
+            + ", ".join(f"{r.bin}: p {r.mean_p:.2f}, right {r.correct:.2f} ({r.spots})" for r in cal.itertuples()))
+    res.notes.append("Boundary spots straddle two regions while the truth is the region at the spot's centre; the "
+                     "model gives each spot one domain, so their middling probabilities are overconfident "
+                     "(see the calibration table). Read a spot's probabilities as its region's evidence.")
+    res.tables["uns08_calibration"] = cal
+    # donor proportions: expected spots per domain against the planted shares
+    tin = tr[tr["in_tissue"] == 1]
+    true_share = pd.crosstab(tin["dataset"], tin["domain"], normalize="index")
+    pk = dom.groupby("dataset")[[f"p_{k}" for k in range(dm.n)]].sum()
+    pk = pk.div(pk.sum(1), axis=0)
+    est = pd.DataFrame({mp[k]: pk[f"p_{k}"] for k in range(dm.n)})
+    rows = []
+    for name in names:
+        r_ = float(np.corrcoef(est[name], true_share.loc[est.index, name])[0, 1])
+        rows.append({"domain": name, "pearson": r_, "true_mean": float(true_share[name].mean()),
+                     "estimated_mean": float(est[name].mean())})
+    tab = pd.DataFrame(rows)
+    res.tables["uns08_donor_shares"] = tab
+    varied = tab[tab["domain"].isin(["injury", "fibrosis"])]
+    res.add(f"each donor's share of the regions that vary by donor (injury, fibrosis) follows the planted share "
+            f"(Pearson ≥ {lim['uns08_share_r']})", bool((varied["pearson"] >= lim["uns08_share_r"]).all()),
+            "; ".join(f"{r.domain}: r {r.pearson:.3f}, mean {r.estimated_mean:.3f} (planted {r.true_mean:.3f})"
+                      for r in tab.itertuples()))
+    # the cohort comparison: expected spots per donor and domain, the run recorded
+    a_ref = {"analysis": run["ref"], "run": run["run_id"]}
+    spec = ExperimentSpec(name="vv-uns08", release="r1", source={"objects": "ingested"},
+                          select={"cohorts": sorted(T.COHORTS), "datasets": summary["visium"]["datasets"]},
+                          design={"outcomes": [{"clusters": {**a_ref, "of": "domains"}}],
+                                  "contrasts": [["AKI", "REF"], ["CKD", "REF"]]}, seed=0)
+    ex = Experiments(cat)
+    rec = ex.run(ex.plan(spec))
+    ef = Path(rec["folder"])
+    units = pd.read_csv(ef / "datasets.csv")
+    unit_of = dict(zip(units["id"], units["unit"].astype(str), strict=False))
+    cl = pd.read_csv(ef / "base" / "clusters.csv").assign(unit=lambda d: d["unit"].astype(str))
+    want = dom.assign(unit=dom["dataset"].map(unit_of)).groupby("unit")[[f"p_{k}" for k in range(dm.n)]].sum()
+    got = cl.assign(k=cl["cell_type"].str.replace("domain ", "").astype(int)).pivot(index="unit", columns="k",
+                                                                                   values="count")
+    eq = bool(np.allclose(got.reindex(want.index).to_numpy(), want.to_numpy(), atol=1e-9))
+    stats = pd.read_csv(ef / "stats" / "results.csv")
+    stats = stats[stats["kind"] == "clusters"]
+    inj = f"domain {int(mp[mp == 'injury'].index[0])}"
+    hit = stats[(stats["contrast"] == "AKI vs REF") & (stats["cell_type"] == inj)] if "cell_type" in stats else stats.iloc[:0]
+    res.add("the cohort comparison takes each donor's expected spots per domain (sums of probabilities), and the run "
+            "is recorded", eq and rec["variants"]["base"].get("analysis_runs", {}).get("0", "").endswith(run["run_id"]),
+            f"{len(want)} donors × {dm.n} domains; equal to the domain table's sums: {eq}; injury ({inj}), AKI vs "
+            f"REF: {hit[['model', 'estimate', 'p', 'q']].to_dict('records') if len(hit) else 'no row'}")
+    res.metrics.update({"ari": a, "oracle_ari": ao, "ari_no_smoothing": a_0, "noisy_ari": an_s,
+                        "noisy_ari_no_smoothing": an_0, "ece": ece, "interior_accuracy": acc_in,
+                        "share_r": rows, "converged": run["domains"]["converged"]})
+    _gradients_and_states(ctx, res, folder, cat, summary, run, t, mp, dm)
+    return res
+
+
+def _gradients_and_states(ctx, res, folder, cat, summary, run, t, mp, dm):
+    """E4.7b: the gradient from cortex to the injured region, and the PT trajectory states in the
+    spots, against the planted PT pseudotime of each spot's cells (mean s)."""
+    from pathlib import Path
+
+    from ...deconvolution import DeconvolutionStore, spot_states
+    from ...unsupervised import Analyses
+    from ...unsupervised import domains as D
+    lim = ctx.limits
+    inv = {v: int(k) for k, v in mp.items()}
+    # the gradient, through the spec: a rerun of the same spec with the gradient named
+    g_spec = domain_spec(summary, domains={"n": dm.n, "gradients": [{"start": inv["cortex"], "end": inv["injury"],
+                                                                     "name": "injury"}]})
+    g_run = Analyses(cat).run(g_spec)
+    gd = pd.read_parquet(Path(g_run["folder"]) / "domains.parquet")
+    dom0 = pd.read_parquet(Path(run["folder"]) / "domains.parquet")
+    same = bool((gd["domain"].to_numpy() == dom0["domain"].to_numpy()).all()
+                and np.allclose(gd["p_max"].to_numpy(), dom0["p_max"].to_numpy(), atol=1e-12))
+    g = gd[["dataset", "row", "gradient:injury"]].merge(t[["dataset", "row", "truth", "mean_s", "injury_distance",
+                                                           "noisy"]], on=["dataset", "row"])
+    sel = g["truth"].isin(["cortex", "injury"]).to_numpy() & np.isfinite(g["mean_s"].to_numpy())
+    x, y = g["gradient:injury"].to_numpy()[sel], g["mean_s"].to_numpy()[sel]
+    r_g = float(np.corrcoef(x, y)[0, 1])
+    nz = g["noisy"].to_numpy()[sel] == 1
+    r_gn = float(np.corrcoef(x[nz], y[nz])[0, 1])
+    from scipy.stats import spearmanr
+    rho_d = float(spearmanr(x, -g["injury_distance"].to_numpy()[sel])[0])
+    inner = g[sel & (g["truth"] == "cortex").to_numpy()]["gradient:injury"].median()
+    core = g[sel & (g["truth"] == "injury").to_numpy()]["gradient:injury"].median()
+    res.add(f"the gradient from cortex to the injured region follows the planted PT pseudotime of the spots' cells "
+            f"(Pearson ≥ {lim['uns08_gradient']} over cortex and injured spots with PT, and on the noisy ones); the "
+            "domains are unchanged by asking for it",
+            r_g >= lim["uns08_gradient"] and r_gn >= lim["uns08_gradient"] and same,
+            f"r {r_g:.3f} over {sel.sum()} spots ({nz.sum()} noisy: r {r_gn:.3f}); Spearman with closeness to the "
+            f"injured region's centre {rho_d:.3f}; median gradient cortex {inner:.2f}, injury {core:.2f}; domains "
+            f"unchanged: {same}")
+    # states in spots
+    rna, rec, out = visium_states(ctx)
+    split = rec["states"]
+    st = DeconvolutionStore.of(cat)
+    key = f"nnls@{rec['ref']}"
+    parts, mapped = [], True
+    for d in summary["visium"]["datasets"]:
+        meta = st.meta(d, key)
+        mapped &= bool(meta) and all(meta["mapping"].get(c) == "PT" for c in split["columns"])
+        tr = pd.read_csv(folder / "truth" / "s5" / f"{d}.spots.csv")
+        parts.append(spot_states(st, d, key, rec).merge(tr, on="barcode").assign(dataset=d))
+    m = pd.concat(parts, ignore_index=True)
+    m = m[m["cells"] > 0].reset_index(drop=True)
+    ok = np.isfinite(m["pseudotime"].to_numpy()) & np.isfinite(m["mean_s"].to_numpy())
+    r_pt = float(np.corrcoef(m["pseudotime"][ok], m["mean_s"][ok])[0, 1])
+    r_share = float(np.corrcoef(m["PT"], m["n:PT"] / m["cells"])[0, 1])
+    res.add(f"each spot's mean PT pseudotime, from its trajectory states' fractions, follows the planted mean of its "
+            f"PT cells (Pearson ≥ {lim['uns08_pseudotime']}); PT's share sums its states; each state maps to PT",
+            r_pt >= lim["uns08_pseudotime"] and mapped,
+            f"r {r_pt:.3f} over {ok.sum()} spots with PT; PT share r {r_share:.3f}; states "
+            + ", ".join(f"{k}: {v['cells']} cells, pseudotime {v['pseudotime']:.2f}" for k, v in split["columns"].items())
+            + (f"; merged {split['merges']}" if split["merges"] else ""))
+    import scipy.sparse as sp
+    W = D.section_weights(m[["x_um", "y_um"]].to_numpy(float), m["dataset"].to_numpy(), dm.radius_um) \
+        + sp.identity(len(m), format="csr")
+    pt_cells = m["PT"].to_numpy() * m["cells"].to_numpy(float)
+    rows = []
+    for end in ("PT failed", "PT repaired"):
+        est = sum(m[c].fillna(0).to_numpy() for c, v in split["columns"].items() if v["lineage"] == end) * pt_cells
+        tru = m[f"n:{end}"].to_numpy(float)
+        n_pt = W @ m["n:PT"].to_numpy(float)
+        k = n_pt >= 3
+        rows.append({"lineage": end, "spots_with": int((tru > 0).sum()),
+                     "neighbourhood_r": float(np.corrcoef((W @ est)[k] / (W @ pt_cells)[k], (W @ tru)[k] / n_pt[k])[0, 1]),
+                     "spot_r": float(np.corrcoef(est / np.maximum(pt_cells, 1e-9), tru / np.maximum(m["n:PT"], 1))[0, 1])})
+    lt = pd.DataFrame(rows)
+    res.tables["uns08_lineages"] = lt
+    fail = lt.set_index("lineage").loc["PT failed"]
+    res.add(f"the failed-repair lineage's share of PT, over each spot's neighbourhood ({dm.radius_um:g} µm), follows "
+            f"the planted share (Pearson ≥ {lim['uns08_lineage']})", fail["neighbourhood_r"] >= lim["uns08_lineage"],
+            "; ".join(f"{r.lineage}: neighbourhoods r {r.neighbourhood_r:.3f}, single spots r {r.spot_r:.3f} "
+                      f"({r.spots_with} spots hold one)" for r in lt.itertuples()))
+    res.notes.append("States in spots are read best over neighbourhoods: a spot holds about three PT cells, so a "
+                     "state's share in one spot is a small count. The repaired lineage is rare in S5's sections "
+                     "(see the table) and is reported, not required.")
+    res.metrics.update({"gradient_r": r_g, "gradient_noisy_r": r_gn, "gradient_distance_rho": rho_d,
+                        "spot_pseudotime_r": r_pt, "pt_share_r": r_share, "lineages": rows,
+                        "reference": rec["ref"], "rna_run": rna["run_id"]})
+
+
+def joint_spec(summary, name="vv-s5-joint", **kw):
+    """S5's snRNA-seq and Xenium (v1 and 5K) in one embedding on their shared genes, harmonised
+    by technology, panel family and site; Xenium labelled by transfer from snRNA-seq (E4.8)."""
+    from ...unsupervised.spec import AnalysisSpec
+    d = {"name": name, "release": "r1",
+         "select": {"cohorts": sorted(T.COHORTS), "datasets": summary["datasets"] + summary["xenium"]["datasets"]},
+         "features": {"hvg": 500}, "reduce": {"pcs": 30},
+         "integrate": {"method": "harmony", "batch": ["panel_family", "site"]},   # (none) for snRNA-seq
+         "cluster": {"resolution": [0.2], "stability": {"seeds": 0, "repeats": 0}},
+         "transfer": {"reference": {"modality": ["snrnaseq"]}, "query": {"modality": ["xenium"]}}, "seed": 0}
+    d.update(kw)
+    return AnalysisSpec.model_validate(d)
+
+
+HELD_OUT = "Podocyte"
+
+
+def uns15_transfer(ctx: Context) -> Result:
+    """VV-UNS-15 (E4.8): an atlas RNA reference (snRNA-seq and Xenium in one embedding) labels
+    the Xenium cells by transfer, with a calibrated confidence, and flags cells of a type the
+    reference lacks."""
+    import json
+    from pathlib import Path
+
+    from ...unsupervised import Analyses
+    from ...unsupervised import transfer as TR
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, _, _ = setup(ctx)
+    run = Analyses(cat).run(joint_spec(summary))
+    f = Path(run["folder"])
+    info = json.loads((f / "transfer.json").read_text(encoding="utf-8"))
+    tab = pd.read_parquet(f / "transfer.parquet")
+    xd = summary["xenium"]["datasets"]
+    truth = truth_cells(folder, summary, xd)
+    fam = dict(zip(xd, _families(folder, xd), strict=True))
+    j = tab.merge(truth[["dataset", "row", "type"]], on=["dataset", "row"], how="left")
+    assigned = (j["status"] == TR.ASSIGNED).to_numpy()
+    right = (j["best"] == j["type"]).to_numpy()
+    acc = float(right[assigned].mean())
+    share = float(assigned.mean())
+    per_fam = {f_: float(right[assigned & (j["dataset"].map(fam) == f_).to_numpy()].mean())
+               for f_ in sorted(set(fam.values()))}
+    rec = pd.DataFrame([{"type": ty, "cells": int((j["type"] == ty).sum()),
+                         "assigned": float(assigned[(j["type"] == ty).to_numpy()].mean()),
+                         "right": float(right[assigned & (j["type"] == ty).to_numpy()].mean())}
+                        for ty in sorted(j["type"].dropna().unique())])
+    res.tables["uns15_types"] = rec
+    res.add(f"Xenium cells labelled by transfer from snRNA-seq are right (≥ {lim['uns15_accuracy']:.0%}; each "
+            f"panel family ≥ {lim['uns15_family']:.0%}), and most are labelled (≥ {lim['uns15_assigned']:.0%})",
+            acc >= lim["uns15_accuracy"] and min(per_fam.values()) >= lim["uns15_family"]
+            and share >= lim["uns15_assigned"],
+            f"{acc:.2%} of {assigned.sum()} labelled cells right ({share:.1%} of {len(j)} labelled; "
+            + ", ".join(f"{k}: {v:.2%}" for k, v in per_fam.items()) + f"); status {info['status']}")
+    ece = TR.expected_calibration(j["confidence"].to_numpy()[assigned], right[assigned])
+    lo = info.get("leave_donor_out") or {}
+    res.add(f"the confidence is calibrated on the Xenium cells (expected calibration error ≤ {lim['uns15_ece']}); "
+            "the reference's own leave-one-donor-out accuracy is reported",
+            ece <= lim["uns15_ece"] and lo.get("accuracy") is not None,
+            f"ECE {ece:.4f}; leave-one-donor-out over {lo.get('donors')} donors: accuracy {lo.get('accuracy', 0):.4f}, "
+            f"ECE {lo.get('ece', float('nan')):.4f}")
+    # a type missing from the reference: the same embedding, the reference without it
+    cells = pd.read_parquet(f / "cells.parquet")
+    H = np.load(f / "embedding.npz")["integrated"]
+    isx = cells["dataset"].isin(xd).to_numpy()
+    ref = ~isx & cells["label"].notna().to_numpy() & (cells["label"] != HELD_OUT).to_numpy()
+    sup = TR.support(cells["cluster"].to_numpy(), ref)
+    out, classes = TR.transfer(H[ref], cells["label"].to_numpy()[ref], H[isx],
+                               query_support=cells.loc[isx, "cluster"].map(sup).to_numpy())
+    key = cells.loc[isx, ["dataset", "row"]].reset_index(drop=True)
+    ty = key.merge(truth[["dataset", "row", "type"]], on=["dataset", "row"], how="left")["type"].to_numpy()
+    held = ty == HELD_OUT
+    novel = (out["status"] == TR.NOVEL).to_numpy()
+    caught, false = float(novel[held].mean()), float(novel[~held].mean())
+    wrong = int(((out["status"] == TR.ASSIGNED).to_numpy() & held).sum())
+    res.add(f"cells of a type the reference lacks ({HELD_OUT}, left out of it) are flagged novel (≥ "
+            f"{lim['uns15_novel']:.0%}), other cells seldom (≤ {lim['uns15_false_novel']:.0%})",
+            caught >= lim["uns15_novel"] and false <= lim["uns15_false_novel"] and HELD_OUT not in classes,
+            f"{caught:.1%} of {held.sum()} {HELD_OUT} cells novel, {wrong} given another label; {false:.2%} of the "
+            f"other {(~held).sum()} cells novel")
+    # traceable: the cells' table carries the labels; the run records the transfer
+    ct = cells.loc[isx, "transferred"].to_numpy(dtype=object)
+    same = bool(np.array_equal(pd.Series(ct).fillna("").to_numpy(), tab["label"].fillna("").to_numpy()))
+    res.add("the cells' table carries the transferred labels, and the run records the transfer",
+            same and run.get("transfer", {}).get("query_cells") == int(isx.sum()),
+            f"equal: {same}; run.json transfer {run.get('transfer')}")
+    res.notes.append("Myofibroblasts are labelled fibroblasts: the snRNA-seq reference labels them so. Transferred "
+                     "labels are the reference's vocabulary.")
+    res.notes.append("Novelty is read from the joint clusters at the run's chosen resolution: a population the "
+                     "reference lacks must form its own cluster to be flagged.")
+    res.metrics.update({"accuracy": acc, "assigned": share, "families": per_fam, "ece": ece, "leave_donor_out": lo,
+                        "novel_caught": caught, "novel_false": false, "run": run["run_id"]})
+    return res
+
+
+CHECKS = {"uns15_transfer": uns15_transfer, "uns08_domains": uns08_domains, "uns11_views": uns11_views, "uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
+          "uns04_flags": uns04_flags, "uns05_trajectories": uns05_trajectories}

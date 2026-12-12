@@ -13,6 +13,8 @@ never run again.
   (`pip install --no-deps ibif-napari`, plus scikit-image), not napari itself.
 - `vtea-core` runs a whole `.vtea.json` protocol as one step, with the dataset's voxel size.
 - `external-command` runs any program on a file contract (see `ExternalCommand`).
+- `deconvolution` deconvolves Visium spots against a registered reference (E2.5; see
+  `metaatlas.pipelines.deconvolve`).
 """
 from __future__ import annotations
 
@@ -54,6 +56,7 @@ class StepContext:
     inputs: dict[str, Path]         # earlier step name -> its output folder
     out: Path                       # this step's output folder (empty, written by the step)
     files: list[dict] = field(default_factory=list)
+    store: Path | None = None       # the store folder (references, E2.5)
     _image: Any = None
 
     @property
@@ -480,7 +483,9 @@ class ExternalCommand:
         return normalize(raw, dataset, channels, adapter=f"pipeline:{self.name}")
 
 
-ADAPTERS = {a.name: a for a in (IbifNapari(), VteaCore(), ExternalCommand())}
+from .deconvolve import DeconvolutionAdapter  # noqa: E402
+
+ADAPTERS = {a.name: a for a in (IbifNapari(), VteaCore(), ExternalCommand(), DeconvolutionAdapter())}
 
 
 def adapter(name):

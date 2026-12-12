@@ -17,6 +17,7 @@ selected cohorts → donor-level summaries, ready for the statistics of M5.
         - composition: {types: [Macrophage, T cell]}       # proportions (all types if omitted)
         - feature: {name: "cells: CD68 mean", by: cell_type}
         - expression: {genes: [HAVCR1], types: [PT]}       # counts (Xenium, snRNA-seq): pseudobulk
+        - niche: {definition: kidney-niches@2}             # niche proportions (E3.7)
       contrasts: [[AKI, REF], [CKD, REF]]
       covariates: [sex, age_band]
       batch: [site]
@@ -72,11 +73,31 @@ class Composition(BaseModel):
     unassigned: Literal["drop", "keep"] = "drop"
 
 
+class NicheSource(BaseModel):
+    """Where an outcome's niches come from (E3.7): an integration run's niche assignment
+    (`niche_windows.csv`). Visium spots take their own niche; cells of an imaging section take
+    the niche of the nearest window centre (within 1.5 × the windows' spacing)."""
+
+    model_config = ConfigDict(extra="forbid")
+    integration: str = Field(min_length=1)
+    run: str | None = None                    # default: the integration's latest run with niches
+    modality: str | None = None               # e.g. "visium:corrected"; default: each dataset's own
+
+
 class Feature(BaseModel):
+    """An object-table column per unit × cell type (or × niche, `by: niche`, E3.7: niche
+    protein profiles)."""
     model_config = ConfigDict(extra="forbid")
     name: str                                 # an object table column, e.g. "cells: CD68 mean"
     by: str | None = "cell_type"
     types: list[str] | None = None
+    niches: NicheSource | None = None         # with by: niche
+
+    @model_validator(mode="after")
+    def _niches(self):
+        if (self.by == "niche") != (self.niches is not None):
+            raise ValueError("by: niche needs niches: {integration: ...}, and niches: needs by: niche")
+        return self
 
 
 class Expression(BaseModel):
@@ -91,10 +112,38 @@ class Expression(BaseModel):
     min_cells: int = Field(10, ge=1)          # units with fewer cells of a type are left out
     min_count: int = Field(10, ge=0)          # a gene needs this many counts in enough units
     normalize: Literal["TMM", "none"] = "TMM"   # library sizes scaled by edgeR's TMM factors
+    niches: NicheSource | None = None         # with by: niche (E3.7: niche pseudobulk; min_cells counts spots)
+
+    @model_validator(mode="after")
+    def _niches(self):
+        if (self.by == "niche") != (self.niches is not None):
+            raise ValueError("by: niche needs niches: {integration: ...}, and niches: needs by: niche")
+        return self
+
+
+class Niche(BaseModel):
+    """Niche proportions per unit (E3.7): each dataset's windows assigned a registered niche
+    definition, counted per unit and compared with the composition models."""
+
+    model_config = ConfigDict(extra="forbid")
+    definition: str = Field(min_length=1)       # name@version (name alone: the latest at run time)
+    level: str = "cell_type"                    # the object table column that types the cells
+    window: dict[str, Any] = {}                 # WindowSpec settings
+    rule: Literal["likelihood", "centroid"] | None = None
+    niches: list[str] | None = None             # the niches compared (default: all)
+
+    @model_validator(mode="after")
+    def _window(self):
+        from ..integrate.neighbourhoods import WindowSpec
+        WindowSpec(**self.window)
+        return self
 
 
 class Spatial(BaseModel):
-    """Neighbourhood enrichment of `to` cells around `from` cells (M5)."""
+    """Neighbourhood enrichment of `to` cells around `from` cells (M5), or, with
+    `source: spots`, of deconvolved types between Visium spots (E2.6): `result` names the
+    deconvolution result (method@reference) whose proportions are used, `from` and `to` its
+    types, and `radius_um` the neighbour distance (spots are 100 µm apart)."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     from_: str = Field(alias="from")
@@ -102,6 +151,73 @@ class Spatial(BaseModel):
     radius_um: float = Field(30.0, gt=0)
     permutations: int = Field(200, ge=20)
     level: str = "cell_type"
+    source: Literal["objects", "spots"] = "objects"
+    result: str | None = None
+
+    @model_validator(mode="after")
+    def _spots(self):
+        if self.source == "spots" and not self.result:
+            raise ValueError("a spatial outcome over spots names its deconvolution result (method@reference)")
+        if self.source == "objects" and self.result:
+            raise ValueError("`result` is for spatial outcomes over spots (source: spots)")
+        return self
+
+
+class Autocorrelation(BaseModel):
+    """Moran's I of genes over Visium spots (E2.6): per dataset, of log1p counts per 10,000,
+    with spots within `radius_um` as neighbours; per unit, the mean over its datasets weighted
+    by their spots; compared between groups like a unit-level feature."""
+
+    model_config = ConfigDict(extra="forbid")
+    genes: list[str] = Field(min_length=1)
+    radius_um: float = Field(150.0, gt=0)      # the six nearest spots on the Visium lattice
+
+
+class Clusters(BaseModel):
+    """Cluster proportions per unit (E4.11): the cells of an unsupervised analysis run (E4),
+    counted per unit and cluster and compared with the composition models. `analysis` is a name
+    or name@version, `run` a run id (default: that analysis' latest run), `resolution` one of its
+    resolutions (default: the chosen one). With `of: domains` (E4.7), a run's spatial domains
+    instead: each unit's expected spots per domain (the sum of the spots' probabilities), so an
+    uncertain spot counts towards each domain by its probability."""
+
+    model_config = ConfigDict(extra="forbid")
+    analysis: str = Field(min_length=1)
+    run: str | None = None
+    of: Literal["clusters", "domains"] = "clusters"
+    resolution: float | None = None
+    clusters: list[int] | None = None           # the clusters (or domains) compared (default: all)
+
+
+class Progression(BaseModel):
+    """Progression per unit along a trajectory of an analysis run (E4.11): the mean pseudotime of
+    the unit's cells in the trajectory's scope and, for a branching trajectory, the share of its
+    cells past the start on each declared end's lineage; compared between groups at the unit
+    level (never pooled cells)."""
+
+    model_config = ConfigDict(extra="forbid")
+    analysis: str = Field(min_length=1)
+    run: str | None = None
+    trajectory: str = Field(min_length=1)
+    min_cells: int = Field(10, ge=1)            # a unit with fewer cells in scope is left out
+
+
+class AlongPseudotime(BaseModel):
+    """Expression along a trajectory per unit (E4.11): the trajectory's cells (on `lineage`, the
+    lineage of that declared end state, when given) binned by pseudotime; per unit and bin a
+    pseudobulk of `genes` (all measured genes when left out). Per unit and gene, the slope of log
+    CPM over the bins' pseudotime (weighted by cells) is compared between groups: a cohort ×
+    pseudotime interaction, with the donor as the unit."""
+
+    model_config = ConfigDict(extra="forbid")
+    analysis: str = Field(min_length=1)
+    run: str | None = None
+    trajectory: str = Field(min_length=1)
+    lineage: str | None = None                  # a declared end state (default: every cell in the trajectory)
+    genes: list[str] = []
+    bins: int = Field(5, ge=2, le=50)
+    min_cells: int = Field(10, ge=1)            # a bin of a unit with fewer cells is left out
+    min_bins: int = Field(3, ge=2)              # a unit with fewer usable bins has no slope
 
 
 class Models(BaseModel):
@@ -118,7 +234,9 @@ class Models(BaseModel):
     bayesian: dict[str, Any] = {}       # warmup, samples, chains, reference, fdr
 
 
-OUTCOMES = {"composition": Composition, "feature": Feature, "spatial": Spatial, "expression": Expression}
+OUTCOMES = {"composition": Composition, "feature": Feature, "spatial": Spatial, "expression": Expression,
+            "niche": Niche, "autocorrelation": Autocorrelation, "clusters": Clusters, "progression": Progression,
+            "along_pseudotime": AlongPseudotime}
 
 
 class Design(BaseModel):
@@ -138,7 +256,7 @@ class Design(BaseModel):
         for o in v:
             if len(o) != 1 or next(iter(o)) not in OUTCOMES:
                 raise ValueError("each outcome is one of {composition: …}, {feature: …}, {spatial: …}, "
-                                 "{expression: …}")
+                                 "{expression: …}, {niche: …}, {autocorrelation: …}")
             kind, body = next(iter(o.items()))
             OUTCOMES[kind](**(body or {}))
         return v

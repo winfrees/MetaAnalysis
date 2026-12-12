@@ -257,6 +257,14 @@ def load(path, existing=None, ontologies=None, rrids=None, hash_files=True, work
                 m.issues.append(Issue(sheet, rowno, "region", "inconsistent_reference",
                                       f"region '{e.region}' belongs to specimen '{reg['specimen']}', "
                                       f"not '{e.specimen}'"))
+        if e.kind == "dataset" and e.adjacent:
+            adj = known_all.get(("dataset", e.adjacent))
+            if adj is None and not exists("dataset", e.adjacent):
+                m.issues.append(Issue(sheet, rowno, "adjacent", "unknown_reference", f"no dataset '{e.adjacent}'"))
+            elif adj is not None and adj.get("specimen") != e.specimen:
+                m.issues.append(Issue(sheet, rowno, "adjacent", "inconsistent_reference",
+                                      f"dataset '{e.adjacent}' belongs to specimen '{adj.get('specimen')}', "
+                                      f"not '{e.specimen}': adjacent sections are of one specimen"))
         if e.kind == "dataset" and e.panel and not exists("panel", e.panel):
             m.issues.append(Issue(sheet, rowno, "panel", "unknown_reference", f"no panel '{e.panel}'"))
         if e.kind == "channel" and e.reagent and not exists("reagent", e.reagent):
@@ -293,6 +301,10 @@ def load(path, existing=None, ontologies=None, rrids=None, hash_files=True, work
     for it in (x for x in m.items if x.entity.kind == "panel"):
         m.issues.extend(_read_panel(it, base, ontologies))
 
+    # 5b. adjacent-section transforms (E3.11): read into the record, so they are versioned with it
+    for it in (x for x in m.items if x.entity.kind == "dataset" and x.entity.adjacent_transform):
+        m.issues.extend(_read_affine(it, base))
+
     # 6. files: resolve, measure and check against an expected checksum
     files = [it for it in m.items if it.entity.kind == "file"]
     if hash_files and files:
@@ -315,6 +327,37 @@ def load(path, existing=None, ontologies=None, rrids=None, hash_files=True, work
                     m.issues.append(Issue(it.sheet, it.row, "path", "invalid_bundle", f"not a readable Xenium "
                                           f"bundle: {e}", "warning"))
     return m
+
+
+def read_affine(path) -> list[list[float]]:
+    """A 2-D affine from a JSON file: {"matrix": 2 × 3 or 3 × 3} (or the bare matrix), mapping
+    µm of the dataset to µm of its adjacent section. IBIF napari's registration writes this."""
+    import json
+
+    import numpy as np
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    m = np.asarray(raw.get("matrix") if isinstance(raw, dict) else raw, float)
+    if m.shape == (3, 3):
+        if not np.allclose(m[2], [0, 0, 1]):
+            raise ValueError("a 3 × 3 affine's last row must be 0 0 1")
+        m = m[:2]
+    if m.shape != (2, 3) or not np.isfinite(m).all():
+        raise ValueError(f"an affine is 2 × 3 or 3 × 3, not {m.shape}")
+    if abs(np.linalg.det(m[:, :2])) < 1e-9:
+        raise ValueError("the affine is singular")
+    return m.tolist()
+
+
+def _read_affine(it, base):
+    rel = it.entity.adjacent_transform
+    p = base / rel
+    if not p.exists():
+        return [Issue(it.sheet, it.row, "adjacent_transform", "file_not_found", f"{rel} does not exist")]
+    try:
+        it.data["adjacent_affine"] = read_affine(p)
+    except (ValueError, TypeError, KeyError) as e:
+        return [Issue(it.sheet, it.row, "adjacent_transform", "invalid_value", f"{rel}: {e}")]
+    return []
 
 
 def _read_panel(it, base, ontologies):

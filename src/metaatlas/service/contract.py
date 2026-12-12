@@ -16,12 +16,21 @@ from . import ENDPOINTS, ServiceError
 
 
 def cases(service) -> list[tuple[str, dict, str]]:
-    from ..vv.synth.demo import EXPERIMENT, INTEGRATION
+    from ..vv.synth.demo import EXPERIMENT, INTEGRATION, NICHE_INTEGRATION
     datasets = service.datasets()
     ds = next(d["id"] for d in datasets if d["modality"] == "multiplex-if")
     xen = next(d["id"] for d in datasets if d["modality"] == "xenium")
+    sn = next(d["id"] for d in datasets if d["modality"] == "snrnaseq" and not d["id"].endswith("-s5"))   # S3, with embeddings
+    vis = next(d["id"] for d in datasets if d["modality"] == "visium")
+    sel = {"release": "r1", "modality": ["snrnaseq"], "cohorts": ["REF", "AKI"]}
     exp = service.experiments()[0]
-    integ = service.integrations()[0]
+    runs = service.integrations()
+    integ = next(r for r in runs if r["integration"] == INTEGRATION["name"])
+    nich = next(r for r in runs if r["integration"] == NICHE_INTEGRATION["name"])
+    nn = nich["integration"], nich["run_id"]
+    nds = service.integration_niches(*nn)["datasets"]
+    if2d, nvis = (next(r["dataset"] for r in nds if r["modality"] == m) for m in ("if2d", "visium"))
+    ans = service.analyses()  # none where the demo was built without the unsupervised extras
     pipes = service.pipelines()
     ref_a, ref_b = (f"{p['name']}@{p['version']}" for p in pipes[:2])
     small = {**EXPERIMENT, "name": "contract-exp", "design": {**EXPERIMENT["design"], "outcomes": [{"composition": {}}],
@@ -50,6 +59,31 @@ def cases(service) -> list[tuple[str, dict, str]]:
         ("dataset_spatial", {"dataset": xen}, "equal"),
         ("dataset_spatial", {"dataset": xen, "color": "gene:LRP2", "max_points": 50, "bins": 10}, "equal"),
         ("dataset_spatial", {"dataset": xen, "color": "gene:NOT-A-GENE"}, "error"),
+        ("dataset_qc", {"dataset": sn}, "equal"),
+        ("dataset_spots", {"dataset": vis}, "equal"),
+        ("dataset_spots", {"dataset": vis, "color": "gene:HAVCR1", "res": "none"}, "equal"),
+        ("dataset_spots", {"dataset": xen}, "error"),
+        ("dataset_spots", {"dataset": vis, "color": "deconv:synthetic@noisy:dominant", "res": "none"}, "equal"),
+        ("dataset_spots", {"dataset": vis, "color": "deconv:synthetic@noisy:Podocyte", "res": "none"}, "equal"),
+        ("dataset_spots", {"dataset": vis, "color": "deconv:nope@x:PT"}, "error"),
+        ("dataset_image", {"dataset": vis, "res": "hires", "x0": 300.0, "x1": 700.0, "y0": 300.0, "y1": 700.0,
+                           "max_px": 256}, "equal"),
+        ("dataset_image", {"dataset": vis, "res": "nope"}, "error"),
+        ("dataset_embedding", {"dataset": sn, "basis": "umap", "color": "cell_type"}, "equal"),
+        ("dataset_embedding", {"dataset": sn, "color": "gene:LRP2", "max_points": 100, "bins": 12}, "equal"),
+        ("dataset_embedding", {"dataset": sn, "basis": "tsne"}, "error"),
+        ("dataset_bin", {"dataset": sn, "view": "umap", "ix": 3, "iy": 3, "bins": 12, "limit": 20}, "equal"),
+        ("dataset_bin", {"dataset": sn, "view": "nope"}, "error"),
+        ("genes", {"q": "LRP", "limit": 5}, "equal"),
+        ("dotplot", {"body": {**sel, "genes": ["LRP2", "CD68"]}}, "equal"),
+        ("dotplot", {"body": {**sel}}, "error"),
+        ("heatmap", {"body": {**sel, "genes": ["LRP2", "CD68"], "type": "PT-S1"}}, "equal"),
+        ("violin", {"body": {**sel, "gene": "LRP2", "types": ["PT-S1"], "contrast": ["AKI", "REF"]}}, "equal"),
+        ("violin", {"body": {**sel, "gene": "NOT-A-GENE"}}, "error"),
+        ("region_summary", {"body": {**sel, "gene": "LRP2"}}, "equal"),
+        ("region_summary", {"body": {"release": "r1", "modality": ["visium"], "result": "synthetic@noisy", "type": "Podocyte"}}, "equal"),
+        ("region_summary", {"body": {**sel, "gene": "NOT-A-GENE"}}, "error"),
+        ("region_summary", {"body": {**sel, "type": "PT"}}, "error"),
         ("pipelines", {}, "equal"),
         ("pipeline", {"ref": ref_b}, "equal"),
         ("pipeline", {"ref": "nope@1"}, "error"),
@@ -76,6 +110,42 @@ def cases(service) -> list[tuple[str, dict, str]]:
         ("integrations", {"name": integ["integration"]}, "equal"),
         ("integration_results", {"name": integ["integration"], "run": integ["run_id"]}, "equal"),
         ("integration_results", {"name": "nope", "run": "x"}, "error"),
+        ("dataset_spatial_stats", {"dataset": nvis, "genes": "LRP2,HAVCR1,NOPE"}, "equal"),
+        ("dataset_spatial_stats", {"dataset": nvis, "top": 5, "result": "synthetic@noisy", "permutations": 50},
+         "equal"),
+        ("dataset_spatial_stats", {"dataset": nvis, "radius_um": 0}, "error"),
+        ("dataset_spatial_stats", {"dataset": ds}, "error"),
+        ("dataset_spatial_stats", {"dataset": nvis, "result": "no@such"}, "error"),
+        ("integration_niches", {"name": nn[0], "run": nn[1]}, "equal"),
+        ("integration_niches", {"name": nn[0], "run": nn[1], "dataset": nvis}, "equal"),
+        ("integration_niches", {"name": nn[0], "run": nn[1], "dataset": if2d}, "equal"),
+        ("integration_niches", {"name": nn[0], "run": nn[1], "modality": "visium:corrected"}, "equal"),
+        ("integration_niches", {"name": nn[0], "run": nn[1], "modality": "nope"}, "error"),
+        ("integration_niches", {"name": integ["integration"], "run": integ["run_id"]}, "error"),
+    ] + (_analysis_cases(ans[0]) if ans else [
+        ("analyses", {}, "equal"),
+        ("analysis_run", {"name": "no-such-analysis", "run": "r"}, "error"),
+        ("analysis_embedding", {"name": "no-such-analysis", "run": "r"}, "error"),
+        ("analysis_trajectory", {"name": "no-such-analysis", "run": "r", "trajectory": "pt"}, "error"),
+    ])
+
+
+def _analysis_cases(an) -> list:
+    ar = {"name": an["analysis"], "run": an["run_id"]}
+    return [
+        ("analyses", {}, "equal"),
+        ("analyses", {"name": an["analysis"]}, "equal"),
+        ("analysis_run", ar, "equal"),
+        ("analysis_run", {"name": an["analysis"], "run": "no-such-run"}, "error"),
+        ("analysis_embedding", {**ar, "max_points": 100, "bins": 20}, "equal"),
+        ("analysis_embedding", {**ar, "color": "gene:LRP2", "max_points": 100, "bins": 20}, "equal"),
+        ("analysis_embedding", {**ar, "color": "pseudotime:pt", "space": "pca", "max_points": 100, "bins": 20}, "equal"),
+        ("analysis_embedding", {**ar, "color": "state:PT healthy", "max_points": 100, "bins": 20}, "equal"),
+        ("analysis_embedding", {**ar, "color": "nope"}, "error"),
+        ("analysis_trajectory", {**ar, "trajectory": "pt", "gene": "SPP1"}, "equal"),
+        ("analysis_trajectory", {**ar, "trajectory": "ec"}, "equal"),
+        ("analysis_trajectory", {**ar, "trajectory": "nope"}, "error"),
+        ("analysis_trajectory", {**ar, "trajectory": "pt", "gene": "NOT-A-GENE"}, "error"),
     ]
 
 

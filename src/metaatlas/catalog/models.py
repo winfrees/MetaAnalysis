@@ -144,21 +144,38 @@ class Dataset(Entity):
     batch: dict[str, Scalar] = {}
     panel: ID | None = None             # gene panel (targeted spatial transcriptomics, E1)
     source_release: str | None = None   # the data release it came from (e.g. an atlas portal's "v21")
+    # an adjacent section of the same specimen (E3.11): compared spot by spot after registration
+    adjacent: ID | None = None
+    adjacent_distance_um: float | None = Field(default=None, ge=0)   # between the two sections
+    adjacent_transform: str | None = None   # optional: a JSON affine, this dataset's µm -> the adjacent's
+    adjacent_affine: list[list[float]] | None = None   # its 2 × 3 matrix, read at import (versioned)
 
     def parent(self):
         return ("specimen", self.specimen)
 
+    @model_validator(mode="after")
+    def _adjacent(self):
+        if self.adjacent is not None:
+            if self.adjacent == self.id:
+                raise ValueError("a dataset cannot be adjacent to itself")
+            if self.adjacent_distance_um is None:
+                raise ValueError("an adjacent section needs adjacent_distance_um (the distance between the sections)")
+        elif self.adjacent_distance_um is not None or self.adjacent_transform is not None:
+            raise ValueError("adjacent_distance_um and adjacent_transform need `adjacent`")
+        return self
+
     def data(self):
         # fields added after M1 are stored only when set, so earlier records keep their hashes
         d = super().data()
-        for k in ("panel", "source_release"):
+        for k in ("panel", "source_release", "adjacent", "adjacent_distance_um", "adjacent_transform",
+                  "adjacent_affine"):
             if d.get(k) is None:
                 d.pop(k, None)
         return d
 
 
-FILE_FORMATS = ("ibif-workspace", "ibif-table", "vtea-table", "anndata", "spatialdata", "xenium", "table",
-                "image", "other")
+FILE_FORMATS = ("ibif-workspace", "ibif-table", "vtea-table", "anndata", "spatialdata", "xenium", "visium",
+                "table", "image", "other")
 
 
 class File(Entity):

@@ -73,6 +73,18 @@ class Engine:
             for r in again:
                 results[r["dataset"]] = dict(r, attempts=attempt + 2)
         results = [results[d] for d in by_dataset if d in results]
+        from ..pipelines.adapters import adapter as get_adapter
+        adapter = get_adapter(plan.spec.adapter)
+        if hasattr(adapter, "collect"):             # e.g. deconvolution results into their store (E2.5)
+            for r in results:
+                if r["status"] != "ok" or not r.get("steps"):
+                    continue
+                key = r["steps"][-1]["key"]
+                try:
+                    m = adapter.collect(self.catalog, plan.spec, r["dataset"], self.cache.path(key), key)
+                    r["stored"] = m.get("key") if m else None
+                except ValueError as e:
+                    r["status"], r["error"] = "failed", f"storing the result: {e}"
         record = {"run_id": plan.run_id, "pipeline": plan.spec.ref, "pipeline_hash": plan.spec.hash(),
                   "executor": ex.name, "started": started, "finished": _now(),
                   "datasets": len(plan.tasks), "excluded": [{"dataset": f.dataset, "reasons": f.reasons}

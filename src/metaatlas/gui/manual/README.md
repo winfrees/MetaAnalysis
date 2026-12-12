@@ -14,13 +14,14 @@ command line (`metaatlas --help`), and every action calls the same service.
 3. [Atlas](#3-atlas)
 4. [Cohorts](#4-cohorts)
 5. [Datasets](#5-datasets)
-6. [Pipelines](#6-pipelines)
-7. [Experiment designer](#7-experiment-designer)
-8. [Runs](#8-runs)
-9. [Results](#9-results)
-10. [Integration](#10-integration)
-11. [Export](#11-export)
-12. [Working with a server](#12-working-with-a-server)
+6. [Genes](#6-genes)
+7. [Pipelines](#7-pipelines)
+8. [Experiment designer](#8-experiment-designer)
+9. [Runs](#9-runs)
+10. [Results](#10-results)
+11. [Integration](#11-integration)
+12. [Export](#12-export)
+13. [Working with a server](#13-working-with-a-server)
 
 ## 1. Starting
 
@@ -115,7 +116,7 @@ row** puts the cohort on the clipboard as a row of `cohorts.csv`.
 | Objects | objects per cell type in its object table |
 | Results | the experiment runs that used it (double-click to open one) |
 | QC | Xenium datasets only: QC passed or failed, the reasons, and every metric with its limit |
-| Spatial | Xenium datasets only: the cells at their positions (µm), coloured by cell type or by a gene's counts |
+| Spatial | Xenium: the cells at their positions (µm), coloured by cell type or by a gene's counts. Visium: the spots at their true size over the tissue image |
 
 **Spatial (Xenium).**
 - **Colouring:** **Cell type** colours the cells by type. To colour by a gene, type the
@@ -126,6 +127,18 @@ row** puts the cohort on the clipboard as a row of `cohorts.csv`.
 - **Large sections:** above 20,000 cells, the cells are binned on a grid. Each bin shows its
   mean count, or its most common cell type.
 
+**Spatial (Visium).**
+- **What is drawn:** each spot under tissue is drawn at its true diameter (55 µm) and
+  position over the H&E. **Image** picks the lowres or hires image, or none.
+- **Colouring:** **Cell type** colours the spots by Space Ranger's cluster. These clusters
+  are tissue domains, not cell types: a spot holds several cells. Gene colouring works as for
+  Xenium.
+- **Deconvolution:** when deconvolution results are stored for the dataset
+  (`metaatlas deconvolution import`), **Deconvolution** colours the spots by a type's
+  proportion, or by each spot's dominant type. The method and reference are named on the plot.
+- **In napari:** **Open in IBIF napari** adds the hires H&E, scaled to µm, and the spots as
+  points 55 µm across, with every spot's columns as properties.
+
 **Open in IBIF napari** opens the dataset in napari, in the same process:
 - its IBIF napari workspace, if the object table came from one, or else its image files;
 - its objects as points at their centroids, at the dataset's voxel size, coloured by cell
@@ -134,7 +147,43 @@ row** puts the cohort on the clipboard as a row of `cohorts.csv`.
 For a Xenium dataset this shows its cells. The bundle's own images and cell boundaries will open
 once IBIF napari has its Xenium reader.
 
-## 6. Pipelines
+**Single-cell datasets (snRNA-seq, scRNA-seq).** Two more tabs:
+- **Embedding:** the UMAP (or PCA, or any embedding in the file), coloured by cell type or, after
+  typing a gene and pressing Enter, by its counts.
+  - **Large datasets:** above 50,000 cells, the cells are binned. Clicking a bin lists its cells
+    below the plot.
+- **QC:** for each QC metric in the file (total counts, genes per cell, doublet score…), its
+  median and the number of cells outside median ± 3 MAD. Select a metric to see its
+  histogram, with those bounds drawn.
+
+## 6. Genes
+
+![Genes across datasets](images/genes.png)
+
+Genes across the datasets of a selection.
+
+**The selection** (left):
+- **Cohorts:** each donor's group.
+- **Modalities:** snRNA-seq by default.
+- **Types:** the datasets' own labels, or atlas types through an integration run, at a depth
+  of the hierarchy.
+
+**The views:**
+- **Dot plot:** type genes, separated by commas; the list beside them suggests symbols, with the
+  genes the atlas measures first. Per gene and type, the dot's size is the fraction of cells
+  that detect the gene, and its colour is the mean (log1p counts per 10,000), scaled per gene.
+- **Heat map:** the same means as a grid. With one type given, it shows genes × donors instead:
+  each donor's pseudobulk log2 CPM within that type.
+- **Violin:** the first gene, per type and cohort.
+  - **Cells:** shown as boxes (quartiles, with the range as a line).
+  - **Donors:** one dot per donor, its mean, because donors are the replicates.
+  - **Comparing two cohorts:** choose them, and the pseudobulk test of each type is in the
+    title and the table below (voom, with the donor as unit; Statistics).
+
+Cells of datasets that do not measure a gene, such as a Xenium panel without it, are left out
+for that gene, never counted as 0.
+
+## 7. Pipelines
 
 ![The pipeline registry](images/pipelines.png)
 
@@ -148,7 +197,7 @@ versions field by field.
 
 Importing the same content again does not make a new version.
 
-## 7. Experiment designer
+## 8. Experiment designer
 
 ![The experiment designer](images/designer.png)
 
@@ -172,7 +221,7 @@ The buttons:
   as `metaatlas experiment run` uses.
 - **Run:** starts the experiment in the background and opens **Runs**.
 
-## 8. Runs
+## 9. Runs
 
 ![Runs](images/runs.png)
 
@@ -186,7 +235,7 @@ The section has three lists:
 The view refreshes every two seconds. **Cancel run** asks a pipeline run to stop before each
 dataset's next step.
 
-## 9. Results
+## 10. Results
 
 ![Results](images/results.png)
 
@@ -208,7 +257,7 @@ optionally a cell type and a colour. The plot tabs:
 The models and their scales are described in the statistics documentation
 (`docs/statistics.md`).
 
-## 10. Integration
+## 11. Integration
 
 ![The mapping editor](images/integration.png)
 
@@ -234,7 +283,7 @@ onto it.
   0.
 - **Missingness:** why each donor lacks a modality.
 
-## 11. Export
+## 12. Export
 
 ![Export](images/export.png)
 
@@ -249,7 +298,7 @@ onto it.
 - **RO-Crate…:** copies the whole run folder (spec, design, aggregates, statistics,
   provenance) with an RO-Crate description.
 
-## 12. Working with a server
+## 13. Working with a server
 
 A store can be served to the desktop application on other computers, and later to the web
 application:

@@ -13,6 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from .. import __version__
@@ -30,7 +31,12 @@ def _now():
 
 def _read_csv(path) -> list[dict]:
     p = Path(path)
-    return jsonable(pd.read_csv(p)) if p.exists() and p.stat().st_size else []
+    if not (p.exists() and p.stat().st_size):
+        return []
+    try:
+        return jsonable(pd.read_csv(p))
+    except pd.errors.EmptyDataError:        # an empty table written as a bare newline
+        return []
 
 
 class LocalService:
@@ -231,9 +237,13 @@ class LocalService:
 
     @endpoint("GET", "/datasets/{dataset}/qc", "datasets")
     def dataset_qc(self, dataset: str, release: str | None = None) -> dict:
-        """A Xenium dataset's QC: the metrics, their limits, passed or failed with the reasons, and the bundle summary."""
+        """A dataset's QC. Xenium: the metrics, their limits, passed or failed with the reasons, and the bundle summary. Single-cell: each QC column's histogram, median and cells outside median ± 3 MAD."""
         from ..io import AdapterError
         from ..io.xenium import DEFAULT_LIMITS, qc
+        rel = self._release(release)
+        if not any(f["dataset"] == dataset and f.get("format") == "xenium"
+                   for f in self.catalog.records("file", release=rel)):
+            return self._cell_qc(dataset, rel)
         path, f = self._xenium_bundle(dataset, release)
         try:
             q = qc(path)
@@ -257,6 +267,23 @@ class LocalService:
                          "layout": q.get("layout"), "software": q.get("software"),
                          "pixel_size_um": q.get("pixel_size_um"), "summary": f.get("xenium")})
 
+    def _cell_qc(self, dataset, rel):
+        """QC of a single-cell dataset: each QC column's histogram, median and cells outside
+        median ± 3 MAD (E2.3)."""
+        from .. import views
+        from ..gui import plotspec
+        if not any(d["id"] == dataset for d in self.catalog.records("dataset", release=rel)):
+            raise ServiceError(f"no dataset {dataset!r}", 404)
+        t = self._objects(dataset)
+        dist = views.qc_distributions(t)
+        if not dist:
+            raise ServiceError(f"{dataset} has no QC columns (Xenium bundles or single-cell QC metrics)", 404)
+        return jsonable({"dataset": dataset, "kind": "cells", "qc": None, "reasons": [], "distributions": dist,
+                         "metrics": [{"metric": d["metric"], "value": d["median"],
+                                      "limit": f"median; {d['outside_3mad']} cells outside 3 MAD", "passed": None}
+                                     for d in dist],
+                         "specs": {d["metric"]: plotspec.histogram(d) for d in dist}})
+
     def _expression(self):
         from ..expression import ExpressionStore
         if not self.catalog.store_dir:
@@ -276,24 +303,24 @@ class LocalService:
                                                                      and not g.lower().startswith(ql)]
         return {"dataset": dataset, "total": len(es.measured(dataset)), "genes": genes[:max(1, min(int(limit), 1000))]}
 
-    @endpoint("GET", "/datasets/{dataset}/spatial", "datasets")
-    def dataset_spatial(self, dataset: str, color: str = "cell_type", max_points: int = 20000,
-                        bins: int = 120) -> dict:
-        """Cells at their positions (µm), coloured by an object table column (default the cell type) or by a gene's counts (`gene:LRP2`). Above `max_points` cells the cells are binned on a square grid: each bin gives its cells and the mean value (or the most common type). Includes the plot specification."""
-        import numpy as np
-
-        from ..gui import plotspec
+    def _objects(self, dataset):
         from ..io import AdapterError
         from ..objects import ObjectStore
         if not self.catalog.store_dir:
             raise ServiceError("this catalogue has no store folder for object tables")
         try:
-            t = ObjectStore.of(self.catalog).read(dataset)
+            return ObjectStore.of(self.catalog).read(dataset)
         except AdapterError as e:
             raise ServiceError(str(e), 404) from e
-        if not {"centroid_x_um", "centroid_y_um"} <= set(t.columns) or t["centroid_x_um"].isna().all():
-            raise ServiceError(f"{dataset}: the object table has no positions", 404)
-        x, y = t["centroid_x_um"].to_numpy(float), t["centroid_y_um"].to_numpy(float)
+
+    def _colour(self, dataset, t, color):
+        """(values, kind, label) per object for `color`: an object table column, or `gene:<symbol>`
+        (counts from the expression store, never 0 for a gene off the dataset's panel), or
+        `deconv:<method>@<reference>:<type>` (a spot's deconvolved proportion; `:dominant`
+        for its largest type; spots without a row have none, E2.5)."""
+        import numpy as np
+        if color.startswith("deconv:"):
+            return self._deconv_colour(dataset, t, color)
         if color.startswith("gene:"):
             gene = color[5:]
             es = self._expression()
@@ -301,47 +328,388 @@ class LocalService:
                 raise ServiceError(f"{dataset} has no counts in the expression store", 404)
             if gene not in es.measured(dataset):
                 raise ServiceError(f"{dataset} does not measure {gene!r} (not on its panel)", 404)
-            ids = [str(c) for c in es.cell_ids(dataset)]
-            obj_ids = t["cells: cell_id"].astype(str).tolist() if "cells: cell_id" in t.columns else ids
-            if obj_ids != ids:
+            if len(es.cell_ids(dataset)) != len(t):
                 raise ServiceError(f"{dataset}: the object table and the expression store disagree on the cells; "
                                    "ingest it again", 409)
-            v, kind, label = es.genes(dataset, [gene])[gene].to_numpy(float), "quantitative", f"{gene} counts"
-        else:
-            if color not in t.columns:
-                raise ServiceError(f"{dataset}: the object table has no column {color!r}", 404)
-            col = t[color]
-            if col.dtype.kind in "biuf":
-                v, kind = col.to_numpy(float), "quantitative"
-            else:
-                v, kind = col.fillna("(none)").astype(str).to_numpy(), "nominal"
-            label = color
-        n = len(t)
-        ok = np.isfinite(x) & np.isfinite(y)
-        if n <= max(1, int(max_points)):
-            rows = [{"x": float(a), "y": float(b), "value": (float(c) if kind == "quantitative" else c)}
-                    for a, b, c in zip(x[ok], y[ok], v[ok], strict=True)]
-            mode = "points"
-        else:
-            nb = max(2, min(int(bins), 1000))
-            x0, x1, y0, y1 = x[ok].min(), x[ok].max(), y[ok].min(), y[ok].max()
-            size = max(x1 - x0, y1 - y0) / nb or 1.0
-            ix, iy = np.floor((x[ok] - x0) / size).astype(int), np.floor((y[ok] - y0) / size).astype(int)
-            frame = pd.DataFrame({"ix": ix, "iy": iy, "v": v[ok]})
-            if kind == "quantitative":
-                g = frame.groupby(["ix", "iy"])["v"].agg(["size", "mean"]).reset_index()
-                vals = g["mean"].to_numpy(float)
-            else:
-                g = frame.groupby(["ix", "iy"])["v"].agg(["size", lambda s: s.value_counts().index[0]]).reset_index()
-                g.columns = ["ix", "iy", "size", "mode"]
-                vals = g["mode"].to_numpy()
-            rows = [{"x": float(x0 + (a + 0.5) * size), "y": float(y0 + (b + 0.5) * size), "cells": int(c),
-                     "value": (float(val) if kind == "quantitative" else val)}
-                    for a, b, c, val in zip(g["ix"], g["iy"], g["size"], vals, strict=True)]
-            mode = f"bins of {size:.1f} µm"
+            return es.genes(dataset, [gene])[gene].to_numpy(float), "quantitative", f"{gene} counts"
+        if color not in t.columns:
+            raise ServiceError(f"{dataset}: the object table has no column {color!r}", 404)
+        col = t[color]
+        if col.dtype.kind in "biuf":
+            return col.to_numpy(float), "quantitative", color
+        return np.asarray(col.fillna("(none)").astype(str)), "nominal", color
+
+    def _deconv_colour(self, dataset, t, color):
+        import numpy as np
+
+        from ..deconvolution import DeconvolutionError, DeconvolutionStore
+        k, _, col = color[len("deconv:"):].rpartition(":")
+        if not k or not col:
+            raise ServiceError(f"{color!r}: deconv:<method>@<reference>:<type or dominant>")
+        try:
+            p = DeconvolutionStore.of(self.catalog).proportions(dataset, k).set_index("barcode")
+        except DeconvolutionError as e:
+            raise ServiceError(str(e), 404) from e
+        bc = (t["spots: barcode"] if "spots: barcode" in t.columns else t["object_id"]).astype(str)
+        if col == "dominant":
+            dom = p.idxmax(axis=1)
+            return np.asarray([dom.get(b, "(no row)") for b in bc], dtype=object), "nominal", f"{k}: dominant type"
+        if col not in p.columns:
+            raise ServiceError(f"{dataset}: {k} has no type {col!r} (it has {', '.join(p.columns)})", 404)
+        return p[col].reindex(bc).to_numpy(float), "quantitative", f"{k}: {col} proportion"
+
+    @endpoint("GET", "/datasets/{dataset}/spatial", "datasets")
+    def dataset_spatial(self, dataset: str, color: str = "cell_type", max_points: int = 20000,
+                        bins: int = 120) -> dict:
+        """Cells at their positions (µm), coloured by an object table column (default the cell type) or by a gene's counts (`gene:LRP2`). Above `max_points` cells the cells are binned on a square grid: each bin gives its cells and the mean value (or the most common type). Includes the plot specification."""
+        from .. import views
+        from ..gui import plotspec
+        t = self._objects(dataset)
+        if not {"centroid_x_um", "centroid_y_um"} <= set(t.columns) or t["centroid_x_um"].isna().all():
+            raise ServiceError(f"{dataset}: the object table has no positions", 404)
+        v, kind, label = self._colour(dataset, t, color)
+        rows, mode, _ = views.points_or_bins(t["centroid_x_um"], t["centroid_y_um"], v, kind, max_points, bins)
+        if mode != "points":
+            mode += " µm"
         spec = plotspec.spatial(rows, kind, label, f"{dataset}: {label}" + ("" if mode == "points" else f" ({mode})"))
-        return jsonable({"dataset": dataset, "color": color, "kind": kind, "mode": mode, "cells": int(n),
+        return jsonable({"dataset": dataset, "color": color, "kind": kind, "mode": mode, "cells": int(len(t)),
                          "rows": rows, "spec": spec})
+
+    # ---- Visium (E2.4) ----------------------------------------------------------------------
+
+    def _visium(self, dataset):
+        """The Visium geometry kept with a dataset's object table (`io.visium.geometry`)."""
+        from ..objects import ObjectStore
+        if not self.catalog.store_dir:
+            raise ServiceError("this catalogue has no store folder for object tables")
+        meta = ObjectStore.of(self.catalog).meta(dataset)
+        if not meta:
+            if not any(d["id"] == dataset for d in self.catalog.records("dataset")):
+                raise ServiceError(f"no dataset {dataset!r}", 404)
+            raise ServiceError(f"{dataset} has no object table: ingest it first", 404)
+        nap = meta.get("napari")
+        geo = nap.get("visium") if isinstance(nap, dict) else None
+        if not geo:
+            raise ServiceError(f"{dataset} is not a Visium dataset (no spot geometry)", 404)
+        return geo
+
+    @endpoint("GET", "/datasets/{dataset}/image", "datasets")
+    def dataset_image(self, dataset: str, res: str = "lowres", x0: float | None = None, x1: float | None = None,
+                      y0: float | None = None, y1: float | None = None, max_px: int = 2048) -> dict:
+        """A Visium dataset's tissue image (`lowres` or `hires`) as a PNG `data:` URL, with its extent in µm. A tile: `x0`–`x1`, `y0`–`y1` in µm crop it; it is downsampled to at most `max_px` pixels a side."""
+        import base64
+        import io
+
+        from PIL import Image
+        geo = self._visium(dataset)
+        im = (geo.get("images") or {}).get(res)
+        if not im:
+            raise ServiceError(f"{dataset} has no {res!r} image (it has {sorted(geo.get('images') or {})})", 404)
+        u = float(im["um_per_px"])
+        W, H = int(im["width"]), int(im["height"])
+        # pixel i has its centre at i·u, so it covers (i - ½)·u to (i + ½)·u
+        box = [0 if x0 is None else x0 / u + 0.5, 0 if y0 is None else y0 / u + 0.5,
+               W if x1 is None else x1 / u + 0.5, H if y1 is None else y1 / u + 0.5]
+        px = [int(max(0, min(W, round(box[0])))), int(max(0, min(H, round(box[1])))),
+              int(max(0, min(W, round(box[2])))), int(max(0, min(H, round(box[3]))))]
+        if px[2] <= px[0] or px[3] <= px[1]:
+            raise ServiceError(f"{dataset}: the tile is outside the image (0–{W * u:.0f} × 0–{H * u:.0f} µm)", 400)
+        try:
+            with Image.open(im["path"]) as img:
+                tile = img.convert("RGB").crop(tuple(px))
+        except OSError as e:
+            raise ServiceError(f"{dataset}: the image cannot be read ({e})", 404) from e
+        side = max(16, min(int(max_px), 8192))
+        if max(tile.size) > side:
+            f = side / max(tile.size)
+            tile = tile.resize((max(1, round(tile.size[0] * f)), max(1, round(tile.size[1] * f))), Image.LANCZOS)
+        buf = io.BytesIO()
+        tile.save(buf, format="PNG", optimize=True)
+        extent = [(px[0] - 0.5) * u, (px[2] - 0.5) * u, (px[1] - 0.5) * u, (px[3] - 0.5) * u]
+        return jsonable({"dataset": dataset, "res": res, "url": "data:image/png;base64,"
+                         + base64.b64encode(buf.getvalue()).decode("ascii"), "extent_um": extent,
+                         "width": tile.size[0], "height": tile.size[1],
+                         "um_per_px": (extent[1] - extent[0]) / tile.size[0], "source_um_per_px": u})
+
+    @endpoint("GET", "/datasets/{dataset}/spots", "datasets")
+    def dataset_spots(self, dataset: str, color: str = "cell_type", res: str = "lowres") -> dict:
+        """A Visium dataset's spot map: every spot at its centre (µm) with its true diameter, coloured by an object table column (default the Space Ranger cluster), a gene's counts (`gene:HAVCR1`) or a deconvolved proportion (`deconv:rctd@atlas-snrna@1:PT`, or `:dominant`), with the method named, over its tissue image (`res` lowres or hires; `none` for no image). Includes the plot specification."""
+        from ..gui import plotspec
+        geo = self._visium(dataset)
+        t = self._objects(dataset)
+        v, kind, label = self._colour(dataset, t, color)
+        if color == "cell_type":
+            label = "cluster"                                # Visium clusters are tissue domains, not cell types
+        bc = t["spots: barcode"] if "spots: barcode" in t.columns else t["object_id"]
+        rows = [{"barcode": b, "x": x, "y": y, "value": val} for b, x, y, val in
+                zip(bc.astype(str), t["centroid_x_um"].astype(float), t["centroid_y_um"].astype(float),
+                    v, strict=True)]
+        image = None if res in ("", "none") else self.dataset_image(dataset, res)
+        diam = float(geo["spot_diameter_um"])
+        spec = plotspec.spot_map(rows, diam, kind, label, image, f"{dataset}: {label}")
+        from ..deconvolution import DeconvolutionStore
+        decs = [{"key": m["key"], "method": m["method"], "reference": m["reference"], "kind": m["kind"],
+                 "types": m["types"]} for m in DeconvolutionStore.of(self.catalog).results(dataset)]
+        return jsonable({"dataset": dataset, "color": color, "kind": kind, "spots": len(rows),
+                         "deconvolutions": decs,
+                         "spot_diameter_um": diam, "microns_per_pixel": geo["microns_per_pixel"],
+                         "image": None if image is None else {k: image[k] for k in
+                                                             ("res", "extent_um", "width", "height", "um_per_px")},
+                         "images": {r: {k: im[k] for k in ("scalef", "um_per_px", "width", "height", "extent_um")}
+                                    for r, im in (geo.get("images") or {}).items()},
+                         "rows": rows, "spec": spec})
+
+    @endpoint("GET", "/datasets/{dataset}/spatial-stats", "datasets")
+    def dataset_spatial_stats(self, dataset: str, genes: str | None = None, result: str | None = None,
+                              radius_um: float = 150.0, top: int = 25, permutations: int = 200) -> dict:
+        """A Visium dataset's spatial statistics (E2.6): Moran's I of genes (`genes`, comma-separated; default every gene, the `top` highest shown) over spots within `radius_um` (150 µm: the six nearest), and, with a deconvolution `result` (method@reference), the neighbourhood enrichment z between its types (spot permutations). Includes the plot specifications."""
+        from ..expression import ExpressionStore
+        from ..gui import plotspec
+        from ..objects import ObjectStore
+        from ..stats import spot_spatial as ss
+        self._visium(dataset)
+        if radius_um <= 0 or top < 1 or permutations < 20:
+            raise ServiceError("radius_um > 0, top ≥ 1 and permutations ≥ 20", 400)
+        es = ExpressionStore.of(self.catalog)
+        if not es.has(dataset):
+            raise ServiceError(f"{dataset} has no counts in the expression store", 404)
+        want = [g.strip() for g in genes.split(",") if g.strip()] if genes else None
+        objs = ObjectStore.of(self.catalog)
+        moran = ss.dataset_moran(es, objs, dataset, want, radius_um)
+        shown = moran.dropna(subset=["I"]).sort_values("I", ascending=False)
+        if want is None:
+            shown = shown.head(top)
+        from ..deconvolution import DeconvolutionStore
+        out = {"dataset": dataset, "radius_um": radius_um, "moran": jsonable(moran),
+               "deconvolutions": [m["key"] for m in DeconvolutionStore.of(self.catalog).results(dataset)],
+               "unmeasured": [g for g in (want or []) if g not in set(moran.dropna(subset=["I"])["gene"])],
+               "specs": {"moran": plotspec.moran_bars(jsonable(shown), f"{dataset}: Moran's I (≤ {radius_um:g} µm)")}}
+        if result:
+            dst = DeconvolutionStore.of(self.catalog)
+            if dst.meta(dataset, result) is None:
+                raise ServiceError(f"{dataset} has no deconvolution result {result!r}", 404)
+            try:
+                e = ss.dataset_enrichment(dst, objs, dataset, result, radius_um, permutations, seed=0)
+            except ValueError as err:
+                raise ServiceError(str(err), 400) from err
+            e["pair"] = e["from"] + " → " + e["to"]
+            out["result"] = result
+            out["enrichment"] = jsonable(e)
+            out["specs"]["enrichment"] = plotspec.enrichment_matrix(jsonable(e), f"{dataset}: enrichment ({result})")
+        return jsonable(out)
+
+    # ---- single-cell views (E2) -------------------------------------------------------------
+
+    @endpoint("GET", "/datasets/{dataset}/embedding", "datasets")
+    def dataset_embedding(self, dataset: str, basis: str = "umap", color: str = "cell_type", max_points: int = 50000,
+                          bins: int = 200) -> dict:
+        """A dataset's embedding from its file (UMAP, PCA … the first two dimensions), coloured by an object table column or a gene's counts (`gene:LRP2`). Above `max_points` cells it is binned: each bin gives its cells and mean value or most common label (`/datasets/{dataset}/bin` lists a bin's cells). Includes the plot specification."""
+        from .. import views
+        from ..gui import plotspec
+        es = self._expression()
+        if not es.has(dataset):
+            raise ServiceError(f"{dataset} has no counts or embeddings in the expression store", 404)
+        if basis not in es.embeddings(dataset):
+            raise ServiceError(f"{dataset} has no embedding {basis!r} (it has: "
+                               f"{', '.join(es.embeddings(dataset)) or 'none'})", 404)
+        t = self._objects(dataset)
+        e = es.embedding(dataset, basis)
+        v, kind, label = self._colour(dataset, t, color)
+        rows, mode, _ = views.points_or_bins(e[:, 0], e[:, 1], v, kind, max_points, bins)
+        spec = plotspec.embedding(rows, kind, label, basis.upper(), f"{dataset}: {basis.upper()}, {label}"
+                                  + ("" if mode == "points" else f" ({mode})"))
+        return jsonable({"dataset": dataset, "basis": basis, "bases": es.embeddings(dataset), "color": color,
+                         "kind": kind, "mode": mode, "cells": int(len(t)), "rows": rows, "spec": spec})
+
+    @endpoint("GET", "/datasets/{dataset}/bin", "datasets")
+    def dataset_bin(self, dataset: str, view: str = "umap", ix: int = 0, iy: int = 0, bins: int = 200,
+                    limit: int = 500) -> dict:
+        """The cells in one bin of a binned view (`view`: an embedding's name, or `spatial`), with the same grid: their ids, types and positions (at most `limit` listed, all counted)."""
+        from .. import views
+        t = self._objects(dataset)
+        if view == "spatial":
+            x, y = t["centroid_x_um"].to_numpy(float), t["centroid_y_um"].to_numpy(float)
+        else:
+            es = self._expression()
+            if not es.has(dataset) or view not in es.embeddings(dataset):
+                raise ServiceError(f"{dataset} has no embedding {view!r}", 404)
+            e = es.embedding(dataset, view)
+            x, y = e[:, 0], e[:, 1]
+        idx = views.bin_members(x, y, int(ix), int(iy), int(bins))
+        idcol = next((c for c in t.columns if c.endswith(": cell_id") or c.endswith(": obs_name")), None)
+        lim = max(1, min(int(limit), 10000))
+        rows = [{"row": int(i), "id": str(t[idcol].iat[i]) if idcol else str(int(i)),
+                 "cell_type": None if "cell_type" not in t.columns or pd.isna(t["cell_type"].iat[i])
+                 else str(t["cell_type"].iat[i]), "x": float(x[i]), "y": float(y[i])} for i in idx[:lim]]
+        return jsonable({"dataset": dataset, "view": view, "ix": int(ix), "iy": int(iy), "cells": int(len(idx)),
+                         "rows": rows})
+
+    @endpoint("GET", "/genes", "genes")
+    def genes(self, q: str, limit: int = 20) -> list[dict]:
+        """Gene search: approved HGNC symbols starting with `q` (then containing it), with how many datasets in the store measure each."""
+        terms = self._onto.terms("HGNC") or {}
+        ql = q.strip().lower()
+        if not ql:
+            return []
+        lab = sorted((t.label, t.id) for t in terms.values() if not t.obsolete)
+        hits = [x for x in lab if x[0].lower().startswith(ql)] + [x for x in lab if ql in x[0].lower()
+                                                                  and not x[0].lower().startswith(ql)]
+        measured = {}
+        if self.catalog.store_dir:
+            es = self._expression()
+            for ds in es.datasets():
+                for g in es.measured(ds):
+                    measured[g] = measured.get(g, 0) + 1
+        # genes the store measures first, then the rest, each in prefix-then-substring order
+        hits = sorted(hits, key=lambda x: measured.get(x[0], 0) == 0)[: max(1, min(int(limit), 200))]
+        return [{"symbol": s, "hgnc": i, "datasets": measured.get(s, 0)} for s, i in hits]
+
+    def _selection(self, body: dict):
+        """Datasets, groups and the type mapping of a views request."""
+        from .. import views
+        from ..catalog.query import QueryError
+        rel = self._release(body.get("release"))
+        try:
+            view = self.catalog.datasets(where=body.get("where"), cohorts=body.get("cohorts") or None, release=rel)
+        except QueryError as e:
+            raise ServiceError(f"where: {e}") from e
+        if len(view) and body.get("modality"):
+            view = view[view["modality"].isin(body["modality"])]
+        if body.get("datasets"):
+            view = view[view["id"].isin(body["datasets"])] if len(view) else view
+        datasets = sorted(view["id"]) if len(view) else []
+        groups = None
+        if body.get("cohorts"):
+            want = list(body["cohorts"])
+            groups = {r["donor"]: next((c for c in want if c in r["cohorts"]), None) for _, r in view.iterrows()}
+        hierarchy = None
+        integ = body.get("integration")
+        if integ:
+            try:
+                hierarchy = views.integration_types(self.catalog.store_dir, integ["name"], integ["run"])
+            except KeyError as e:
+                raise ServiceError(str(e), 404) from e
+        cells, notes = views.select_cells(self.catalog, datasets, body.get("by", "cell_type"), hierarchy,
+                                          body.get("depth"), groups)
+        if cells.empty:
+            raise ServiceError("no cells with counts in this selection", 404)
+        types = body.get("types")
+        if types:
+            cells = cells[cells["type"].isin(types)]
+        return cells, notes
+
+    @endpoint("POST", "/dotplot", "genes")
+    def dotplot(self, body: dict) -> dict:
+        """Dot plot over a selection (`release`, `cohorts`, `modality`, `where`, `datasets`; types from `by`, or atlas types at `depth` of an `integration` {name, run}): per gene × type, the fraction of cells detecting it and its mean log1p CP10k, scaled per gene; cells of datasets that do not measure a gene are left out."""
+        from .. import views
+        from ..gui import plotspec
+        genes = list(body.get("genes") or [])
+        if not genes:
+            raise ServiceError("give genes")
+        cells, notes = self._selection(body)
+        vals = views.gene_values(self._expression(), cells, genes)
+        dp = views.dotplot(vals)
+        return jsonable({"rows": dp, "notes": notes, "cells": int(len(cells)), "spec": plotspec.dotplot(dp)})
+
+    @endpoint("POST", "/heatmap", "genes")
+    def heatmap(self, body: dict) -> dict:
+        """Heat map over a selection: genes × types (mean log1p CP10k, scaled per gene), or with `type` given, genes × donors (pseudobulk log2 CPM within that type)."""
+        from .. import views
+        from ..gui import plotspec
+        genes = list(body.get("genes") or [])
+        if not genes:
+            raise ServiceError("give genes")
+        cells, notes = self._selection(body)
+        es = self._expression()
+        if body.get("type"):
+            hm = views.heatmap_donors(es, cells, genes, body["type"])
+            spec = plotspec.heatmap(hm, "donor", "log2cpm", f"{body['type']}: pseudobulk log2 CPM per donor")
+        else:
+            hm = views.dotplot(views.gene_values(es, cells, genes))
+            spec = plotspec.heatmap(hm, "type", "scaled", "Mean expression per type (scaled per gene)")
+        return jsonable({"rows": hm, "notes": notes, "spec": spec})
+
+    @endpoint("POST", "/violin", "genes")
+    def violin(self, body: dict) -> dict:
+        """A gene's expression (log1p CP10k) per type and cohort over a selection: quartiles of cells, one mean per donor, a sample of cells; with `contrast` [a, b], the pseudobulk test (voom) of the gene per type, donors as replicates."""
+        from .. import views
+        from ..gui import plotspec
+        gene = body.get("gene")
+        if not gene:
+            raise ServiceError("give a gene")
+        if not body.get("cohorts"):
+            raise ServiceError("give the cohorts to compare (each donor's group)")
+        cells, notes = self._selection(body)
+        es = self._expression()
+        vals = views.gene_values(es, cells, [gene])
+        if vals["value"].notna().sum() == 0:
+            raise ServiceError(f"no dataset of this selection measures {gene!r}", 404)
+        v = views.violin(vals, int(body.get("max_cells", 2000)), int(body.get("seed", 0)))
+        tests = []
+        contrast = body.get("contrast")
+        if contrast:
+            from ..stats import pseudobulk as pbm
+            from ..stats.design import build
+            a, b = contrast
+            for t, part in cells.groupby("type", sort=True):
+                pb = es.pseudobulk(part.rename(columns={"donor": "unit", "type": "cell_type"})[
+                    ["dataset_id", "row", "unit", "cell_type"]])
+                d = part.drop_duplicates("donor")[["donor", "group"]].rename(columns={"donor": "unit"})
+                d = d[d["group"].isin([a, b])]
+                if d["group"].nunique() < 2:
+                    continue
+                try:
+                    design = build(d, [a, b], reference=b)
+                    r = pbm.fit(pb.assign(unit=pb["unit"].astype(str)), design, a, b, genes=[gene],
+                                min_cells=int(body.get("min_cells", 10)))
+                except (ValueError, np.linalg.LinAlgError) as e:
+                    notes.append(f"{t}: {e}")
+                    continue
+                tests += [{**row, "type": t} for row in jsonable(r)]
+        spec = plotspec.violin(v, gene, tests)
+        return jsonable({"gene": gene, **v, "tests": tests, "notes": notes, "spec": spec})
+
+    @endpoint("POST", "/region-summary", "genes")
+    def region_summary(self, body: dict) -> dict:
+        """A gene (log1p CP10k, pooled) or a deconvolved type's mean proportion (`result` method@reference and `type`) per annotated region (UBERON) and donor, over a selection (`release`, `cohorts`, `modality`, `where`, `datasets`); datasets without the gene or the result are named in the notes, never counted as 0."""
+        from .. import views
+        from ..catalog.query import QueryError
+        from ..deconvolution import DeconvolutionStore
+        from ..gui import plotspec
+        gene, type_, result = body.get("gene"), body.get("type"), body.get("result")
+        if not gene and not type_:
+            raise ServiceError("give a gene, or a deconvolution result and type")
+        rel = self._release(body.get("release"))
+        try:
+            view = self.catalog.datasets(where=body.get("where"), cohorts=body.get("cohorts") or None, release=rel)
+        except QueryError as e:
+            raise ServiceError(f"where: {e}") from e
+        if len(view) and body.get("modality"):
+            view = view[view["modality"].isin(body["modality"])]
+        if len(view) and body.get("datasets"):
+            view = view[view["id"].isin(body["datasets"])]
+        if not len(view):
+            raise ServiceError("no datasets in this selection", 404)
+        groups = None
+        if body.get("cohorts"):
+            want = list(body["cohorts"])
+            groups = {r["donor"]: next((c for c in want if c in r["cohorts"]), None) for _, r in view.iterrows()}
+        labels = {u: self._onto.label("UBERON", u) for u in view["region.uberon"].dropna().unique()}
+        try:
+            rows, notes = views.region_summary(view, self._expression() if gene else None, gene or None,
+                                               DeconvolutionStore.of(self.catalog) if type_ else None, result,
+                                               type_ or None, groups, labels)
+        except ValueError as e:
+            raise ServiceError(str(e)) from e
+        if rows.empty:
+            raise ServiceError("no dataset of this selection " + (f"measures {gene!r}" if gene else
+                                                                   f"has {result!r} with type {type_!r}"), 404)
+        label = f"{gene}, log1p CP10k (pooled)" if gene else f"{type_} proportion ({result})"
+        summary = (rows.groupby(["region", "region_label"], sort=True)["value"]
+                   .agg(donors="count", mean="mean", sd="std").reset_index())
+        return jsonable({"gene": gene, "result": result, "type": type_, "rows": rows, "regions": summary,
+                         "notes": notes, "spec": plotspec.region_summary(jsonable(rows), label,
+                                                                         f"{gene or type_} by region")})
 
     def _results_for(self, dataset):
         """Experiment runs that used a dataset."""
@@ -441,12 +809,12 @@ class LocalService:
 
     @endpoint("GET", "/experiments/{name}/runs/{run}", "results")
     def experiment_results(self, name: str, run: str, variant: str = "base") -> dict:
-        """A run's tables: design, composition, features, spatial, statistics, agreement, influence."""
+        """A run's tables: design, composition, features, spatial, autocorrelation, statistics, agreement, influence."""
         f = self._run_folder(name, run)
         rec = json.loads((f / "run.json").read_text(encoding="utf-8"))
         v = f / variant
         out = {"run": rec, "design": _read_csv(f / "design.csv"), "datasets": _read_csv(f / "datasets.csv")}
-        for t in ("composition", "features", "spatial"):
+        for t in ("composition", "features", "spatial", "autocorrelation"):
             out[t] = _read_csv(v / f"{t}.csv")
         for t in ("results", "agreement", "influence"):
             out[t] = _read_csv(f / "stats" / f"{t}.csv")
@@ -572,6 +940,173 @@ class LocalService:
             t.join(timeout)
         return self.job(job_id)
 
+    # ---- unsupervised analyses (E4.12) -----------------------------------------------------
+
+    def _analysis(self, name, run):
+        from ..unsupervised import Analyses
+        if not self.catalog.store_dir:
+            raise ServiceError("this catalogue has no store folder")
+        try:
+            return Analyses(self.catalog).folder(name, run)
+        except ValueError as e:
+            raise ServiceError(str(e), 404) from e
+
+    @endpoint("GET", "/analyses", "analyses")
+    def analyses(self, name: str | None = None) -> list[dict]:
+        """Unsupervised analysis runs (E4): analysis, version, run id, release, cells, finished."""
+        from ..unsupervised import Analyses
+        if not self.catalog.store_dir:
+            return []
+        a = Analyses(self.catalog)
+        names = [name] if name else sorted(p.name for p in a.root.iterdir() if p.is_dir()) if a.root.exists() else []
+        return jsonable([r for nm in names for r in a.runs(nm)])
+
+    @endpoint("GET", "/analyses/{name}/runs/{run}", "analyses")
+    def analysis_run(self, name: str, run: str, markers: int = 3) -> dict:
+        """An analysis run: its record, quality (stability per resolution, batch mixing, label conservation, flagged clusters), cluster sizes, states and trajectories, the top `markers` genes per cluster; with the stability and marker plot specifications."""
+        from ..gui import plotspec
+        f = self._analysis(name, run)
+        rec = json.loads((f / "run.json").read_text(encoding="utf-8"))
+        q = json.loads((f / "quality.json").read_text(encoding="utf-8"))
+        cells = pd.read_parquet(f / "cells.parquet", columns=["dataset", "donor", "cohort", "cluster"])
+        sizes = (cells.groupby("cluster").agg(cells=("dataset", "size"), donors=("donor", "nunique"))
+                 .reset_index())
+        flagged = {}
+        for fl in q.get("flags") or []:
+            flagged.setdefault(int(fl["cluster"]), []).append(f"{fl['key']} {fl['level']} ({fl['share']:.0%})")
+        sizes["flags"] = [", ".join(flagged.get(int(c), [])) for c in sizes["cluster"]]
+        mk = pd.read_csv(f / "markers.csv")
+        top = mk.sort_values(["cluster", "log2_fold"], ascending=[True, False]).groupby("cluster").head(max(1, markers))
+        genes = list(dict.fromkeys(top["gene"]))
+        heat = mk[mk["gene"].isin(genes)][["cluster", "gene", "log2_fold", "fraction_in"]].copy()
+        heat["cluster"] = heat["cluster"].astype(str)
+        stab = [{"resolution": r["resolution"], "kind": kind, "ari": r[key], "clusters": r["clusters"]}
+                for r in q["resolutions"] for kind, key in (("seeds", "ari_seeds"), ("donors left out",
+                                                                                     "ari_leave_donors_out"))
+                if r.get(key) is not None]
+        states = pd.read_csv(f / "states.csv")
+        trajs = []
+        for t in rec.get("trajectories", {}):
+            info = json.loads((f / f"trajectory_{t}.json").read_text(encoding="utf-8"))
+            trajs.append({"name": t, "method": info["method"], "start": info["start"], "ends": info["ends"],
+                          "lineages": info["lineages"], "cells": info["cells"],
+                          "lineage_of_end": info.get("lineage_of_end")})
+        return jsonable({"analysis": name, "run": run, "record": rec, "quality": q, "clusters": sizes,
+                         "markers": top, "states": {c: int(states[c].sum()) for c in states.columns},
+                         "trajectories": trajs,
+                         "colors": ["cluster", "label", "donor", "cohort", "dataset",
+                                    *[c for c in pd.read_parquet(f / "cells.parquet").columns
+                                      if c.startswith("cluster@")],
+                                    *[f"state:{c}" for c in states.columns],
+                                    *[f"pseudotime:{t['name']}" for t in trajs]],
+                         "specs": {"stability": plotspec.stability(stab, f"{name}: cluster stability"),
+                                   "markers": plotspec.markers(jsonable(heat), f"{name}: markers per cluster")}})
+
+    def _analysis_expression(self, cells, gene, record=None):
+        """log1p CP10k of a gene for an analysis' cells, from the expression store; for an imaging
+        analysis, arcsinh(mean intensity / the run's cofactor) of the marker, from the object
+        tables (NaN where a dataset does not measure it)."""
+        es = self._expression()
+        out = np.full(len(cells), np.nan)
+        imaging = (record or {}).get("space") == "imaging"
+        fs = (record or {}).get("feature_settings") or {}
+        for d, idx in cells.groupby("dataset").indices.items():
+            rows = cells["row"].to_numpy()[idx]
+            if imaging:
+                cols = (fs.get("columns") or {}).get(gene, {}).get(d)
+                if not cols:
+                    continue
+                names = list(fs["columns"])
+                cof = float(fs["cofactor"][names.index(gene)])
+                x = self._objects(d)[cols].to_numpy(float).mean(1)
+                out[idx] = np.arcsinh(x[rows] / cof)
+                continue
+            if not es.has(d) or gene not in es.measured(d):
+                continue
+            x = es.genes(d, [gene])[gene].to_numpy(float)
+            lib = es.library_sizes(d)
+            out[idx] = np.log1p(x[rows] / np.maximum(lib[rows], 1) * 1e4)
+        if np.isnan(out).all():
+            raise ServiceError(f"no dataset of the analysis measures {gene!r}", 404)
+        return out
+
+    @endpoint("GET", "/analyses/{name}/runs/{run}/embedding", "analyses")
+    def analysis_embedding(self, name: str, run: str, color: str = "cluster", space: str = "integrated",
+                           max_points: int = 50000, bins: int = 200) -> dict:
+        """An analysis run's cells in the first two dimensions of its integrated (or PCA) embedding, coloured by a column (cluster, cluster@<resolution>, label, donor, cohort, dataset, a batch key), `gene:<symbol>` (log1p CP10k), `state:<name>` or `pseudotime:<trajectory>`; binned above `max_points` cells."""
+        from .. import views
+        from ..gui import plotspec
+        f = self._analysis(name, run)
+        if space not in ("integrated", "pca"):
+            raise ServiceError("space: integrated or pca")
+        e = np.load(f / "embedding.npz")[space]
+        cells = pd.read_parquet(f / "cells.parquet")
+        if color.startswith("gene:"):
+            rec = json.loads((f / "run.json").read_text(encoding="utf-8"))
+            unit = "arcsinh" if rec.get("space") == "imaging" else "log1p CP10k"
+            v, kind, label = self._analysis_expression(cells, color[5:], rec), "quantitative", f"{color[5:]} ({unit})"
+        elif color.startswith("state:"):
+            st = pd.read_csv(f / "states.csv")
+            if color[6:] not in st.columns:
+                raise ServiceError(f"no state {color[6:]!r} in this run", 404)
+            v, kind, label = np.where(st[color[6:]].to_numpy(), color[6:], "(other)"), "nominal", color[6:]
+        elif color.startswith("pseudotime:"):
+            tp = f / f"trajectory_{color[11:]}.parquet"
+            if not tp.exists():
+                raise ServiceError(f"no trajectory {color[11:]!r} in this run", 404)
+            t = pd.read_parquet(tp, columns=["dataset", "row", "pseudotime"])
+            v = cells[["dataset", "row"]].merge(t, on=["dataset", "row"], how="left")["pseudotime"].to_numpy(float)
+            kind, label = "quantitative", f"pseudotime ({color[11:]})"
+        elif color in cells.columns:
+            col = cells[color]
+            v = col.astype(object).where(col.notna(), "(none)").astype(str).to_numpy()
+            kind, label = "nominal", color
+        else:
+            raise ServiceError(f"cannot colour by {color!r}", 404)
+        rows, mode, _ = views.points_or_bins(e[:, 0], e[:, 1], v, kind, max_points, bins)
+        basis = "Harmony" if space == "integrated" else "PC"
+        sp = plotspec.embedding(rows, kind, label, basis, f"{name}: {label}" + ("" if mode == "points" else f" ({mode})"))
+        return jsonable({"analysis": name, "run": run, "space": space, "color": color, "kind": kind, "mode": mode,
+                         "cells": int(len(cells)), "rows": rows, "spec": sp})
+
+    @endpoint("GET", "/analyses/{name}/runs/{run}/trajectories/{trajectory}", "analyses")
+    def analysis_trajectory(self, name: str, run: str, trajectory: str, gene: str | None = None,
+                            bins: int = 10) -> dict:
+        """A trajectory of a run: per donor its mean pseudotime and cells (by cohort), per lineage its cells; with `gene`, the gene along pseudotime per cohort (the mean over donors per bin) and per donor and bin (log1p CP10k). Plot specifications for both."""
+        from ..gui import plotspec
+        f = self._analysis(name, run)
+        tp = f / f"trajectory_{trajectory}.parquet"
+        if not tp.exists():
+            raise ServiceError(f"no trajectory {trajectory!r} in run {run}", 404)
+        if not 2 <= int(bins) <= 50:
+            raise ServiceError("bins: 2 to 50")
+        info = json.loads((f / f"trajectory_{trajectory}.json").read_text(encoding="utf-8"))
+        t = pd.read_parquet(tp)
+        cells = pd.read_parquet(f / "cells.parquet", columns=["dataset", "row", "cohort"])
+        t = t.merge(cells, on=["dataset", "row"], how="left")
+        ok = t[t["pseudotime"].notna()]
+        donors = (ok.groupby(["donor", "cohort"]).agg(pseudotime=("pseudotime", "mean"), cells=("row", "size"))
+                  .reset_index())
+        lineages = ok.groupby("lineage").size().rename("cells").reset_index()
+        out = {"analysis": name, "run": run, "trajectory": trajectory, "method": info["method"],
+               "start": info["start"], "ends": info["ends"], "lineage_of_end": info.get("lineage_of_end"),
+               "donors": donors, "lineages": lineages,
+               "specs": {"progression": plotspec.progression(jsonable(donors), trajectory)}}
+        if gene:
+            rec = json.loads((f / "run.json").read_text(encoding="utf-8"))
+            ok = ok.assign(value=self._analysis_expression(ok[["dataset", "row"]].reset_index(drop=True), gene, rec))
+            ok = ok[ok["value"].notna()]
+            ok["bin"] = np.minimum((ok["pseudotime"].clip(0, 1) * int(bins)).astype(int), int(bins) - 1)
+            per = (ok.groupby(["donor", "cohort", "bin"]).agg(value=("value", "mean"), cells=("row", "size"))
+                   .reset_index())
+            per["pseudotime"] = (per["bin"] + 0.5) / int(bins)
+            coh = per.groupby(["cohort", "bin", "pseudotime"]).agg(value=("value", "mean"),
+                                                                   donors=("donor", "nunique")).reset_index()
+            rows = [{**r, "kind": "donor"} for r in jsonable(per)] + [{**r, "kind": "cohort"} for r in jsonable(coh)]
+            out.update(gene=gene, along=per, cohorts=coh,
+                       specs={**out["specs"], "along": plotspec.along_pseudotime(rows, gene, trajectory)})
+        return jsonable(out)
+
     # ---- integration --------------------------------------------------------------------
 
     @endpoint("POST", "/integrations/check", "integration")
@@ -645,6 +1180,61 @@ class LocalService:
         out = {"run": runs[0]}
         for t in ("donor_table", "missingness", "labels", "proportions", "concordance", "hierarchy", "features"):
             out[t] = _read_csv(f / f"{t}.csv")
+        return jsonable(out)
+
+    @endpoint("GET", "/integrations/{name}/runs/{run}/niches", "integration")
+    def integration_niches(self, name: str, run: str, modality: str | None = None, dataset: str | None = None,
+                           res: str = "lowres") -> dict:
+        """An integration run's niches (E3.8): the definition (niche × type composition), niche abundance per donor (for a `modality`, default the first), niche concordance, the bias factors (E3.5), the datasets with windows, and with `dataset` its niche map (spots over the H&E for Visium, at `res`; window centres otherwise). Includes the plot specifications."""
+        from ..gui import plotspec
+        from ..integrate import Integrations
+        from ..integrate.niches import NicheRegistry
+        runs = [r for r in Integrations(self.catalog).runs(name) if r["run_id"].startswith(run)]
+        if len(runs) != 1:
+            raise ServiceError(f"run {run!r} of integration {name!r} not found", 404)
+        rec, f = runs[0], Path(runs[0]["folder"])
+        info = rec.get("niches")
+        if not info or not (f / "niches.csv").exists():
+            raise ServiceError(f"integration {name!r} run {rec['run_id']} has no niches", 404)
+        d = NicheRegistry.of(self.catalog).get(info["definition"])
+        ab = _read_csv(f / "niches.csv")
+        mods = sorted({r["modality"] for r in ab})
+        mod = modality or (mods[0] if mods else None)
+        if mod not in mods:
+            raise ServiceError(f"modality {mod!r}: one of {mods}", 400)
+        windows = pd.read_csv(f / "niche_windows.csv")
+        per_ds = (windows.groupby(["dataset", "donor", "modality"]).size().rename("windows").reset_index()
+                  .to_dict("records"))
+        comp = [{"niche": nm, "type": t, "proportion": float(v)} for nm, row in zip(d.names, d.mean_composition,
+                                                                                   strict=True)
+                for t, v in zip(d.types, row, strict=True)]
+        abund = [{"donor": r["donor"], "niche": r["niche"], "proportion": r["proportion"], "windows": r["windows"],
+                  "total": r["total"]} for r in ab if r["modality"] == mod and r["proportion"] is not None]
+        specs = {"composition": plotspec.niche_composition(comp, f"{d.ref}: composition"),
+                 "abundance": plotspec.niche_abundance(abund, d.names, f"{d.ref}: niches per donor ({mod})")}
+        out = {"run": {k: rec.get(k) for k in ("integration", "run_id", "release", "folder")}, "niches": info,
+               "definition": {"ref": d.ref, "names": d.names, "types": d.types, "k": d.k,
+                              "mean_composition": d.mean_composition, "modality_share": d.modality_share},
+               "modalities": mods, "modality": mod, "abundance": ab,
+               "concordance": _read_csv(f / "niche_concordance.csv"), "factors": _read_csv(f / "niche_bias_factors.csv"),
+               "datasets": per_ds}
+        if dataset is not None:
+            w = windows[windows["dataset"] == dataset]
+            if w.empty:
+                raise ServiceError(f"dataset {dataset!r} has no windows in this run", 404)
+            dmod = modality if modality in set(w["modality"]) else sorted(set(w["modality"]))[0]
+            w = w[w["modality"] == dmod]
+            cols = [c for c in ("barcode", "window", "x", "y", "niche", "confidence", "cells") if c in w.columns]
+            rows = [{**r, "value": r["niche"]} for r in w[cols].to_dict("records")]
+            if "barcode" in w.columns and w["barcode"].notna().any():
+                geo = self._visium(dataset)
+                image = None if res in ("", "none") else self.dataset_image(dataset, res)
+                out["map_spec"] = plotspec.spot_map(rows, float(geo["spot_diameter_um"]), "nominal", "niche", image,
+                                                    f"{dataset}: niches ({dmod})")
+            else:
+                out["map_spec"] = plotspec.spatial(rows, "nominal", "niche", f"{dataset}: niches (window centres)")
+            out["map"] = {"dataset": dataset, "modality": dmod, "rows": rows}
+        out["specs"] = specs
         return jsonable(out)
 
 

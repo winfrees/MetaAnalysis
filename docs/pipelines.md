@@ -73,6 +73,12 @@ protocol as a mapping. Options: `table` (the context key of the measurement tabl
 protocol). The dataset's voxel size is given to the protocol as its `spacing`, so a protocol
 built on one image measures every dataset in its own µm.
 
+### `deconvolution`
+
+Deconvolves Visium spots against a registered single-cell reference: the built-in `nnls`, or
+RCTD, cell2location or ENIGMA through shipped wrappers. See
+[deconvolution.md](deconvolution.md).
+
 ### `external-command`
 
 Any program, on a file contract:

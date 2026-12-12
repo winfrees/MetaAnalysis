@@ -11,7 +11,7 @@ reading and normalising apart means every format gets the same unit and marker r
     table.frame, table.dictionary, table.notes
 
 Built-in adapters: `ibif-workspace`, `ibif-table`, `vtea-table`, `anndata`, `spatialdata`,
-`xenium` (10x Xenium output bundles, E1), `table` (any CSV / Parquet with a column map). Others can be added as entry points in the
+`xenium` (10x Xenium output bundles, E1), `visium` (Space Ranger outputs, E2), `table` (any CSV / Parquet with a column map). Others can be added as entry points in the
 group `metaatlas.adapters`.
 """
 from __future__ import annotations
@@ -89,10 +89,11 @@ class Adapter(Protocol):
 
 
 def adapters() -> dict[str, Adapter]:
-    from . import generic, ibif, omics, vtea, xenium
+    from . import generic, ibif, omics, visium, vtea, xenium
     found: dict[str, Adapter] = {}
     for a in (ibif.WorkspaceAdapter(), ibif.TableAdapter(), vtea.TableAdapter(),
-              omics.AnnDataAdapter(), omics.SpatialDataAdapter(), xenium.XeniumAdapter(), generic.TableAdapter()):
+              omics.AnnDataAdapter(), omics.SpatialDataAdapter(), xenium.XeniumAdapter(), visium.VisiumAdapter(),
+              generic.TableAdapter()):
         found[a.name] = a
     for ep in entry_points(group="metaatlas.adapters"):
         a = ep.load()()

@@ -569,7 +569,7 @@ __all__ = ["Catalog", "CatalogError", "ImportReport", "FileCheck", "canonical"]
 
 
 _REF_FIELDS = {"donor": "donor", "specimen": "specimen", "region": "region", "dataset": "dataset",
-               "panel": "panel", "reagent": "reagent", "cohorts": "cohort"}
+               "panel": "panel", "reagent": "reagent", "cohorts": "cohort", "adjacent": "dataset"}
 
 
 def _references_to(retiring: set, kept: dict, incoming: dict) -> list:
