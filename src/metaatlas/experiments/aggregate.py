@@ -378,3 +378,85 @@ def progression(objects_store, units: pd.DataFrame, pg) -> tuple[pd.DataFrame, p
     out["analysis_run"] = f"{f.parent.parent.name}/{f.name}"
     cells = t[["dataset", "row", "unit", "pseudotime", "lineage"]].copy()
     return out, cells, notes
+
+
+def along_pseudotime(objects_store, units: pd.DataFrame, ap) -> tuple[pd.DataFrame, list[str]]:
+    """Pseudobulk per unit × pseudotime bin (E4.11): unit, bin, centre (the cells' mean
+    pseudotime), gene, count, library (all counts of the bin's cells), cells, analysis_run."""
+    import json
+
+    from ..expression import GENE_TYPE, ExpressionStore
+    f = analysis_run(objects_store, ap.analysis, ap.run)
+    tp = f / f"trajectory_{ap.trajectory}.parquet"
+    if not tp.exists():
+        raise ValueError(f"run {f.name} has no trajectory {ap.trajectory!r}")
+    t = pd.read_parquet(tp)
+    info = json.loads((f / f"trajectory_{ap.trajectory}.json").read_text(encoding="utf-8"))
+    notes = []
+    if ap.lineage:
+        lin = (info.get("lineage_of_end") or {}).get(ap.lineage)
+        if lin is None:
+            raise ValueError(f"trajectory {ap.trajectory!r} has no lineage ending in {ap.lineage!r}")
+        w = f"weight_{lin}"
+        t = t[t[w] >= 0.5].assign(pseudotime=t[f"pseudotime_{lin}"] / max(t[f"pseudotime_{lin}"].max(), 1e-12))
+    unit_of = dict(zip(units["dataset_id"], units["unit"], strict=True))
+    t = t[t["dataset"].isin(unit_of) & t["pseudotime"].notna()].copy()
+    t["unit"] = t["dataset"].map(unit_of)
+    t["bin"] = np.minimum((t["pseudotime"].clip(0, 1) * ap.bins).astype(int), ap.bins - 1)
+    es = ExpressionStore(Path(objects_store.root).parent / "expression")
+    parts = []
+    for ds, cells in t.groupby("dataset"):
+        if not es.has(ds):
+            notes.append(f"{ds}: no counts in the expression store")
+            continue
+        feats = es.features(ds)
+        names = [n for n, ty in zip(feats["name"], feats["type"], strict=True) if ty == GENE_TYPE]
+        cols = [j for j, ty in enumerate(feats["type"]) if ty == GENE_TYPE]
+        want = ap.genes or names
+        have = [g for g in want if g in set(names)]
+        m = es.matrix(ds).tocsr()[:, cols]
+        lib = np.asarray(m.sum(1)).ravel()
+        pos = {g: j for j, g in enumerate(names)}
+        sub = m[:, [pos[g] for g in have]]
+        for b, g in cells.groupby("bin"):
+            rows = g["row"].to_numpy()
+            parts.append(pd.DataFrame({"unit": g["unit"].iloc[0], "dataset": ds, "bin": int(b),
+                                       "psum": float(g["pseudotime"].sum()), "gene": have,
+                                       "count": np.asarray(sub[rows].sum(0)).ravel(),
+                                       "library": float(lib[rows].sum()), "cells": len(rows)}))
+    cols = ["unit", "bin", "centre", "gene", "count", "library", "cells", "analysis_run"]
+    if not parts:
+        return pd.DataFrame(columns=cols), notes
+    d = pd.concat(parts, ignore_index=True)
+    out = d.groupby(["unit", "bin", "gene"], as_index=False).agg(
+        count=("count", "sum"), library=("library", "sum"), cells=("cells", "sum"), psum=("psum", "sum"))
+    out["centre"] = out["psum"] / out["cells"]
+    out["analysis_run"] = f"{f.parent.parent.name}/{f.name}"
+    missing = sorted(set(ap.genes) - set(out["gene"]))
+    if missing:
+        notes.append(f"genes measured in no dataset: {', '.join(missing[:10])}")
+    return out[cols], notes
+
+
+def pseudotime_slopes(table: pd.DataFrame, min_cells=10, min_bins=3) -> pd.DataFrame:
+    """Per unit and gene: the slope, over the bins' centres and weighted by cells, of the unit's
+    log CPM (count + 0.5 over library + 1) minus the mean over units in the same bin. Taking
+    out the shared curve first makes the slope a unit's departure from it, so units placed
+    differently along pseudotime do not differ for a gene whose curve is not a line. Bins with
+    fewer than `min_cells` cells are left out, and a unit with fewer than `min_bins` bins has no
+    slope. Returns unit, gene, slope, bins, cells."""
+    d = table[table["cells"] >= min_cells].copy()
+    d["y"] = np.log2((d["count"] + 0.5) / (d["library"] + 1.0) * 1e6)
+    d["y"] -= d.groupby(["gene", "bin"])["y"].transform("mean")
+    rows = []
+    for (u, g), p in d.groupby(["unit", "gene"]):
+        if len(p) < min_bins:
+            continue
+        w, x, y = p["cells"].to_numpy(float), p["centre"].to_numpy(float), p["y"].to_numpy(float)
+        xm, ym = np.average(x, weights=w), np.average(y, weights=w)
+        sxx = float((w * (x - xm) ** 2).sum())
+        if sxx <= 0:
+            continue
+        rows.append({"unit": u, "gene": g, "slope": float((w * (x - xm) * (y - ym)).sum() / sxx),
+                     "bins": len(p), "cells": int(w.sum())})
+    return pd.DataFrame(rows, columns=["unit", "gene", "slope", "bins", "cells"])

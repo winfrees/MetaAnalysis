@@ -39,7 +39,7 @@ pseudobulk model) and parts of E2 (the Visium import and the embedding views), a
   - E4.6: Slingshot from vtea-core in diffusion space, and diffusion pseudotime;
   - E4.13: tier S5, as snRNA-seq;
   - E4.15: states from labels, clusters and marker rules, as versioned records;
-  - E4.11 progression and cluster outcomes;
+  - E4.11: the progression, cluster and along-pseudotime outcomes;
   - VV-UNS-01 to 06 on snRNA-seq.
 - **Still to come:**
   - sketching and SLURM/GPU engines;

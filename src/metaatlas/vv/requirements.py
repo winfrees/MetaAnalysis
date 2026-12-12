@@ -70,6 +70,7 @@ LIMITS = {
     "uns06_share_rho": 0.70,     # per-donor share of failed repair against the planted share (few cells past the branch)
     "uns06_reps": 1000,          # cohort permutations for the calibration
     "uns06_band": (0.02, 0.08),  # rejection rate at 5 % of the donor-level test under permutation
+    "uns06_along_fp": 0.10,      # genes without a planted interaction significant at 5 %, along pseudotime
     "uns06_pooled": 0.30,        # … of the pooled-cell test, at least (it ignores the donor)
     # VV-NBH-10: adjacent sections (E3.11)
     "nbh10_reg_um": 9.17,        # mean registration residual beyond the planted warp: a spot radius / 3 (the plan's
@@ -1075,17 +1076,21 @@ REQUIREMENTS += [
       "validation", "A", "E4", ("G5",), "uns05_trajectories", needs=("harmonypy", "leidenalg", "vtea_core")),
     R("VV-UNS-06", "Unsupervised", "Cohort tests along trajectories are calibrated and powered",
       "Cohorts shall be compared along trajectories and over clusters with the donor as the unit: progression "
-      "(mean pseudotime, shares of branches) and cluster proportions per donor, as experiment outcomes (E4.11). "
-      "Along-pseudotime expression follows.",
+      "(mean pseudotime, shares of branches), cluster proportions and expression along pseudotime per donor, as "
+      "experiment outcomes (E4.11).",
       "experiments.spec (progression, clusters); experiments.aggregate (progression, clusters, analysis_run); "
-      "stats.analyse (unit-level OLS for progression; composition models for clusters)",
+      "experiments.aggregate (along_pseudotime, pseudotime_slopes); stats.analyse (unit-level OLS for progression "
+      "and along-pseudotime slopes; composition models for clusters)",
       "Test: an experiment over S5 with progression outcomes on the PT and endothelial trajectories and a clusters "
-      "outcome, AKI and CKD against REF; per-donor values against the planted donor positions (truth/s5_donors.csv); "
+      "outcome and expression along the PT repair lineage (SPP1 planted to rise along it in AKI donors only), AKI "
+      "and CKD against REF; per-donor values against the planted donor positions (truth/s5_donors.csv); "
       "1,000 permutations of the cohorts among REF and AKI donors.",
       ("per-donor mean pseudotime follows the planted positions", "per-donor failed share follows the planted share",
        "the AKI shift is detected along both lineages", "the CKD excess of failed repair is detected",
        "the donor-level test holds its level under permutation", "a pooled-cell test is anticonservative",
-       "cluster counts equal an independent count, and the analysis run is recorded"),
+       "cluster counts equal an independent count, and the analysis run is recorded",
+       "along pseudotime: the planted interaction is found", "along pseudotime: other genes rarely significant",
+       "along pseudotime: the slope test holds its level under permutation"),
       "validation", "A", "E4", ("G4",), "uns06_cohorts", needs=("harmonypy", "leidenalg", "vtea_core")),
 ]
 

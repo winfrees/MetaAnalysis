@@ -199,6 +199,24 @@ class Progression(BaseModel):
     min_cells: int = Field(10, ge=1)            # a unit with fewer cells in scope is left out
 
 
+class AlongPseudotime(BaseModel):
+    """Expression along a trajectory per unit (E4.11): the trajectory's cells (on `lineage`, the
+    lineage of that declared end state, when given) binned by pseudotime; per unit and bin a
+    pseudobulk of `genes` (all measured genes when left out). Per unit and gene, the slope of log
+    CPM over the bins' pseudotime (weighted by cells) is compared between groups: a cohort ×
+    pseudotime interaction, with the donor as the unit."""
+
+    model_config = ConfigDict(extra="forbid")
+    analysis: str = Field(min_length=1)
+    run: str | None = None
+    trajectory: str = Field(min_length=1)
+    lineage: str | None = None                  # a declared end state (default: every cell in the trajectory)
+    genes: list[str] = []
+    bins: int = Field(5, ge=2, le=50)
+    min_cells: int = Field(10, ge=1)            # a bin of a unit with fewer cells is left out
+    min_bins: int = Field(3, ge=2)              # a unit with fewer usable bins has no slope
+
+
 class Models(BaseModel):
     """Which statistical models M5 fits (decision D4)."""
 
@@ -214,7 +232,8 @@ class Models(BaseModel):
 
 
 OUTCOMES = {"composition": Composition, "feature": Feature, "spatial": Spatial, "expression": Expression,
-            "niche": Niche, "autocorrelation": Autocorrelation, "clusters": Clusters, "progression": Progression}
+            "niche": Niche, "autocorrelation": Autocorrelation, "clusters": Clusters, "progression": Progression,
+            "along_pseudotime": AlongPseudotime}
 
 
 class Design(BaseModel):

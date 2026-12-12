@@ -190,7 +190,7 @@ class Experiments:
             comps, feats, dcomps, dfeats, spat, dspat, pbs, covs = [], [], [], [], [], [], [], []
             nich, nwin, refs = [], [], {}
             acs, dacs = [], []
-            clus, prog, pcells, analysis_runs = [], [], [], {}
+            clus, prog, pcells, along, analysis_runs = [], [], [], [], {}
             expr_notes = []
             niche_runs = {}
             for i, (kind, o) in enumerate(outcomes):
@@ -227,6 +227,11 @@ class Experiments:
                     pcells.append(cl.assign(outcome=i))
                     expr_notes += notes
                     analysis_runs[str(i)] = str(tab["analysis_run"].iloc[0]) if len(tab) else None
+                elif kind == "along_pseudotime":
+                    tab, notes = aggregate.along_pseudotime(store, units, o)
+                    along.append(tab.assign(outcome=i))
+                    expr_notes += notes
+                    analysis_runs[str(i)] = str(tab["analysis_run"].iloc[0]) if len(tab) else None
                 elif kind == "autocorrelation":
                     u, dtab = aggregate.autocorrelation(store, units, o)
                     acs.append(u.assign(outcome=i))
@@ -240,7 +245,7 @@ class Experiments:
                                 ("dataset_spatial", dspat), ("pseudobulk", pbs), ("expression_coverage", covs),
                                 ("niches", nich), ("niche_windows", nwin), ("autocorrelation", acs),
                                 ("dataset_autocorrelation", dacs), ("clusters", clus), ("progression", prog),
-                                ("progression_cells", pcells)):
+                                ("progression_cells", pcells), ("along_pseudotime", along)):
                 if parts:
                     pd.concat(parts, ignore_index=True).to_csv(out / f"{name}.csv", index=False)
             summary[v.id] = {"values": v.values, "datasets": len(units), "units": int(units["unit"].nunique()) if len(units) else 0,

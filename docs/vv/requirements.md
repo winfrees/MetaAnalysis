@@ -1629,11 +1629,11 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 ## VV-UNS-06: Cohort tests along trajectories are calibrated and powered
 
-**Requirement.** Cohorts shall be compared along trajectories and over clusters with the donor as the unit: progression (mean pseudotime, shares of branches) and cluster proportions per donor, as experiment outcomes (E4.11). Along-pseudotime expression follows.
+**Requirement.** Cohorts shall be compared along trajectories and over clusters with the donor as the unit: progression (mean pseudotime, shares of branches), cluster proportions and expression along pseudotime per donor, as experiment outcomes (E4.11).
 
-**Feature.** experiments.spec (progression, clusters); experiments.aggregate (progression, clusters, analysis_run); stats.analyse (unit-level OLS for progression; composition models for clusters)
+**Feature.** experiments.spec (progression, clusters); experiments.aggregate (progression, clusters, analysis_run); experiments.aggregate (along_pseudotime, pseudotime_slopes); stats.analyse (unit-level OLS for progression and along-pseudotime slopes; composition models for clusters)
 
-**Method.** Test: an experiment over S5 with progression outcomes on the PT and endothelial trajectories and a clusters outcome, AKI and CKD against REF; per-donor values against the planted donor positions (truth/s5_donors.csv); 1,000 permutations of the cohorts among REF and AKI donors.
+**Method.** Test: an experiment over S5 with progression outcomes on the PT and endothelial trajectories and a clusters outcome and expression along the PT repair lineage (SPP1 planted to rise along it in AKI donors only), AKI and CKD against REF; per-donor values against the planted donor positions (truth/s5_donors.csv); 1,000 permutations of the cohorts among REF and AKI donors.
 
 **Acceptance criteria.**
 
@@ -1644,5 +1644,8 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the donor-level test holds its level under permutation
 - a pooled-cell test is anticonservative
 - cluster counts equal an independent count, and the analysis run is recorded
+- along pseudotime: the planted interaction is found
+- along pseudotime: other genes rarely significant
+- along pseudotime: the slope test holds its level under permutation
 
 *kind: validation; risk class A; gate E4; goals G4*

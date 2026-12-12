@@ -123,3 +123,20 @@ def test_spec_validates_states_and_trajectories():
         AnalysisSpec.model_validate({**base, "cluster": {"resolution": []}})
     with pytest.raises(ValueError):
         AnalysisSpec.model_validate({**base, "states": {"x": {"labels": []}}, "trajectories": []})
+
+
+def test_pseudotime_slopes_take_out_the_shared_curve():
+    from metaatlas.experiments.aggregate import pseudotime_slopes
+    rows = []
+    for unit, shift, extra in (("a", 0.0, 0.0), ("b", 0.3, 0.0), ("c", 0.0, 2.0)):
+        for b in range(5):
+            x = (b + 0.5) / 5
+            # a curved shared profile; unit c also rises by `extra` per unit pseudotime
+            cpm = 2 ** (8 - 6 * (x - 0.5) ** 2 + extra * x)
+            rows.append({"unit": unit, "bin": b, "centre": x, "gene": "G", "count": cpm * 10 * (1 + shift),
+                         "library": 1e7, "cells": 50})
+    sl = pseudotime_slopes(pd.DataFrame(rows), min_cells=10, min_bins=3).set_index("unit")["slope"]
+    assert abs(sl["a"] - sl["b"]) < 1e-6            # a level difference is not a slope
+    assert sl["c"] - sl["a"] == pytest.approx(2.0, abs=0.05)
+    few = pseudotime_slopes(pd.DataFrame(rows).assign(cells=5), min_cells=10)
+    assert few.empty

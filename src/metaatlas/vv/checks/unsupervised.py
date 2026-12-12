@@ -339,7 +339,8 @@ def _experiment(ctx, cat, summary, run):
             select={"cohorts": sorted(T.COHORTS), "datasets": summary["datasets"]},
             design={"outcomes": [{"progression": {**a, "trajectory": "pt"}},
                                  {"progression": {**a, "trajectory": "ec"}},
-                                 {"clusters": a}],
+                                 {"clusters": a},
+                                 {"along_pseudotime": {**a, "trajectory": "pt", "lineage": "PT repaired"}}],
                     "contrasts": [["AKI", "REF"], ["CKD", "REF"]]}, seed=0)
         ex = Experiments(cat)
         ctx.memo["e4-exp"] = ex.run(ex.plan(spec))
@@ -432,7 +433,40 @@ def uns06_cohorts(ctx: Context) -> Result:
     res.add("cluster counts per donor equal an independent count of the run's cells, and the run is recorded",
             same and rec["variants"]["base"].get("analysis_runs", {}).get("2", "").endswith(run["run_id"]),
             f"{int(want.sum())} cells; analysis runs {rec['variants']['base'].get('analysis_runs')}")
-    res.metrics.update({"donor_rho": rows, "null_donor": rej_d / reps, "null_cells": rej_c / reps})
+    # 5. along pseudotime: the planted cohort × pseudotime gene is found; the other genes are not
+    gene = T.INTERACTION["gene"]
+    ap = pd.read_csv(f / "stats" / "results.csv")
+    ap = ap[(ap["kind"] == "along_pseudotime") & ap["p"].notna()]
+    hit = ap[(ap["gene"] == gene) & (ap["contrast"] == f"{T.INTERACTION['cohort']} vs REF")]
+    res.add(f"along pseudotime: the planted {gene} × AKI interaction is found (q < 0.05, rising)",
+            len(hit) == 1 and hit["q"].iloc[0] < 0.05 and hit["estimate"].iloc[0] > 0,
+            f"{hit[['estimate', 'p', 'q', 'n_units']].to_dict('records')}")
+    null = ap[~((ap["gene"] == gene) & (ap["contrast"] == f"{T.INTERACTION['cohort']} vs REF"))]
+    fp = float((null["p"] < 0.05).mean())
+    fq = int((null["q"] < 0.05).sum())
+    res.add(f"along pseudotime: genes without an interaction are rarely significant (≤ {lim['uns06_along_fp']:.0%} "
+            "at p < 0.05)", fp <= lim["uns06_along_fp"],
+            f"{fp:.1%} of {len(null)} gene × contrast tests at p < 0.05; {fq} at q < 0.05")
+    # permutation calibration of the slope test, all genes but the planted one at once
+    from ...experiments.aggregate import pseudotime_slopes
+    at = pd.read_csv(f / "base" / "along_pseudotime.csv")
+    at = at[at["outcome"] == 3].assign(unit=lambda d: d["unit"].astype(str))
+    sl = pseudotime_slopes(at, 10, 3)
+    S = sl[sl["gene"] != gene].pivot(index="unit", columns="gene", values="slope").reindex(ids)
+    S = S.dropna(axis=0, how="all").dropna(axis=1)            # units with a slope; genes with one in each
+    kept = S.index.to_numpy()
+    n_k = int(donors.set_index("unit").loc[kept, "cohort"].eq("AKI").sum())
+    rej = 0.0
+    for _ in range(lim["uns06_reps"]):
+        lab = np.zeros(len(kept), bool)
+        lab[rng.choice(len(kept), n_k, replace=False)] = True
+        X = np.column_stack([np.ones(len(kept)), lab.astype(float)])
+        rej += float((linear.ols(S.to_numpy(), X).contrast(np.array([0.0, 1.0]))["p"] < 0.05).mean())
+    rate = rej / lim["uns06_reps"]
+    res.add(f"along pseudotime: under permuted cohorts the slope test holds its level ({lo:.1%}–{hi:.1%})",
+            lo <= rate <= hi, f"{rate:.1%} over {S.shape[1]} genes × {lim['uns06_reps']} permutations of {len(kept)} donors")
+    res.metrics.update({"donor_rho": rows, "null_donor": rej_d / reps, "null_cells": rej_c / reps,
+                        "along_fp": fp, "along_null": rate})
     return res
 
 

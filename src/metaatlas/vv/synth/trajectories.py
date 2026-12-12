@@ -20,6 +20,8 @@ Also planted:
   genes, labelled `Fibroblast` (for node proposals);
 - **an artefact cluster:** one donor's dataset holds a population of stressed nuclei, with its
   own strong programme and weakened type markers, labelled `PT`;
+- **a cohort × pseudotime interaction:** in AKI donors' PT cells only, `SPP1` rises along s (×6
+  at s = 1), for along-pseudotime tests;
 - **batch effects:** a gene-wise multiplicative effect per site and per dataset (log-normal).
 
 Counts are negative binomial around library × the cell's profile. Labels (`cell_type`) are the
@@ -53,6 +55,8 @@ SITE_SD, DATASET_SD = 0.15, 0.1
 MYOFIBROBLAST = 0.35            # of fibroblasts
 ARTEFACT = 0.08                 # of the artefact donor's nuclei
 BRANCH = 0.5                    # s at the branch point
+# a cohort × pseudotime interaction: in this cohort's PT cells only, the gene rises along s
+INTERACTION = {"gene": "SPP1", "cohort": "AKI", "fold": PROGRAMME_FOLD}   # as strong as the programmes
 # per cohort: the mean of s (PT) and a (EC) and the share of failed repair past the branch point
 COHORTS = {"REF": {"s": 0.30, "a": 0.30, "failed": 0.30},
            "AKI": {"s": 0.50, "a": 0.55, "failed": 0.55},
@@ -86,7 +90,7 @@ def genes() -> dict[str, list[str]]:
     block("ec:active", N_PROGRAMME, NAMED["ec_active"])
     block("ec:rest", 5, NAMED["ec_rest"])
     block("artefact", N_PROGRAMME, ["HSPA1A", "FOS", "JUN"])
-    block("background", N_BACKGROUND)
+    block("background", N_BACKGROUND, [INTERACTION["gene"]])
     return sets
 
 
@@ -179,6 +183,8 @@ def add(folder, seed=None, quick=None, batch=True) -> dict:
             mu[np.ix_(is_pt, idx[k])] *= fold[:, None]
         mu[np.ix_(is_ec, idx["ec:active"])] *= (1 + (PROGRAMME_FOLD - 1) * a[is_ec])[:, None]
         mu[np.ix_(is_ec, idx["ec:rest"])] *= (1 + (PROGRAMME_FOLD - 1) * (1 - a[is_ec]))[:, None]
+        if cohort == INTERACTION["cohort"]:     # no random draw: the other values are unchanged
+            mu[is_pt, col[INTERACTION["gene"]]] *= 1 + (INTERACTION["fold"] - 1) * s[is_pt]
         if art.any():
             markers = np.concatenate([idx[f"marker:{t}"] for t in TYPES])
             mu[np.ix_(art, markers)] = base[markers]
@@ -215,7 +221,7 @@ def add(folder, seed=None, quick=None, batch=True) -> dict:
     pd.DataFrame(donor_rows).to_csv(truth / "s5_donors.csv", index=False, lineterminator="\n", float_format="%.6g")
     summary = {"seed": seed, "datasets": [o["dataset"] for o in out], "nuclei_per_dataset": n_cells,
                "genes": sets, "cohorts": COHORTS, "donor_sd": DONOR_SD, "concentration": CONCENTRATION,
-               "branch": BRANCH, "states": STATES, "myofibroblast": MYOFIBROBLAST,
+               "branch": BRANCH, "interaction": INTERACTION, "states": STATES, "myofibroblast": MYOFIBROBLAST,
                "artefact": {"donor": artefact_donor, "share": ARTEFACT}, "site_sd": SITE_SD,
                "dataset_sd": DATASET_SD, "batch": batch, "dispersion": DISPERSION, "library": LIBRARY}
     (truth / "s5.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")

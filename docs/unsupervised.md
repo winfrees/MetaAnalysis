@@ -132,13 +132,14 @@ The same spec, release and seed give identical results (VV-UNS-01).
 
 ## Comparing cohorts (E4.11)
 
-Experiments take two outcomes that read an analysis run:
+Experiments take three outcomes that read an analysis run:
 
 ```yaml
 design:
   outcomes:
     - progression: {analysis: kidney-states@1, trajectory: pt}       # run: <run_id>, default the latest
     - clusters: {analysis: kidney-states@1}                          # resolution: default the chosen one
+    - along_pseudotime: {analysis: kidney-states@1, trajectory: pt, lineage: PT repaired, bins: 5}
   contrasts: [[AKI, REF], [CKD, REF]]
 ```
 
@@ -157,11 +158,26 @@ cells. The experiment writes `progression.csv` (per unit) and `progression_cells
 The outcome counts each unit's cells per cluster. It is compared with the composition models,
 like cell types, and written to `clusters.csv`.
 
+### along_pseudotime
+
+The outcome tests whether a gene changes along the trajectory differently between cohorts (a
+cohort × pseudotime interaction), with the donor as the unit:
+1. **Cells:** the trajectory's cells, or with `lineage: <end state>` those on that lineage (weight
+   ≥ 0.5, trunk included, pseudotime along it).
+2. **Bins:** the cells are binned by pseudotime (`bins`, default 5). Per unit and bin, a
+   pseudobulk of `genes` (default: every measured gene) and of the whole library.
+3. **Slope per unit:** log2 CPM, minus the mean over units of the same bin. Taking out the
+   shared curve means units placed differently along pseudotime do not differ for a gene whose
+   curve is not a line. The slope over the bins' centres is weighted by cells. Bins with fewer
+   than `min_cells` cells are left out, and a unit needs `min_bins` bins.
+4. **Test:** the slopes are compared between groups with an OLS fit, gene by gene, then
+   corrected for multiple testing.
+
+The experiment writes `along_pseudotime.csv` (unit × bin × gene).
+
 ### Provenance
 
 The run's `run.json` names the analysis run each outcome used (`analysis_runs`).
-
-Along-pseudotime expression (donor × bin pseudobulk) is still to come.
 
 ## Verification (tier S5)
 
@@ -170,6 +186,7 @@ suite (1,500 in full). It plants:
 - **a branching PT lineage:** healthy → injured → repaired or failed;
 - **a linear endothelial lineage:** resting → activated;
 - **cohort shifts along both lineages;**
+- **a cohort × pseudotime interaction:** SPP1 rises along PT in AKI donors only;
 - **myofibroblasts:** a sub-type labelled Fibroblast;
 - **a stressed-nuclei artefact** in one donor;
 - **gene-wise site and dataset batch effects.**
@@ -183,11 +200,10 @@ suite (1,500 in full). It plants:
 | VV-UNS-03 | Clusters recover the planted populations (ARI ≈ 0.98), myofibroblasts included |
 | VV-UNS-04 | The artefact is one cluster, flagged as one donor's. The chosen resolution is stable across seeds and with donors left out |
 | VV-UNS-05 | PT pseudotime ρ ≈ 0.98 with the planted position, with branches about 99 % right past the branch point. Endothelial ρ ≈ 0.93 |
-| VV-UNS-06 | Per-donor progression follows the planted donor positions, and the planted AKI and CKD shifts are detected. The donor-level test holds its level under permuted cohorts; a test pooling cells does not |
+| VV-UNS-06 | Per-donor progression follows the planted donor positions, and the planted AKI and CKD shifts are detected. The donor-level test holds its level under permuted cohorts; a test pooling cells does not. Along pseudotime, the planted SPP1 × AKI interaction is found (q ≈ 0.002), 7.6 % of the other gene tests reach p < 0.05, and the slope test holds its level under permutation (4.8 %) |
 
 **Still to come:**
 - R fixtures (Harmony, Slingshot);
 - Xenium and imaging tiers;
 - Visium domains (E4.7);
-- along-pseudotime expression (E4.11);
 - the GUI (E4.12).

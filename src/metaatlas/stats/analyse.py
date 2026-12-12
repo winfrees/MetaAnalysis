@@ -176,6 +176,39 @@ def analyse(folder, spec: ExperimentSpec | None = None, models=None) -> dict:
                         q_pg[np.isfinite(p_pg)] = multiple.adjust(p_pg[np.isfinite(p_pg)], m.multiple_testing)
                     for r, q in zip(rows_pg, q_pg, strict=True):
                         results.append({**r, "q": q})
+                elif kind == "along_pseudotime":
+                    from ..experiments.aggregate import pseudotime_slopes
+                    path = vdir / "along_pseudotime.csv"
+                    at = pd.read_csv(path) if path.exists() else pd.DataFrame(
+                        columns=["outcome", "unit", "bin", "centre", "gene", "count", "library", "cells"])
+                    at = at[at["outcome"] == i].assign(unit=lambda d: d["unit"].astype(str))
+                    sl = pseudotime_slopes(at, o.min_cells, o.min_bins)
+                    where = f"{o.trajectory}" + (f", lineage to {o.lineage}" if o.lineage else "")
+                    rows_ap = []
+                    for gene, part in sl.groupby("gene"):
+                        y = part.set_index("unit")["slope"].reindex(design.units)
+                        ok = y.notna().to_numpy()
+                        row = {**base, "cell_type": "", "gene": gene, "feature": f"{gene} along {where}",
+                               "model": "along pseudotime (unit slopes, OLS)",
+                               "scale": "difference in slope of log2 CPM per unit pseudotime", "n_units": int(ok.sum())}
+                        try:
+                            if ok.sum() <= design.X.shape[1]:
+                                raise ValueError(f"{int(ok.sum())} unit(s) with a slope for {gene}")
+                            fit = linear.ols(y.to_numpy()[ok], design.X.to_numpy()[ok])
+                            row.update({k: float(v[0]) for k, v in fit.contrast(design.contrast(a, b)).items()})
+                        except (ValueError, np.linalg.LinAlgError) as e:
+                            row["p"] = np.nan
+                            row["warnings"] = str(e)
+                        row["warnings"] = "; ".join(x for x in [row.get("warnings", "")] + notes if x)
+                        rows_ap.append(row)
+                    if not rows_ap:
+                        warns.append({**base, "model": "along pseudotime", "warning": "no unit has enough bins"})
+                    p_ap = np.array([r.get("p", np.nan) for r in rows_ap], float)
+                    q_ap = np.full(len(p_ap), np.nan)
+                    if np.isfinite(p_ap).any():
+                        q_ap[np.isfinite(p_ap)] = multiple.adjust(p_ap[np.isfinite(p_ap)], m.multiple_testing)
+                    for r, q in zip(rows_ap, q_ap, strict=True):
+                        results.append({**r, "q": q})
                 elif kind == "autocorrelation":
                     ac = pd.read_csv(vdir / "autocorrelation.csv") if (vdir / "autocorrelation.csv").exists() \
                         else pd.DataFrame(columns=["outcome", "unit", "gene", "I"])
