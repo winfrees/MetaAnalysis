@@ -154,6 +154,7 @@ class Analyses:
         X, genes, cells = self._cells(spec, ds)
         norm = spec.features.normalise
         norm = ("area" if kind == "xenium" else "cp10k") if norm == "auto" else norm
+        cells["total_counts"] = np.asarray(X.sum(1)).ravel()
         keep = np.ones(len(cells), bool)
         if spec.features.min_counts:
             keep = np.asarray(X.sum(1)).ravel() >= spec.features.min_counts
@@ -241,7 +242,7 @@ class Analyses:
             hv = np.array(sorted(genes.index(g) for g in spec.features.genes))
         else:
             hv = space.variable(None, batch_all, spec.features.hvg)
-        P, loadings, ve = M.pca(space.matrix(hv), spec.reduce.pcs)
+        P, loadings, ve = M.pca(space.matrix(hv, scale=spec.reduce.scale), spec.reduce.pcs)
         lap("reduce")
         bkeys = cells[spec.integrate.batch].astype(str) if spec.integrate.batch else pd.DataFrame(index=cells.index)
         H = M.harmony(P, bkeys, seed=spec.seed) if spec.integrate.method == "harmony" else P.copy()
@@ -296,6 +297,10 @@ class Analyses:
         quality["flags"] = dom[dom["flagged"]].to_dict("records")
         quality["dominated"] = dom.to_dict("records")
         lap("quality")
+        domain_info = None
+        if spec.domains is not None:
+            domain_info = self._domains(spec, H, cells)
+            lap("domains")
         # states and trajectories
         states = self._states(spec)
         member = {n: members(s, cells["label"].to_numpy(), space.feature, clusters, chosen, states)
@@ -322,6 +327,10 @@ class Analyses:
         mk.to_csv(folder / "markers.csv", index=False)
         pd.DataFrame(member).to_csv(folder / "states.csv", index=False)
         (folder / "quality.json").write_text(json.dumps(quality, indent=1, default=float) + "\n", encoding="utf-8")
+        if domain_info is not None:
+            table, info = domain_info
+            table.to_parquet(folder / "domains.parquet", index=False)
+            (folder / "domains.json").write_text(json.dumps(info, indent=1, default=float) + "\n", encoding="utf-8")
         tr_summary = {}
         for name, (table, info) in trajs.items():
             table.to_parquet(folder / f"trajectory_{name}.parquet", index=False)
@@ -337,10 +346,50 @@ class Analyses:
                   "excluded": ds[~ds["selected"]][["id", "reasons"]].to_dict("records"),
                   "space": space.kind, "feature_settings": space.settings, "features_excluded": space.excluded,
                   "cells": int(len(cells)), "genes": len(genes), "hvg": int(len(hv)), "chosen_resolution": chosen,
-                  "clusters": int(lab.max() + 1), "trajectories": tr_summary, "timings_s": timings,
+                  "clusters": int(lab.max() + 1), "trajectories": tr_summary,
+                  "domains": None if domain_info is None else {k: domain_info[1][k] for k in
+                                                               ("n", "smoothing", "converged", "iterations")},
+                  "timings_s": timings,
                   "software": _versions(), "finished": _now()}
         (folder / "run.json").write_text(json.dumps(record, indent=1, default=float) + "\n", encoding="utf-8")
         return {**record, "folder": str(folder)}
+
+    def _domains(self, spec, H, cells):
+        """Spatial domains (E4.7) over the integrated embedding and the spots' positions. Adds
+        `domain` to the cells' table; returns (per spot table, settings and fit)."""
+        from ..objects import ObjectStore
+        from . import domains as D
+        dm = spec.domains
+        ost = ObjectStore.of(self.catalog)
+        xy = np.full((len(cells), 2), np.nan)
+        for d, idx in cells.groupby("dataset").indices.items():
+            o = ost.read(d)
+            rows = cells["row"].to_numpy()[idx]
+            xy[idx] = o[["centroid_x_um", "centroid_y_um"]].to_numpy(float)[rows]
+        if np.isnan(xy).any():
+            bad = sorted(set(cells.loc[np.isnan(xy).any(1), "dataset"]))
+            raise ValueError(f"domains need positions; none for some cells of {bad[:5]}")
+        W = D.section_weights(xy, cells["dataset"].to_numpy(), dm.radius_um)
+        Y = H[:, : min(dm.dims, H.shape[1])]
+        depth = None
+        if dm.depth == "regress" and "total_counts" in cells:
+            tot = cells["total_counts"].to_numpy(float)
+            Y = D.regress_depth(Y, tot)
+            depth = tot / max(float(np.median(tot)), 1e-12)
+        r = D.fit(Y, W, dm.n, dm.smoothing, spec.seed, dm.iterations, depth=depth)
+        q = r["q"]
+        cells["domain"] = q.argmax(1)
+        table = pd.DataFrame({"dataset": cells["dataset"].to_numpy(), "row": cells["row"].to_numpy(),
+                              "donor": cells["donor"].to_numpy(), "x_um": xy[:, 0], "y_um": xy[:, 1],
+                              "domain": q.argmax(1), "p_max": q.max(1)})
+        for k in range(dm.n):
+            table[f"p_{k}"] = q[:, k]
+        deg = np.asarray(W.sum(1)).ravel()
+        info = {**dm.model_dump(), "dims_used": int(Y.shape[1]), "weights": r["pi"].tolist(), "means": r["mu"].tolist(),
+                "variances": r["var"].tolist(), "technical_variance": r["t"].tolist(), "log_likelihood": r["log_likelihood"], "iterations": r["iterations"],
+                "converged": r["converged"], "neighbours_mean": float(deg.mean()) if len(deg) else 0.0,
+                "spots_without_neighbours": int((deg == 0).sum())}
+        return table, info
 
     def _trajectory(self, tr, space, cells, member, seed, batch=()):
         """Re-embed the scope's cells (their own variable genes, PCA, the same integration), take

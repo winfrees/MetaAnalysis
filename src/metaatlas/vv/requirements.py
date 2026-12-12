@@ -69,6 +69,12 @@ LIMITS = {
     "uns05_rho_imaging": 0.80,   # … imaging
     "uns05_branch": 0.90,        # branch assignment past the branch point
     "uns05_margin": 0.10,        # … for nuclei at least this far past it
+    "uns08_ari": 0.75,           # most likely domain against the planted regions (S5 Visium; boundary spots are mixtures)
+    "uns08_oracle": 0.02,        # … within this of the same model started from the planted regions
+    "uns08_noisy_gain": 0.05,    # ARI gain on the noisy spots from smoothing
+    "uns08_ece": 0.10,           # expected calibration error of the most likely domain's probability
+    "uns08_interior": 0.95,      # spots inside a region given ≥ 95 %: share right
+    "uns08_share_r": 0.80,       # per-donor share of the injured and fibrotic regions against the planted shares
     "uns06_donor_rho": 0.90,     # per-donor mean pseudotime against the planted donor positions
     "uns06_share_rho": 0.70,     # per-donor share of failed repair against the planted share (few cells past the branch)
     "uns06_reps": 1000,          # cohort permutations for the calibration
@@ -1101,6 +1107,24 @@ REQUIREMENTS += [
        "along pseudotime: the planted interaction is found", "along pseudotime: other genes rarely significant",
        "along pseudotime: the slope test holds its level under permutation"),
       "validation", "A", "E4", ("G4",), "uns06_cohorts", needs=("harmonypy", "leidenalg", "vtea_core")),
+    R("VV-UNS-08", "Unsupervised", "Spatial domains are recovered, calibrated and compared by donor",
+      "Visium spots shall be given spatial domains as probabilities, from a mixture over the spots' transcriptomes "
+      "with a prior that neighbours share a domain (smoothing, which can be turned off); each donor's expected "
+      "spots per domain shall be a cohort comparison's outcome (E4.7). Spatial gradients and spot state fractions "
+      "follow.",
+      "unsupervised.domains (fit: diagonal Gaussians with a depth term, mean-field Potts prior; regress_depth; "
+      "section_weights; calibration); unsupervised.run (_domains, domains.parquet); experiments.spec (clusters, "
+      "of: domains); experiments.aggregate (expected spots per domain)",
+      "Test: S5's Visium sections (one per donor): cortex, glomeruli, an injured region growing with the donor's "
+      "injury and a fibrotic band growing with the donor's failed repair, about 7 cells per spot, 15 % of spots at "
+      "a tenth of the depth; an experiment over them (AKI and CKD against REF).",
+      ("ARI ≥ 0.75 of the most likely domain, each region its own domain",
+       "the fit reaches the optimum the same model finds from the planted regions",
+       "smoothing raises the noisy spots' ARI; smoothing 0 is the plain mixture",
+       "expected calibration error ≤ 0.10; confident spots inside regions ≥ 95 % right",
+       "per-donor injured and fibrotic shares follow the planted shares (r ≥ 0.8)",
+       "the experiment's counts are each donor's sums of probabilities, with the run recorded"),
+      "validation", "A", "E4", ("G4", "G5"), "uns08_domains", needs=("leidenalg",)),
     R("VV-UNS-11", "Unsupervised", "The Analyses views keep their web path",
       "The Analyses views (the embedding coloured by cluster, donor, batch, gene, state or pseudotime; cluster "
       "stability, markers and flags; each donor's progression and a gene along pseudotime per cohort) shall come "

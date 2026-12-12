@@ -64,6 +64,9 @@ class Features(BaseModel):
 class Reduce(BaseModel):
     model_config = ConfigDict(extra="forbid")
     pcs: int = Field(30, ge=2, le=200)
+    # z-score each feature before PCA (single cells); false keeps the log scale, so the
+    # well-expressed genes that tell Visium spots' compositions apart outweigh sparse ones
+    scale: bool = True
 
 
 class Integrate(BaseModel):
@@ -139,6 +142,19 @@ class Trajectory(BaseModel):
     clusters: int = Field(8, ge=2, le=50)     # k-means clusters in that space, the nodes of the lineage tree
 
 
+class Domains(BaseModel):
+    """Spatial domains (E4.7, `domains.py`): a mixture of `n` domains over the first `dims`
+    dimensions of the integrated embedding, with a Potts prior of strength `smoothing` (0 = off)
+    over neighbours within `radius_um` in the same section. Needs spot or cell positions."""
+    model_config = ConfigDict(extra="forbid")
+    n: int = Field(ge=2, le=50)
+    smoothing: float = Field(3.0, ge=0, le=20)
+    dims: int = Field(10, ge=1, le=200)
+    radius_um: float = Field(150.0, gt=0)
+    iterations: int = Field(200, ge=1, le=10000)
+    depth: Literal["regress", "none"] = "regress"     # regress log total counts out of the embedding first
+
+
 class AnalysisSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
     metaatlas_analysis_version: int = FORMAT_VERSION
@@ -153,6 +169,7 @@ class AnalysisSpec(BaseModel):
     quality: Quality = Quality()
     states: dict[str, Any] = {}
     trajectories: list[Trajectory] = []
+    domains: Domains | None = None
     seed: int = 0
 
     @model_validator(mode="after")

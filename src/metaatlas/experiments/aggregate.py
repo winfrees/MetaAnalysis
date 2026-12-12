@@ -311,6 +311,8 @@ def clusters(objects_store, units: pd.DataFrame, cl) -> tuple[pd.DataFrame, list
     total, proportion) with the analysis run named; and notes."""
     import json
     f = analysis_run(objects_store, cl.analysis, cl.run)
+    if getattr(cl, "of", "clusters") == "domains":
+        return _domains(f, units, cl)
     q = json.loads((f / "quality.json").read_text(encoding="utf-8"))
     res = q["chosen"] if cl.resolution is None else cl.resolution
     cells = pd.read_parquet(f / "cells.parquet")
@@ -332,6 +334,33 @@ def clusters(objects_store, units: pd.DataFrame, cl) -> tuple[pd.DataFrame, list
     out["proportion"] = out["count"] / out["total"].where(out["total"] > 0)
     out["analysis_run"] = f"{f.parent.parent.name}/{f.name}"
     out["resolution"] = res
+    return out[["unit", "cell_type", "count", "total", "proportion", "analysis_run", "resolution"]], notes
+
+
+def _domains(f, units, cl) -> tuple[pd.DataFrame, list[str]]:
+    """Expected spots per unit and domain (E4.7): the sums of the spots' domain probabilities."""
+    path = f / "domains.parquet"
+    if not path.exists():
+        raise ValueError(f"run {f.name} has no spatial domains (the analysis needs a `domains:` block)")
+    t = pd.read_parquet(path)
+    unit_of = dict(zip(units["dataset_id"], units["unit"], strict=True))
+    notes = []
+    missing = sorted(set(unit_of) - set(t["dataset"]))
+    if missing:
+        notes.append(f"{len(missing)} dataset(s) are not in analysis run {f.name}: " + ", ".join(missing[:10]))
+    t = t[t["dataset"].isin(unit_of)].assign(unit=lambda d: d["dataset"].map(unit_of))
+    ks = sorted(int(c[2:]) for c in t.columns if c.startswith("p_") and c[2:].isdigit())
+    names = ks if cl.clusters is None else [k for k in cl.clusters if k in ks]
+    tab = t.groupby("unit")[[f"p_{k}" for k in names]].sum()
+    tab.columns = names
+    out = tab.stack().rename("count").reset_index().rename(columns={"level_1": "cluster"})
+    out.columns = ["unit", "cluster", "count"]
+    out["cell_type"] = "domain " + out["cluster"].astype(str)
+    out["total"] = out.groupby("unit")["count"].transform("sum")
+    out["proportion"] = out["count"] / out["total"].where(out["total"] > 0)
+    out["analysis_run"] = f"{f.parent.parent.name}/{f.name}"
+    out["resolution"] = np.nan
+    notes.append("domain counts are expected spots (sums of probabilities), not whole numbers")
     return out[["unit", "cell_type", "count", "total", "proportion", "analysis_run", "resolution"]], notes
 
 

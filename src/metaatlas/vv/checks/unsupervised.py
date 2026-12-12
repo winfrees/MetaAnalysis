@@ -1,9 +1,10 @@
-"""Checks for extension E4, unsupervised analysis: VV-UNS-01 to 05 on tier S5.
+"""Checks for extension E4, unsupervised analysis: VV-UNS-01 to 06, 08 and 11 on tier S5.
 
 One catalogue holds S5's snRNA-seq datasets (with planted site and dataset batch effects); a
 control catalogue holds the same nuclei without them (`trajectories.add(batch=False)`). The
 main analysis clusters every nucleus and fits two trajectories between states written as
-marker rules (PT: healthy → repaired / failed; endothelium: resting → activated).
+marker rules (PT: healthy → repaired / failed; endothelium: resting → activated). VV-UNS-08
+analyses S5's Visium sections for spatial domains in a catalogue of their own.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from . import Context, Result
 STATES, TRAJECTORIES = T.ANALYSIS_STATES, T.ANALYSIS_TRAJECTORIES
 
 
-def _catalog(ctx, key, batch=True, technologies=("snrnaseq",)):
+def _catalog(ctx, key, batch=True, technologies=("snrnaseq",), ingest=None):
     folder = ctx.scratch(f"{key}-truth")
     shutil.copytree(ctx.truth, folder, dirs_exist_ok=True)
     summary = T.add(folder, batch=batch, technologies=technologies)
@@ -29,7 +30,7 @@ def _catalog(ctx, key, batch=True, technologies=("snrnaseq",)):
     if not rep.ok:
         raise RuntimeError("the manifest with tier S5 does not import: " + "; ".join(map(str, rep.errors))[:500])
     cat.freeze("synthetic-kidney", "r1")
-    res = ObjectStore.of(cat).ingest(cat, all_datasets(summary))
+    res = ObjectStore.of(cat).ingest(cat, all_datasets(summary) if ingest is None else summary[ingest]["datasets"])
     if any(r.status == "failed" for r in res):
         raise RuntimeError("S5 datasets failed to ingest: " + "; ".join(r.message for r in res
                                                                        if r.status == "failed")[:500])
@@ -37,7 +38,7 @@ def _catalog(ctx, key, batch=True, technologies=("snrnaseq",)):
 
 
 def all_datasets(summary) -> list[str]:
-    return list(summary["datasets"]) + [d for k in ("xenium", "imaging") if k in summary
+    return list(summary["datasets"]) + [d for k in ("xenium", "imaging", "visium") if k in summary
                                         for d in summary[k]["datasets"]]
 
 
@@ -671,5 +672,158 @@ def uns11_views(ctx: Context) -> Result:
     return res
 
 
-CHECKS = {"uns11_views": uns11_views, "uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
+def domain_spec(summary, name="vv-s5-visium", **kw):
+    """S5's Visium sections: log CP10k without z-scores (spots' compositions show in their
+    well-expressed genes), no integration (one panel), and four domains."""
+    from ...unsupervised.spec import AnalysisSpec
+    d = {"name": name, "release": "r1", "select": {"cohorts": sorted(T.COHORTS), "datasets": summary["visium"]["datasets"]},
+         "features": {"hvg": 500}, "reduce": {"pcs": 20, "scale": False}, "integrate": {"method": "none", "batch": []},
+         "cluster": {"resolution": [0.3], "stability": {"seeds": 0, "repeats": 0}},
+         "domains": {"n": len(T.VISIUM_DOMAINS)}, "seed": 0}
+    d.update(kw)
+    return AnalysisSpec.model_validate(d)
+
+
+def visium(ctx: Context):
+    """S5 with its Visium sections (E4.7), analysed once with domains."""
+    if "e4v" in ctx.memo:
+        return ctx.memo["e4v"]
+    from ...unsupervised import Analyses
+    folder, cat, summary = _catalog(ctx, "e4v", technologies=("visium",), ingest="visium")
+    run = Analyses(cat).run(domain_spec(summary))
+    ctx.memo["e4v"] = (folder, cat, summary, run)
+    return ctx.memo["e4v"]
+
+
+def _expected_calibration(p_max, correct, bins=10) -> float:
+    p_max, correct = np.asarray(p_max, float), np.asarray(correct, float)
+    edges = np.linspace(0, 1, bins + 1)
+    k = np.clip(np.digitize(p_max, edges[1:-1]), 0, bins - 1)
+    return float(sum(abs(p_max[k == b].mean() - correct[k == b].mean()) * (k == b).sum()
+                     for b in range(bins) if (k == b).any()) / len(p_max))
+
+
+def uns08_domains(ctx: Context) -> Result:
+    """VV-UNS-08 (domains, E4.7): spatial domains recover the planted regions of S5's Visium
+    sections, their probabilities are calibrated, smoothing helps the noisy spots, and the donor
+    proportions follow the planted ones and reach the cohort comparison."""
+    from pathlib import Path
+
+    from ...experiments.run import Experiments
+    from ...experiments.spec import ExperimentSpec
+    from ...unsupervised import domains as D
+    from ...unsupervised import methods as M
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run = visium(ctx)
+    f = Path(run["folder"])
+    ost = ObjectStore.of(cat)
+    tr = pd.concat([pd.read_csv(folder / "truth" / "s5" / f"{d}.spots.csv").assign(dataset=d)
+                    for d in summary["visium"]["datasets"]], ignore_index=True)
+    bc = pd.concat([ost.read(d)[["spots: barcode"]].rename(columns={"spots: barcode": "barcode"})
+                    .assign(dataset=d, row=lambda x: np.arange(len(x))) for d in summary["visium"]["datasets"]])
+    dom = pd.read_parquet(f / "domains.parquet")
+    t = (dom.merge(bc, on=["dataset", "row"]).merge(tr.drop(columns=["x_um", "y_um"]).rename(columns={"domain": "truth"}),
+                                                    on=["dataset", "barcode"]))
+    names = list(T.VISIUM_DOMAINS)
+    codes = pd.Categorical(t["truth"], categories=names).codes
+    a = M.ari(t["domain"], codes)
+    mp = pd.crosstab(t["domain"], t["truth"]).idxmax(axis=1)
+    found = sorted(set(mp.values)) == sorted(names)
+    correct = (t["domain"].map(mp) == t["truth"]).to_numpy()
+    res.add(f"the most likely domain recovers the planted regions (ARI ≥ {lim['uns08_ari']}), each region its own "
+            "domain", a >= lim["uns08_ari"] and found,
+            f"ARI {a:.3f}; {correct.mean():.1%} of {len(t)} spots right; domains → {mp.to_dict()}")
+    # the same model on the same embedding: smoothing off, and started from the truth (the oracle)
+    cells = pd.read_parquet(f / "cells.parquet")
+    H = np.load(f / "embedding.npz")["integrated"]
+    dm = domain_spec(summary).domains
+    tot = cells["total_counts"].to_numpy(float)
+    Y = D.regress_depth(H[:, : dm.dims], tot)
+    depth = tot / np.median(tot)
+    W = D.section_weights(dom[["x_um", "y_um"]].to_numpy(), dom["dataset"].to_numpy(), dm.radius_um)
+    key = cells[["dataset", "row"]].merge(t[["dataset", "row", "truth", "noisy"]], on=["dataset", "row"], how="left")
+    kc = pd.Categorical(key["truth"], categories=names).codes
+    noisy = key["noisy"].to_numpy() == 1
+    oracle = D.fit(Y, W, dm.n, dm.smoothing, 0, dm.iterations, depth=depth, init=kc)
+    ao = M.ari(oracle["q"].argmax(1), kc)
+    res.add(f"the fit reaches the model's optimum near the truth (ARI within {lim['uns08_oracle']} of the fit "
+            "started from the planted regions)", a >= ao - lim["uns08_oracle"], f"{a:.3f} against {ao:.3f}")
+    plain = D.fit(Y, W, dm.n, 0.0, 0, dm.iterations, depth=depth)
+    none = D.fit(Y, None, dm.n, 0.0, 0, dm.iterations, depth=depth)
+    same = bool(np.allclose(plain["q"], none["q"], atol=1e-12))
+    smooth = dom.set_index(["dataset", "row"]).loc[list(zip(cells["dataset"], cells["row"], strict=True)), "domain"]
+    an_s = M.ari(smooth.to_numpy()[noisy], kc[noisy])
+    an_0 = M.ari(plain["q"].argmax(1)[noisy], kc[noisy])
+    a_0 = M.ari(plain["q"].argmax(1), kc)
+    res.add(f"smoothing helps the noisy spots (ARI on them up by ≥ {lim['uns08_noisy_gain']}); smoothing 0 is the "
+            "plain mixture", an_s - an_0 >= lim["uns08_noisy_gain"] and same,
+            f"noisy spots ({noisy.sum()}): {an_0:.3f} → {an_s:.3f}; all spots {a_0:.3f} → {a:.3f}; "
+            f"smoothing 0 equals no neighbours: {same}")
+    # calibration
+    ece = _expected_calibration(t["p_max"], correct)
+    cal = pd.DataFrame(D.calibration(t["p_max"], correct))
+    Wc = D.section_weights(t[["x_um", "y_um"]].to_numpy(), t["dataset"].to_numpy(), dm.radius_um).tocsr()
+    tc = pd.Categorical(t["truth"], categories=names).codes
+    interior = np.array([bool(np.all(tc[Wc.indices[Wc.indptr[i]:Wc.indptr[i + 1]]] == tc[i])) for i in range(len(t))])
+    confident = interior & (t["p_max"].to_numpy() >= 0.95)
+    acc_in = float(correct[confident].mean())
+    res.add(f"the probabilities are calibrated: expected calibration error ≤ {lim['uns08_ece']}; spots inside a "
+            f"region given ≥ 95 % are right ≥ {lim['uns08_interior']:.0%}",
+            ece <= lim["uns08_ece"] and acc_in >= lim["uns08_interior"],
+            f"ECE {ece:.3f}; inside regions {acc_in:.1%} of {confident.sum()}; per bin "
+            + ", ".join(f"{r.bin}: p {r.mean_p:.2f}, right {r.correct:.2f} ({r.spots})" for r in cal.itertuples()))
+    res.notes.append("Boundary spots straddle two regions while the truth is the region at the spot's centre; the "
+                     "model gives each spot one domain, so their middling probabilities are overconfident "
+                     "(see the calibration table). Read a spot's probabilities as its region's evidence.")
+    res.tables["uns08_calibration"] = cal
+    # donor proportions: expected spots per domain against the planted shares
+    tin = tr[tr["in_tissue"] == 1]
+    true_share = pd.crosstab(tin["dataset"], tin["domain"], normalize="index")
+    pk = dom.groupby("dataset")[[f"p_{k}" for k in range(dm.n)]].sum()
+    pk = pk.div(pk.sum(1), axis=0)
+    est = pd.DataFrame({mp[k]: pk[f"p_{k}"] for k in range(dm.n)})
+    rows = []
+    for name in names:
+        r_ = float(np.corrcoef(est[name], true_share.loc[est.index, name])[0, 1])
+        rows.append({"domain": name, "pearson": r_, "true_mean": float(true_share[name].mean()),
+                     "estimated_mean": float(est[name].mean())})
+    tab = pd.DataFrame(rows)
+    res.tables["uns08_donor_shares"] = tab
+    varied = tab[tab["domain"].isin(["injury", "fibrosis"])]
+    res.add(f"each donor's share of the regions that vary by donor (injury, fibrosis) follows the planted share "
+            f"(Pearson ≥ {lim['uns08_share_r']})", bool((varied["pearson"] >= lim["uns08_share_r"]).all()),
+            "; ".join(f"{r.domain}: r {r.pearson:.3f}, mean {r.estimated_mean:.3f} (planted {r.true_mean:.3f})"
+                      for r in tab.itertuples()))
+    # the cohort comparison: expected spots per donor and domain, the run recorded
+    a_ref = {"analysis": run["ref"], "run": run["run_id"]}
+    spec = ExperimentSpec(name="vv-uns08", release="r1", source={"objects": "ingested"},
+                          select={"cohorts": sorted(T.COHORTS), "datasets": summary["visium"]["datasets"]},
+                          design={"outcomes": [{"clusters": {**a_ref, "of": "domains"}}],
+                                  "contrasts": [["AKI", "REF"], ["CKD", "REF"]]}, seed=0)
+    ex = Experiments(cat)
+    rec = ex.run(ex.plan(spec))
+    ef = Path(rec["folder"])
+    units = pd.read_csv(ef / "datasets.csv")
+    unit_of = dict(zip(units["id"], units["unit"].astype(str), strict=False))
+    cl = pd.read_csv(ef / "base" / "clusters.csv").assign(unit=lambda d: d["unit"].astype(str))
+    want = dom.assign(unit=dom["dataset"].map(unit_of)).groupby("unit")[[f"p_{k}" for k in range(dm.n)]].sum()
+    got = cl.assign(k=cl["cell_type"].str.replace("domain ", "").astype(int)).pivot(index="unit", columns="k",
+                                                                                   values="count")
+    eq = bool(np.allclose(got.reindex(want.index).to_numpy(), want.to_numpy(), atol=1e-9))
+    stats = pd.read_csv(ef / "stats" / "results.csv")
+    stats = stats[stats["kind"] == "clusters"]
+    inj = f"domain {int(mp[mp == 'injury'].index[0])}"
+    hit = stats[(stats["contrast"] == "AKI vs REF") & (stats["cell_type"] == inj)] if "cell_type" in stats else stats.iloc[:0]
+    res.add("the cohort comparison takes each donor's expected spots per domain (sums of probabilities), and the run "
+            "is recorded", eq and rec["variants"]["base"].get("analysis_runs", {}).get("0", "").endswith(run["run_id"]),
+            f"{len(want)} donors × {dm.n} domains; equal to the domain table's sums: {eq}; injury ({inj}), AKI vs "
+            f"REF: {hit[['model', 'estimate', 'p', 'q']].to_dict('records') if len(hit) else 'no row'}")
+    res.metrics.update({"ari": a, "oracle_ari": ao, "ari_no_smoothing": a_0, "noisy_ari": an_s,
+                        "noisy_ari_no_smoothing": an_0, "ece": ece, "interior_accuracy": acc_in,
+                        "share_r": rows, "converged": run["domains"]["converged"]})
+    return res
+
+
+CHECKS = {"uns08_domains": uns08_domains, "uns11_views": uns11_views, "uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
           "uns04_flags": uns04_flags, "uns05_trajectories": uns05_trajectories}

@@ -66,11 +66,15 @@ class Space:
             return np.arange(len(self.names))
         return M.hvg(self.values[rows] if rows is not None else self.values, batches, n)
 
-    def matrix(self, cols, rows=None) -> np.ndarray:
-        """The scaled matrix PCA takes."""
+    def matrix(self, cols, rows=None, scale=True) -> np.ndarray:
+        """The matrix PCA takes: z-scored (sequencing, unless `scale` is false: then centred
+        only), or centred (imaging, already robust-scaled per marker)."""
         X = self.values if rows is None else self.values[rows]
         X = X[:, cols]
-        return M.scale(X) if not self.dense else np.asarray(X, float) - np.asarray(X, float).mean(0)
+        if not self.dense and scale:
+            return M.scale(X)
+        X = X.toarray() if sp.issparse(X) else np.asarray(X, float)
+        return X - X.mean(0)
 
     def feature(self, name) -> np.ndarray:
         if name not in self._index:

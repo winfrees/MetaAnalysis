@@ -202,3 +202,78 @@ def test_partition_methods_and_settings():
         Cluster(method="gmm")
     with pytest.raises(ValueError, match="not one of the settings"):
         Cluster(resolution=[0.5], choose=1.0)
+
+
+def _domain_grid(noise=1.0, seed=0):
+    """Two regions on a hexagonal lattice (left and right halves), 2-D profiles, a fifth of the
+    spots shallow (noisier)."""
+    from metaatlas.vv.synth.visium import lattice
+    rng = np.random.default_rng(seed)
+    xy = lattice(0, 1500, 0, 1500)[:, :2]
+    lab = (xy[:, 0] > 750).astype(int)
+    depth = np.where(rng.random(len(xy)) < 0.2, 0.1, 1.0)
+    Y = np.c_[lab * 2.0, np.zeros(len(xy))] + rng.normal(0, noise, (len(xy), 2)) / np.sqrt(depth)[:, None]
+    return xy, lab, depth, Y
+
+
+def test_domains_smoothing_helps_and_zero_is_the_plain_mixture():
+    from metaatlas.unsupervised import domains as D
+    xy, lab, depth, Y = _domain_grid()
+    W = D.section_weights(xy, np.zeros(len(xy)), 150)
+    assert np.allclose(np.asarray(W.sum(1)).ravel()[(xy[:, 0] > 200) & (xy[:, 0] < 1300) & (xy[:, 1] > 200)
+                                                     & (xy[:, 1] < 1300)], 6)         # six neighbours inside
+    plain = D.fit(Y, W, 2, 0.0, depth=depth)
+    alone = D.fit(Y, None, 2, 0.0, depth=depth)
+    assert np.allclose(plain["q"], alone["q"])
+    smooth = D.fit(Y, W, 2, 3.0, depth=depth)
+    a0, a3 = M.ari(plain["q"].argmax(1), lab), M.ari(smooth["q"].argmax(1), lab)
+    assert a3 > a0 + 0.1 and a3 > 0.8
+    shallow = depth < 1
+    assert M.ari(smooth["q"][shallow].argmax(1), lab[shallow]) > M.ari(plain["q"][shallow].argmax(1), lab[shallow])
+    assert smooth["t"][0] > 0                          # the technical term is found
+    assert np.allclose(smooth["q"].sum(1), 1) and smooth["q"].sum(0)[0] >= smooth["q"].sum(0)[1]
+    # sections never neighbour each other
+    W2 = D.section_weights(np.r_[xy, xy], np.r_[np.zeros(len(xy)), np.ones(len(xy))], 150).tocoo()
+    assert np.all((W2.row < len(xy)) == (W2.col < len(xy)))
+    # a start from the truth stays there
+    o = D.fit(Y, W, 2, 3.0, depth=depth, init=lab)
+    assert M.ari(o["q"].argmax(1), lab) >= a3 - 0.02
+    with pytest.raises(ValueError):
+        D.fit(Y, W, 1)
+
+
+def test_regress_depth_and_calibration():
+    from metaatlas.unsupervised import domains as D
+    rng = np.random.default_rng(3)
+    tot = rng.lognormal(8, 0.5, 400)
+    Y = np.c_[np.log1p(tot) * 3 + rng.normal(0, 1, 400), rng.normal(0, 1, 400)]
+    R = D.regress_depth(Y, tot)
+    assert abs(np.corrcoef(R[:, 0], np.log1p(tot))[0, 1]) < 1e-8
+    assert np.allclose(R.mean(0), Y.mean(0)) and np.allclose(D.regress_depth(Y, np.ones(400)), Y)
+    c = D.calibration([0.55, 0.65, 0.97, 0.99], [True, False, True, True])
+    assert [r["spots"] for r in c] == [1, 1, 2] and c[-1]["correct"] == 1.0
+
+
+def test_domains_spec_and_clusters_of_domains(tmp_path):
+    from metaatlas.experiments import aggregate
+    from metaatlas.experiments.spec import Clusters
+    s = AnalysisSpec.model_validate({"name": "d", "release": "r1", "select": {"cohorts": ["REF"]}, "domains": {"n": 3}, "reduce": {"scale": False}})
+    assert s.domains.smoothing == 3.0 and s.domains.depth == "regress" and not s.reduce.scale
+    with pytest.raises(ValueError):
+        AnalysisSpec.model_validate({"name": "d", "release": "r1", "select": {"cohorts": ["REF"]}, "domains": {"n": 1}})
+    run = tmp_path / "analyses" / "a" / "runs" / "r1"
+    run.mkdir(parents=True)
+    (run / "run.json").write_text('{"version": 1, "finished": "x"}')
+    pd.DataFrame({"dataset": ["d1", "d1", "d2"], "row": [0, 1, 0], "p_0": [0.9, 0.2, 0.5],
+                  "p_1": [0.1, 0.8, 0.5]}).to_parquet(run / "domains.parquet")
+    units = pd.DataFrame({"dataset_id": ["d1", "d2"], "unit": ["u1", "u2"]})
+
+    class Store:
+        root = tmp_path / "objects"
+    tab, notes = aggregate.clusters(Store(), units, Clusters(analysis="a", of="domains"))
+    got = tab.set_index(["unit", "cell_type"])["count"]
+    assert got[("u1", "domain 0")] == pytest.approx(1.1) and got[("u2", "domain 1")] == pytest.approx(0.5)
+    assert tab.groupby("unit")["proportion"].sum().round(12).eq(1).all() and "expected spots" in notes[-1]
+    (run / "domains.parquet").unlink()
+    with pytest.raises(ValueError, match="no spatial domains"):
+        aggregate.clusters(Store(), units, Clusters(analysis="a", of="domains"))

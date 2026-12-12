@@ -37,6 +37,16 @@ measured again:
   one (every S5 gene, `XEN-S5-5K`, family `xenium-prime-5k`). Counts scale with the cell's area;
   each panel family has its own gene-wise probe efficiency (the panel-family batch). The bundle's
   graph-based clustering names the types.
+- `visium`: a Visium section per donor (`<region>-visium-s5`, Space Ranger's output), laid out in
+  planted **tissue domains** (`VISIUM_DOMAINS`: cortex; glomeruli as disks; an injured region, a
+  disk whose radius grows with the donor's mean injury; a fibrotic band along one edge, whose
+  width grows with the donor's share of failed repair). Cells (about 7 per spot) take their type
+  from their domain's composition; PT cells' position s and endothelial activation a fall with
+  the distance from the injured region's centre (a **spatial gradient of injury**). A spot's
+  counts are the sum of its cells' S5 profiles, captured at `VISIUM_CAPTURE`, with a library
+  factor per spot; `VISIUM_NOISY` of the spots are low-quality (a tenth of the counts). The
+  truth per spot: the domain at its centre, its cells per type and per PT state, its PT cells'
+  mean s, its distance from the injured centre, and whether it is noisy.
 - `imaging`: a 3D cytometry dataset per donor (`<region>-3d-cytometry-s5`), IBIF napari's table,
   with marker intensities (`IMAGING_MARKERS`: identity markers, the programmes' named genes) and
   cell volume (PT cells swell with injury). Each site has its own panel: its own channel order,
@@ -160,8 +170,8 @@ def _nb(rng, mu):
 def add(folder, seed=None, quick=None, batch=True, technologies=("snrnaseq",)) -> dict:
     """Write tier S5 into an S1 folder. Returns the summary (also `truth/s5.json`). `batch=False`:
     the same nuclei without the site and dataset effects (the batch-free control of VV-UNS-02).
-    `technologies`: snrnaseq (always), xenium, imaging."""
-    unknown = set(technologies) - {"snrnaseq", "xenium", "imaging"}
+    `technologies`: snrnaseq (always), xenium, imaging, visium."""
+    unknown = set(technologies) - {"snrnaseq", "xenium", "imaging", "visium"}
     if unknown:
         raise ValueError(f"unknown technologies {sorted(unknown)}")
     import anndata
@@ -258,6 +268,8 @@ def add(folder, seed=None, quick=None, batch=True, technologies=("snrnaseq",)) -
         extra["xenium"] = _xenium(folder, seed, n_cells, dr, donors, tds, dsv, profile, sets, quick, batch)
     if "imaging" in technologies:
         extra["imaging"] = _imaging(folder, seed, n_cells, dr, donors, tds, dsv, batch)
+    if "visium" in technologies:
+        extra["visium"] = _visium(folder, seed, quick, dr, donors, tds, dsv, profile, sets, batch)
     for e in extra.values():
         new_rows.extend(e.pop("rows"))
         files.extend(e.pop("files"))
@@ -281,6 +293,8 @@ def add(folder, seed=None, quick=None, batch=True, technologies=("snrnaseq",)) -
     summary["datasets"] = [o["dataset"] for o in out if o.get("technology", "snrnaseq") == "snrnaseq"]
     for k, e in extra.items():
         summary[k] = e
+    for k in ("snrnaseq",):
+        summary[k] = {"datasets": summary["datasets"]}
     (truth / "s5.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
     return summary
 
@@ -544,3 +558,139 @@ IMAGING_TRAJECTORIES = [
     {"name": "ec", "scope": "EC", "start": "EC resting", "ends": ["EC activated"], "method": "dpt", "pcs": 2,
      "dcs": 2, "features": ["SELE", "ICAM1", "PLVAP"]},
 ]
+
+
+# ---- Visium (E4.7) -------------------------------------------------------------------------------
+
+VISIUM_DOMAINS = {          # domain -> type composition
+    "cortex": {"PT": 0.65, "Endothelial": 0.15, "Fibroblast": 0.08, "Macrophage": 0.05, "T cell": 0.03,
+               "Podocyte": 0.04},
+    "glomerulus": {"Podocyte": 0.45, "Endothelial": 0.40, "PT": 0.05, "Macrophage": 0.05, "Fibroblast": 0.05},
+    "injury": {"PT": 0.50, "Macrophage": 0.20, "T cell": 0.12, "Endothelial": 0.10, "Fibroblast": 0.08},
+    "fibrosis": {"Fibroblast": 0.50, "Macrophage": 0.15, "T cell": 0.10, "PT": 0.15, "Endothelial": 0.10},
+}
+VISIUM_FIELD_UM, VISIUM_QUICK_FIELD_UM = 2000.0, 1300.0
+VISIUM_DENSITY = 1 / 330.0          # cells per µm² (about 7 per 55 µm spot)
+VISIUM_GLOMERULUS_UM = 90.0         # radius of a glomerulus
+VISIUM_GLOMERULI = 1 / 400.0 ** 2   # per µm²
+VISIUM_CELL_LIBRARY = 2000.0        # a cell's counts before capture
+VISIUM_CAPTURE = 0.4
+VISIUM_LIBRARY_SD = 0.25
+VISIUM_NOISY, VISIUM_NOISY_FACTOR = 0.15, 0.1
+VISIUM_GRADIENT_RADII = 1.0         # PT s and EC activation fall over this many injured-region radii (so
+                                    # injured PT cells lie in the injured region, which is what defines it)
+
+
+def visium_domain(x, y, field, centre, radius, band, glomeruli) -> np.ndarray:
+    """The planted domain at positions (x, y): glomerulus, then injury, then fibrosis, else cortex."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    out = np.full(len(x), "cortex", dtype=object)
+    out[x < band] = "fibrosis"
+    out[np.hypot(x - centre[0], y - centre[1]) < radius] = "injury"
+    for gx, gy in glomeruli:
+        out[np.hypot(x - gx, y - gy) < VISIUM_GLOMERULUS_UM] = "glomerulus"
+    return out
+
+
+def _visium(folder, seed, quick, dr, donors, tds, dsv, profile, sets, batch) -> dict:
+    from scipy.spatial import cKDTree
+
+    from . import visium as V
+    man, truth = folder / "manifest", folder / "truth"
+    rng = np.random.default_rng([seed, 53])
+    field = VISIUM_QUICK_FIELD_UM if quick else VISIUM_FIELD_UM
+    gl = [g for k, v in sets.items() if k != "artefact" for g in v]
+    allg = [g for v in sets.values() for g in v]
+    col = {g: j for j, g in enumerate(allg)}
+    idx = {k: np.array([col[g] for g in v]) for k, v in sets.items()}
+    keep = np.array([col[g] for g in gl])
+    spots_xy = V.lattice(-V.MARGIN_UM, field + V.MARGIN_UM, -V.MARGIN_UM, field + V.MARGIN_UM)
+    full = (field + 2 * V.OFFSET_UM) / V.MPP
+    scalef = {"hires": V.HIRES_PX / full, "lowres": V.LOWRES_PX / full}
+    in_tissue = ((spots_xy[:, 0] >= 0) & (spots_xy[:, 0] <= field) & (spots_xy[:, 1] >= 0)
+                 & (spots_xy[:, 1] <= field)).astype(int)
+    names = list(VISIUM_DOMAINS)
+    rows, files, out = [], [], []
+    for k, donor in enumerate(sorted(donors.index)):
+        first, base_row = _base_row(dsv, tds, donor)
+        did = f"{first['region']}-visium-s5"
+        d = dr.loc[donor]
+        centre = rng.uniform(0.3 * field, 0.8 * field, 2)
+        radius = field * (0.1 + 0.3 * float(d["mean_s"]))
+        band = field * (0.05 + 0.25 * float(d["failed"]))
+        n_glom = max(1, rng.poisson(VISIUM_GLOMERULI * field ** 2))
+        glomeruli = rng.uniform(0, field, (n_glom, 2))
+        n = rng.poisson(VISIUM_DENSITY * field ** 2)
+        cx, cy = rng.uniform(0, field, n), rng.uniform(0, field, n)
+        dom = visium_domain(cx, cy, field, centre, radius, band, glomeruli)
+        types = np.empty(n, dtype=object)
+        for name, comp in VISIUM_DOMAINS.items():
+            m = dom == name
+            t_, p_ = list(comp), np.array(list(comp.values()))
+            types[m] = np.array(t_, dtype=object)[rng.choice(len(t_), size=int(m.sum()), p=p_ / p_.sum())]
+        dist = np.hypot(cx - centre[0], cy - centre[1]) / radius
+        s = np.clip(0.95 - 0.85 * dist / VISIUM_GRADIENT_RADII + rng.normal(0, 0.05, n), 0.02, 0.98)
+        s = np.where(dom == "fibrosis", np.clip(0.8 + rng.normal(0, 0.08, n), 0.55, 0.98), s)
+        branch = np.where(s > BRANCH, np.where(dom == "fibrosis", 1, (rng.random(n) < float(d["failed"])).astype(int)),
+                          -1)
+        a = np.clip(0.9 - 0.8 * dist / VISIUM_GRADIENT_RADII + rng.normal(0, 0.05, n), 0.02, 0.98)
+        myo = (types == "Fibroblast") & (rng.random(n) < MYOFIBROBLAST) & (dom == "fibrosis")
+        mu = np.array([profile["Myofibroblast" if myo[i] else types[i]] for i in range(n)])
+        is_pt, is_ec = types == "PT", types == "Endothelial"
+        for key, fold in pt_programmes(s[is_pt], np.maximum(branch[is_pt], 0)).items():
+            mu[np.ix_(is_pt, idx[key])] *= fold[:, None]
+        mu[np.ix_(is_ec, idx["ec:active"])] *= (1 + (PROGRAMME_FOLD - 1) * a[is_ec])[:, None]
+        mu[np.ix_(is_ec, idx["ec:rest"])] *= (1 + (PROGRAMME_FOLD - 1) * (1 - a[is_ec]))[:, None]
+        mu = mu[:, keep]
+        mu = mu / mu.sum(1, keepdims=True) * VISIUM_CELL_LIBRARY
+        tree = cKDTree(np.c_[cx, cy])
+        found = tree.query_ball_point(spots_xy[:, :2], V.SPOT_UM / 2)
+        n_spots = len(spots_xy)
+        spot_mu = np.zeros((n_spots, len(gl)))
+        comp = np.zeros((n_spots, len(TYPES)), int)
+        states = np.zeros((n_spots, 4), int)
+        mean_s = np.full(n_spots, np.nan)
+        ti = {t: i for i, t in enumerate(TYPES)}
+        pt_st = pt_state(s, np.maximum(branch, 0))
+        st_names = ["PT healthy", "PT injured", "PT repaired", "PT failed"]
+        for j, ix in enumerate(found):
+            ix = np.asarray(ix, int)
+            if len(ix):
+                spot_mu[j] = mu[ix].sum(0)
+                np.add.at(comp[j], [ti[t] for t in types[ix]], 1)
+                pts = ix[is_pt[ix]]
+                if len(pts):
+                    mean_s[j] = s[pts].mean()
+                    for q_, nm in enumerate(st_names):
+                        states[j, q_] = int((pt_st[pts] == nm).sum())
+        lib = rng.lognormal(0, VISIUM_LIBRARY_SD, n_spots)
+        noisy = rng.random(n_spots) < VISIUM_NOISY
+        lib = np.where(noisy, lib * VISIUM_NOISY_FACTOR, lib)
+        fx = rng.lognormal(0, DATASET_SD, len(gl)) if batch else np.ones(len(gl))
+        counts = _nb(rng, spot_mu * VISIUM_CAPTURE * lib[:, None] * fx).astype(np.int64)
+        sdom = visium_domain(spots_xy[:, 0], spots_xy[:, 1], field, centre, radius, band, glomeruli)
+        barcodes = np.array([f"{V._barcode(100 + k, j)}-1" for j in range(n_spots)])
+        cells = pd.DataFrame({"x": cx, "y": cy, "type": types})
+        V.write_outs(man / "data" / "visium" / did, spots_xy, in_tissue, counts, barcodes, gl, cells, field, scalef,
+                     "sr2", [names.index(x) + 1 for x in sdom])
+        t = pd.DataFrame({"barcode": barcodes, "in_tissue": in_tissue, "x_um": spots_xy[:, 0], "y_um": spots_xy[:, 1],
+                          "domain": sdom, "cells": comp.sum(1), "noisy": noisy.astype(int), "library_factor": lib,
+                          "mean_s": mean_s,
+                          "injury_distance": np.hypot(spots_xy[:, 0] - centre[0], spots_xy[:, 1] - centre[1]) / radius})
+        for j, ty in enumerate(TYPES):
+            t[f"n:{ty}"] = comp[:, j]
+        for q_, nm in enumerate(st_names):
+            t[f"n:{nm}"] = states[:, q_]
+        (truth / "s5").mkdir(parents=True, exist_ok=True)
+        t.to_csv(truth / "s5" / f"{did}.spots.csv", index=False, lineterminator="\n", float_format="%.6g")
+        rows.append({**base_row, "id": did, "modality": "visium", "qc": "passed", "voxel_z_um": "",
+                     "voxel_y_um": "", "voxel_x_um": "", "batch.run": "visium-s5"})
+        files.append((did, f"data/visium/{did}", "omics", "visium"))
+        out.append({"dataset": did, "technology": "visium", "donor": donor, "cohort": donors.at[donor, "cohort"],
+                    "site": first["site"], "nuclei": int(in_tissue.sum()), "cells": int(n),
+                    "injury_radius_um": float(radius), "fibrosis_band_um": float(band), "glomeruli": int(n_glom),
+                    "artefact": 0, "myofibroblast": int(myo.sum())})
+    return {"rows": rows, "files": files, "out": out, "datasets": [o["dataset"] for o in out],
+            "domains": VISIUM_DOMAINS, "field_um": field, "density": VISIUM_DENSITY, "capture": VISIUM_CAPTURE,
+            "noisy": VISIUM_NOISY, "noisy_factor": VISIUM_NOISY_FACTOR, "library_sd": VISIUM_LIBRARY_SD,
+            "genes": len(gl)}

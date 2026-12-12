@@ -177,13 +177,16 @@ class Clusters(BaseModel):
     """Cluster proportions per unit (E4.11): the cells of an unsupervised analysis run (E4),
     counted per unit and cluster and compared with the composition models. `analysis` is a name
     or name@version, `run` a run id (default: that analysis' latest run), `resolution` one of its
-    resolutions (default: the chosen one)."""
+    resolutions (default: the chosen one). With `of: domains` (E4.7), a run's spatial domains
+    instead: each unit's expected spots per domain (the sum of the spots' probabilities), so an
+    uncertain spot counts towards each domain by its probability."""
 
     model_config = ConfigDict(extra="forbid")
     analysis: str = Field(min_length=1)
     run: str | None = None
+    of: Literal["clusters", "domains"] = "clusters"
     resolution: float | None = None
-    clusters: list[int] | None = None           # the clusters compared (default: all)
+    clusters: list[int] | None = None           # the clusters (or domains) compared (default: all)
 
 
 class Progression(BaseModel):

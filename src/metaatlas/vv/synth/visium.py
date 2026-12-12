@@ -213,30 +213,11 @@ def add(folder, seed=None, quick=None, programme=None, nuclear=None) -> dict:
         spot_mu *= CAPTURE * lib[:, None]
         counts = _nb(rng, spot_mu)
         barcodes = np.array([f"{_barcode(k, s)}-1" for s in range(n_spots)])
-        root = man / "data" / "visium" / did
-        (root / "spatial").mkdir(parents=True, exist_ok=True)
-        px_col = (spots_xy[:, 0] + OFFSET_UM) / MPP
-        px_row = (spots_xy[:, 1] + OFFSET_UM) / MPP
-        pos = pd.DataFrame({"barcode": barcodes, "in_tissue": in_tissue, "array_row": spots_xy[:, 2].astype(int),
-                            "array_col": spots_xy[:, 3].astype(int), "pxl_row_in_fullres": np.round(px_row, 3),
-                            "pxl_col_in_fullres": np.round(px_col, 3)})
         layout = "sr2" if k % 2 == 0 else "sr1"          # both position file versions
-        if layout == "sr2":
-            pos.to_csv(root / "spatial" / "tissue_positions.csv", index=False, lineterminator="\n")
-        else:
-            pos.to_csv(root / "spatial" / "tissue_positions_list.csv", index=False, header=False, lineterminator="\n")
-        sf = {"spot_diameter_fullres": SPOT_UM / MPP, "fiducial_diameter_fullres": 1.6 * SPOT_UM / MPP,
-              "tissue_hires_scalef": scalef["hires"], "tissue_lowres_scalef": scalef["lowres"]}
-        (root / "spatial" / "scalefactors_json.json").write_text(json.dumps(sf, indent=1), encoding="utf-8")
-        for res, f in scalef.items():
-            _image(cells, field, f).save(root / "spatial" / f"tissue_{res}_image.png", optimize=True)
+        root = man / "data" / "visium" / did
+        pos = write_outs(root, spots_xy, in_tissue, counts, barcodes, gl, cells, field, scalef, layout,
+                         [cluster_names.index(m) + 1 for m in maj])
         under = in_tissue == 1
-        _write_h5(root / "filtered_feature_bc_matrix.h5", counts[under], barcodes[under], gl)
-        cl = root / "analysis" / "clustering" / "gene_expression_graphclust"
-        cl.mkdir(parents=True, exist_ok=True)
-        pd.DataFrame({"Barcode": barcodes[under],
-                      "Cluster": [cluster_names.index(m) + 1 for m in np.array(maj, dtype=object)[under]]}).to_csv(
-            cl / "clusters.csv", index=False, lineterminator="\n")
         # truth per spot, and the deconvolution tables
         t = pos.assign(x_um=spots_xy[:, 0], y_um=spots_xy[:, 1], cells=comp.sum(1), niche=maj, pure=pure,
                        library_factor=lib)
@@ -274,6 +255,35 @@ def add(folder, seed=None, quick=None, programme=None, nuclear=None) -> dict:
         (truth / "visium_programme.json").write_text(json.dumps({**programme, "genes": programme_genes(gl, programme)},
                                                                 indent=1) + "\n", encoding="utf-8")
     return summary
+
+
+def write_outs(root, spots_xy, in_tissue, counts, barcodes, gl, cells, field, scalef, layout, clusters) -> pd.DataFrame:
+    """Write a Space Ranger `outs/` folder: positions (Space Ranger 2's file for layout `sr2`,
+    1.x's for `sr1`), scale factors, the H&E images, the matrix of the spots under tissue and
+    their graph-based clusters. Returns the positions table."""
+    root = Path(root)
+    (root / "spatial").mkdir(parents=True, exist_ok=True)
+    px_col = (spots_xy[:, 0] + OFFSET_UM) / MPP
+    px_row = (spots_xy[:, 1] + OFFSET_UM) / MPP
+    pos = pd.DataFrame({"barcode": barcodes, "in_tissue": in_tissue, "array_row": spots_xy[:, 2].astype(int),
+                        "array_col": spots_xy[:, 3].astype(int), "pxl_row_in_fullres": np.round(px_row, 3),
+                        "pxl_col_in_fullres": np.round(px_col, 3)})
+    if layout == "sr2":
+        pos.to_csv(root / "spatial" / "tissue_positions.csv", index=False, lineterminator="\n")
+    else:
+        pos.to_csv(root / "spatial" / "tissue_positions_list.csv", index=False, header=False, lineterminator="\n")
+    sf = {"spot_diameter_fullres": SPOT_UM / MPP, "fiducial_diameter_fullres": 1.6 * SPOT_UM / MPP,
+          "tissue_hires_scalef": scalef["hires"], "tissue_lowres_scalef": scalef["lowres"]}
+    (root / "spatial" / "scalefactors_json.json").write_text(json.dumps(sf, indent=1), encoding="utf-8")
+    for res, f in scalef.items():
+        _image(cells, field, f).save(root / "spatial" / f"tissue_{res}_image.png", optimize=True)
+    under = np.asarray(in_tissue) == 1
+    _write_h5(root / "filtered_feature_bc_matrix.h5", counts[under], barcodes[under], gl)
+    cl = root / "analysis" / "clustering" / "gene_expression_graphclust"
+    cl.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"Barcode": barcodes[under], "Cluster": np.asarray(clusters)[under]}).to_csv(
+        cl / "clusters.csv", index=False, lineterminator="\n")
+    return pos
 
 
 def _reference(man, truth, sections, gl, mu, seed, quick, nuclear=None) -> dict:

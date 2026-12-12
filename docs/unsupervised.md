@@ -114,7 +114,7 @@ deliverables (E4.8–E4.10, to come).
 
 | Space | Datasets | Features | Normalisation |
 |---|---|---|---|
-| `rna` | snRNA-seq, scRNA-seq (Visium spots with E4.7) | the genes every dataset measures; the most variable ones | log1p CP10k |
+| `rna` | snRNA-seq, scRNA-seq, Visium spots (E4.7) | the genes every dataset measures; the most variable ones | log1p CP10k |
 | `xenium` | Xenium | panel genes; across v1 and 5K, the **shared genes** only; a small panel uses all its genes | `normalise: area` (the default): log1p(counts per 100 µm² of cell); or `cp10k`. `min_counts` leaves out cells with fewer transcripts |
 | `imaging` | 3D cytometry, multiplex IF, CODEX, IMC | marker intensities (`stat`, default `mean`), matched by **HGNC target**; optionally `morphology: [volume_um3]` or `area_um2` | arcsinh(x / `cofactor`), default 150 (or per marker); log for sizes. Then, per level of `scale_by` (default `site`; `none` to skip), centred on the median and divided by the spread to the 99th percentile |
 
@@ -156,6 +156,68 @@ object tables.
 
 **Not yet for imaging:** the `along_pseudotime` outcome reads counts, so it covers RNA and Xenium
 only. `progression` and `clusters` work for every space.
+
+## Spatial domains (E4.7)
+
+A `domains:` block gives each Visium spot (or any dataset whose object table has positions)
+probabilities of belonging to each of `n` spatial domains:
+
+```yaml
+select: {cohorts: [REF, AKI, CKD], modality: [visium]}
+features: {hvg: 500}
+reduce: {pcs: 20, scale: false}     # keep the log scale for spots (below)
+integrate: {method: none}
+cluster: {resolution: [0.3]}
+domains:
+  n: 4               # domains (2–50)
+  smoothing: 3.0     # the neighbour prior's strength β; 0 turns it off
+  dims: 10           # the embedding's first dims
+  radius_um: 150     # neighbours: spots of the same section within this (Visium: the six nearest)
+  depth: regress     # or none
+```
+
+**The model.** Each domain is a Gaussian, with a diagonal variance, over the spots' first `dims`
+dimensions of the run's embedding. The neighbour prior is a Potts model fitted by mean field:
+
+    q_ik ∝ π_k · N(y_i | μ_k, σ²_k + t / depth_i) · exp(β · mean over neighbours j of q_jk)
+
+This is the hidden Potts model of HMRF-EM (Zhang et al. 2001). BayesSpace (Zhao et al. 2021) fits
+the same prior by MCMC. Taking the mean over neighbours makes β mean the same at a section's edge
+as inside it.
+
+Three choices make it work on spots. Each was needed on S5:
+- **Depth.** A spot's total counts would otherwise take the first principal component and a
+  domain of their own. `depth: regress` removes log(1 + total counts) from the embedding.
+  The variance then gains a technical term t / depth, with t estimated per dimension. A shallow
+  spot's transcriptome therefore counts for less and its neighbours for more, which is the
+  point of smoothing.
+- **No z-scores (`reduce.scale: false`).** A spot is a sum of about 7 cells, so composition
+  noise is large. Z-scored sparse genes weigh as much as the well-expressed genes that tell
+  compositions apart. Spots that, by chance, hold PT cells only then become a domain of their
+  own.
+- **Diagonal, not full, covariances.** A full covariance per domain lets the chance-pure spots
+  claim a domain (on S5, ARI fell from 0.78 to 0.27, even when starting from the truth).
+
+**Outputs:**
+- **`domains.parquet`:** per spot, the dataset, row, donor, position, the most likely domain
+  `domain`, its probability `p_max`, and `p_0 … p_{n-1}`. Domains are numbered by size, 0 the
+  largest.
+- **`domains.json`:** the fit: weights, means, variances, the technical variance,
+  log-likelihood, iterations and convergence, mean neighbours, and spots without neighbours.
+- **`cells.parquet`** gains `domain`. `total_counts` is kept for every RNA run.
+
+**Reading the probabilities.** Inside a region they can be taken at face value (S5: 98 % of the
+spots given ≥ 95 % are right). A spot that straddles a boundary holds two regions' cells, while
+the model gives it one domain. Its middling probabilities are therefore overconfident (S5: spots
+given 0.6–0.7 are right 43 % of the time). The expected calibration error over all spots is
+0.055.
+
+**Comparing cohorts.** The `clusters` outcome with `of: domains` counts each unit's expected
+spots per domain: the sum of its spots' probabilities, so an uncertain spot counts towards each
+domain by its probability. These are compared with the composition models like cluster counts.
+Rows are named `domain k`, and the counts are not whole numbers (noted).
+
+**Still to come (E4.7b):** spatial gradients along a domain, and spot state fractions.
 
 ## Cell states
 
@@ -213,7 +275,8 @@ cells. The experiment writes `progression.csv` (per unit) and `progression_cells
 ### clusters
 
 The outcome counts each unit's cells per cluster. It is compared with the composition models,
-like cell types, and written to `clusters.csv`.
+like cell types, and written to `clusters.csv`. With `of: domains`, it counts a run's spatial
+domains instead: each unit's expected spots per domain (see Spatial domains).
 
 ### along_pseudotime
 
@@ -277,6 +340,20 @@ suite (1,500 in full). It plants:
   alias, and a gain per marker. Each staining run adds its own gain. SOX9 is on one site's panel
   only.
 
+`add(technologies=("visium",))` adds a Visium section per donor (E4.7), Space Ranger outs over a
+1.3 mm field in the quick suite (2 mm in full). It plants:
+- **four regions:** cortex; glomeruli as disks; an injured region whose radius grows with the
+  donor's injury; a fibrotic band whose width grows with the donor's failed repair (`VISIUM_DOMAINS`
+  gives each region's cell-type composition);
+- **about 7 cells per spot:** a spot's counts are the sum of its cells' profiles;
+- **an injury gradient:** PT injury and endothelial activation fall over one injured-region radius
+  from its centre;
+- **noisy spots:** 15 % of the spots at a tenth of the depth.
+
+The truth per spot (`truth/s5/<dataset>.spots.csv`): the region at its centre, cells per type and
+per PT state, the PT cells' mean position, the distance from the injured centre, and whether it
+is noisy.
+
 | Requirement | Result on the quick suite |
 |---|---|
 | VV-UNS-01 | PCA equals NumPy's SVD, Harmony equals harmonypy, Leiden equals leidenalg, and a rerun is identical |
@@ -284,11 +361,12 @@ suite (1,500 in full). It plants:
 | VV-UNS-03 | Clusters recover the planted populations, myofibroblasts included: snRNA-seq ARI 1.00. Xenium ARI: 5K 1.00, v1 0.98, both panels on shared genes 0.98. 3D cytometry ARI: Leiden 1.00, k-means on the identity markers 1.00. SOX9 is left out and listed |
 | VV-UNS-04 | The artefact is one cluster, flagged as one donor's. The chosen resolution is stable across seeds and with donors left out |
 | VV-UNS-05 | snRNA-seq: PT pseudotime ρ 0.98 with the planted position, branches 99.6 % right past the branch point, endothelial ρ 0.92. Xenium: PT ρ 0.91, branches 94 %, endothelial ρ 0.83. 3D cytometry: PT ρ 0.96, branches 99 %, endothelial ρ 0.91. The limit is 0.8 for Xenium and imaging |
+| VV-UNS-08 | Domains on S5's Visium sections: ARI 0.78 against the planted regions (91 % of spots right), each region its own domain, the same as the fit started from the truth. Smoothing raises ARI from 0.53 to 0.78 (noisy spots: 0.59 to 0.71); smoothing 0 is the plain mixture. Expected calibration error 0.055; 98 % of confident spots inside regions are right. Per-donor shares follow the planted ones (r 0.93–0.94). The experiment's counts are the probabilities' sums, and the injured domain's AKI excess is found (propeller q 5 × 10⁻⁵) |
 | VV-UNS-11 | The Analyses views come through declared endpoints with contract cases and valid plot specifications. They show the run unchanged: positions, clusters, LRP2 against an independent log1p CP10k, and progression and cohort lines exactly |
 | VV-UNS-06 | Per-donor progression follows the planted donor positions, and the planted AKI and CKD shifts are detected. The donor-level test holds its level under permuted cohorts; a test pooling cells does not. Along pseudotime, the planted SPP1 × AKI interaction is found (q ≈ 0.002), 7.6 % of the other gene tests reach p < 0.05, and the slope test holds its level under permutation (4.8 %) |
 
 **Still to come:**
 - R fixtures (Harmony, Slingshot);
-- Visium domains (E4.7);
+- spatial gradients and spot state fractions (E4.7b);
 - `along_pseudotime` with imaging intensities;
 - the GUI's remaining views: UMAP for display, the correspondence view and tissue maps of states.
