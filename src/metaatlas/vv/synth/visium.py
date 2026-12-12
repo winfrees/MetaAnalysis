@@ -40,7 +40,9 @@ when anndata is installed.
 
 Truth: `truth/visium.json` (the parameters), `truth/visium.csv` (per dataset),
 `truth/visium/<dataset>.spots.csv` (per spot: barcode, array and pixel positions, the
-position in the tissue in µm, cells per type, majority niche, purity, library factor).
+position in the tissue in µm, cells per type, majority niche, purity, library factor),
+`truth/visium/<dataset>.cells.csv` (the section's cells: x, y in the tissue frame, niche, type;
+for adjacent sections, `vv.synth.adjacent`).
 """
 from __future__ import annotations
 
@@ -143,6 +145,7 @@ def add(folder, seed=None, quick=None) -> dict:
             props = dict(zip(names, rng.dirichlet([planted[n] * sn.CONCENTRATION for n in names]), strict=True))
         cells = sn.layout(rng, field, props)
         sections.append((r, cells))
+        cells.to_csv(truth / "visium" / f"{did}.cells.csv", index=False, lineterminator="\n", float_format="%.4f")
         tree = cKDTree(cells[["x", "y"]].to_numpy())
         found = tree.query_ball_point(spots_xy[:, :2], SPOT_UM / 2)
         ti = {t: i for i, t in enumerate(TYPES)}

@@ -323,6 +323,7 @@ class Integrations:
                 wide.to_parquet(folder / "donor_table.parquet", index=False)
             except (ImportError, ValueError):
                 pass
+        adj_info = self._adjacent(spec, t, folder) if spec.adjacent is not None else None
         plug = {}
         for p in spec.plugins:
             out = folder / "plugins" / p.name
@@ -344,11 +345,123 @@ class Integrations:
                   "hierarchy_issues": h.issues, "known_biases": spec.concordance.known_biases,
                   "modality_notes": _modality_notes(t, self._panel_families(spec, t)), "plugins": plug,
                   "rna_protein": int(len(rp_sum)), **({"niches": niche_info} if niche_info else {}),
+                  **({"adjacent": adj_info} if adj_info else {}),
                   "environment": environment(), "metaatlas": __version__, "started": started, "finished": _now(),
                   "folder": str(folder)}
         (folder / "report.md").write_text(_report(record, t, conc, rp_sum), encoding="utf-8", newline="\n")
         (folder / "run.json").write_text(json.dumps(record, indent=1, default=str) + "\n", encoding="utf-8", newline="\n")
         return record
+
+    def _adjacent(self, spec, t, folder) -> dict:
+        """E3.11: each used spot dataset with an adjacent section, registered (or through its
+        given transform) and compared spot by spot within the study's distance limits.
+        Writes adjacent_pairs.csv, adjacent_types.csv and adjacent_spots.csv."""
+        from ..deconvolution import spot_nodes
+        from . import adjacent as A
+        from .neighbourhoods import dataset_cells
+        from .spots import at_depth
+        a = spec.adjacent
+        dec = spec.deconvolution[a.modality]
+        h, depth = t["hierarchy"], t["depth"]
+        recs = {r["id"]: r for r in self.catalog.records("dataset", release=spec.release)}
+        ds = t["datasets"]
+        used = ds[ds["selected"] & (ds["modality_group"] == a.modality)] if len(ds) else ds
+        pairs, types, spots = [], [], []
+        for _, r in used.iterrows():
+            rec = recs.get(r["id"], {})
+            adj = rec.get("adjacent")
+            if not adj:
+                continue
+            dist = rec.get("adjacent_distance_um")
+            st = A.status(dist, a.flag_um, a.refuse_um)
+            row = {"dataset": r["id"], "adjacent": adj, "donor": r["donor"], "distance_um": dist, "status": st,
+                   "transform": "", "score": np.nan, "uncertainty_um": np.nan, "rotation_deg": np.nan,
+                   "scale": np.nan, "spots": 0, "edge_spots": 0, "spots_compared": 0, "mae": np.nan,
+                   "dominant_agreement": np.nan, "dominant_chance": np.nan, "matrix": "", "note": ""}
+            pairs.append(row)
+            if st == "refused":
+                row["note"] = f"sections {dist:g} µm apart, beyond refuse_um {a.refuse_um:g}" if dist is not None \
+                    else "no distance between the sections"
+                continue
+            if self.store.meta(adj) is None:
+                row["status"], row["note"] = "refused", f"{adj} has no object table (run metaatlas objects ingest)"
+                continue
+            o = self.store.read(r["id"])
+            pos = pd.DataFrame({"barcode": o["spots: barcode"].astype(str).to_numpy(),
+                                "x": o["centroid_x_um"].to_numpy(float),
+                                "y": o["centroid_y_um"].to_numpy(float)}).drop_duplicates("barcode").set_index("barcode")
+            nodes, _ = spot_nodes(self._deconv(), r["id"], dec.result, h, dec.mapping)
+            props, _ = at_depth(nodes, h, depth)
+            bc = nodes["barcode"].astype(str).to_numpy()
+            keep = pd.Index(bc).isin(pos.index)
+            bc, props = bc[keep], props.loc[keep].reset_index(drop=True)
+            sxy = pos.loc[bc, ["x", "y"]].to_numpy(float)
+            cells = dataset_cells(self.store.read(adj), (h, t["mappings"]), depth)
+            cxy = cells[["x", "y"]].to_numpy(float)
+            dens = A.Density(cxy, a.raster_um, a.sigma_um)
+            field = None
+            given = rec.get("adjacent_affine")
+            if given is not None and a.use_transform:
+                M = np.asarray(given, float)[:2]
+                row["transform"] = "given"
+            else:
+                geo = (self.store.meta(r["id"]).get("napari") or {}).get("visium") or {}
+                im = (geo.get("images") or {}).get("hires") or (geo.get("images") or {}).get("lowres")
+                if not im or not Path(im["path"]).exists():
+                    row["status"], row["note"] = "refused", "no transform and no H&E image to register with"
+                    continue
+                m = 6 * a.sigma_um
+                g = A.Grid(sxy[:, 0].min() - m, sxy[:, 0].max() + m, sxy[:, 1].min() - m, sxy[:, 1].max() + m,
+                           a.raster_um)
+                he = A.he_darkness(im["path"], float(im["um_per_px"]), g, a.sigma_um)
+                reg = A.register(he, g, dens, max_rotation_deg=a.max_rotation_deg)
+                M = reg["matrix"]
+                row.update(transform="registered", score=reg["score"], uncertainty_um=reg["uncertainty_um"],
+                           rotation_deg=reg["rotation_deg"], scale=reg["scale"])
+                if a.non_rigid:
+                    field = A.non_rigid(he, g, dens, M)
+                    row["transform"] = "registered+non-rigid"
+                if reg["score"] < a.min_score and st == "ok":
+                    row["status"] = "flagged"
+                    row["note"] = f"registration score {reg['score']:.2f} below min_score {a.min_score:g}"
+            if st == "flagged" and not row["note"]:
+                row["note"] = f"sections {dist:g} µm apart, beyond flag_um {a.flag_um:g}"
+            row["matrix"] = json.dumps(np.round(np.asarray(M, float), 8).tolist())
+            def fwd(xy, M=M, field=field):
+                return A.apply(M, xy) + (field(xy) if field is not None else 0.0)
+            cv = A.to_visium(M, field)(cxy)
+            ok = cells["type"].astype(str) != "(unmapped)"
+            counts = A.spot_counts(sxy, cv[ok.to_numpy()], cells.loc[ok, "type"].astype(str).to_numpy(),
+                                   list(props.columns), dens, fwd)
+            compared = (counts["coverage"].to_numpy() >= a.min_coverage) & (counts["cells"].to_numpy() >= a.min_cells)
+            tab, summ = A.compare(props, counts, compared)
+            Q = summ.pop("_Q")
+            row.update(spots=int(len(sxy)), edge_spots=int((counts["coverage"].to_numpy() < a.min_coverage).sum()),
+                       **summ)
+            tab.insert(0, "dataset", r["id"])
+            tab.insert(1, "status", row["status"])
+            types.append(tab)
+            sp = pd.DataFrame({"dataset": r["id"], "barcode": bc, "x": sxy[:, 0], "y": sxy[:, 1],
+                               "coverage": counts["coverage"].to_numpy(), "cells": counts["cells"].to_numpy(),
+                               "compared": compared})
+            for j, ty in enumerate(props.columns):
+                sp[f"deconvolution:{ty}"] = props[ty].to_numpy()
+                sp[f"adjacent:{ty}"] = Q[:, j]
+            spots.append(sp)
+        pt = pd.DataFrame(pairs, columns=["dataset", "adjacent", "donor", "distance_um", "status", "transform", "score",
+                                          "uncertainty_um", "rotation_deg", "scale", "spots", "edge_spots",
+                                          "spots_compared", "mae", "dominant_agreement", "dominant_chance", "matrix",
+                                          "note"])
+        pt.to_csv(folder / "adjacent_pairs.csv", index=False)
+        (pd.concat(types, ignore_index=True) if types else
+         pd.DataFrame(columns=["dataset", "status", "type", "spots", "ccc", "r", "mae", "mean_deconvolution",
+                               "mean_adjacent"])).to_csv(folder / "adjacent_types.csv", index=False)
+        (pd.concat(spots, ignore_index=True) if spots else
+         pd.DataFrame(columns=["dataset", "barcode", "x", "y", "coverage", "cells", "compared"])).to_csv(
+            folder / "adjacent_spots.csv", index=False)
+        return {"modality": a.modality, "limits": a.limits(), "pairs": int(len(pt)),
+                "status": pt["status"].value_counts().to_dict() if len(pt) else {},
+                "transforms": pt["transform"].value_counts().to_dict() if len(pt) else {}}
 
     def _windows_of(self, spec, t, ds, mod, depth, wspec, sspec, factors=None):
         """One dataset's windows: its spots for a spot modality (E3.2), else windows of its cells."""

@@ -440,6 +440,100 @@ Everything comes from `GET /integrations/{name}/runs/{run}/niches` (with `modali
 `dataset`, `res`), so a web front end shows the same views. VV-NBH-09 checks that the views
 show the run's tables unchanged, that drill-down works, and that bad requests are refused.
 
+## Adjacent sections (E3.11)
+
+A Visium section can be compared spot by spot with an **adjacent section** of the same
+specimen, imaged (multiplex IF, CODEX, 3D cytometry) or Xenium. This sits beside the
+per-donor comparison. The curator links the two in the manifest's `datasets` sheet (see
+[catalog.md](catalog.md)):
+
+| Column | Meaning |
+|---|---|
+| `adjacent` | the other dataset (the same specimen) |
+| `adjacent_distance_um` | the distance between the sections, µm (required with `adjacent`) |
+| `adjacent_transform` | optional: a JSON file `{"matrix": 2 × 3 or 3 × 3}`, the affine from the Visium µm frame (the H&E's) to the adjacent section's, e.g. from IBIF napari's registration |
+
+The spec turns the mode on for a spot modality:
+
+```yaml
+adjacent:
+  modality: visium        # a spot modality (in deconvolution:)
+  flag_um: 20             # sections further apart: compared, with a warning ("flagged")
+  refuse_um: 100          # further apart still: not compared spot by spot ("refused")
+  use_transform: true     # use adjacent_transform when given; else register
+  raster_um: 10           # registration grid
+  sigma_um: 15            # smoothing of both images
+  max_rotation_deg: 45
+  non_rigid: false        # local Lucas–Kanade shifts on top of the affine
+  min_score: 0.3          # a registration scoring less (NCC): flagged
+  min_coverage: 0.8       # spots less covered by the adjacent tissue: edge spots, left out
+  min_cells: 3            # adjacent cells a spot needs to be compared
+```
+
+**The limits are the study's.** The defaults (20 and 100 µm) are provisional until the first
+real data. The limits used are recorded in `run.json` (`adjacent.limits`), with the status of
+every pair.
+
+**Registration.** When no transform is given, two images of the tissue are made on a grid in
+the Visium frame:
+- the H&E's darkness, from the hires image;
+- the adjacent section's cell density, sampled through the transform being estimated.
+
+Their normalised cross-correlation is then maximised:
+1. rotations searched with the centroids matched;
+2. a similarity fitted;
+3. a full affine fitted.
+
+Only cell positions are used, never their types or the deconvolution, so the comparison is not
+circular. Each registered pair reports:
+- its `score` (the NCC);
+- its `uncertainty_um`: the shift that lowers the NCC by 1 %, from its curvature;
+- its rotation and scale.
+
+**Per spot.** The adjacent cells are mapped into the Visium frame and typed at the
+integration's depth. Each spot counts the cells within its radius (27.5 µm). Its `coverage`
+is the share of the spot's footprint inside the adjacent tissue. The adjacent proportions are
+compared with the deconvolution's, at the same depth. Spots with too little coverage, or too
+few cells, are left out.
+
+| File | Contents |
+|---|---|
+| `adjacent_pairs.csv` | per pair: distance, status (ok / flagged / refused), transform (given / registered), score, uncertainty, rotation, scale, the matrix, spots, edge spots, spots compared, mean absolute error, dominant-type agreement and its chance level, why a pair is flagged or refused |
+| `adjacent_types.csv` | per pair and type: Lin's concordance (CCC), Pearson r, mean absolute error, and the mean proportion in each section |
+| `adjacent_spots.csv` | per spot: position, coverage, adjacent cells, compared, and `deconvolution:<type>` beside `adjacent:<type>` |
+
+Neighbouring sections are different cells, so the per-spot agreement is limited by sampling.
+In the quick synthetic atlas a spot holds about 10 cells, and the mean absolute error per
+type is about 0.12 even with perfect registration. Read the CCC per type across many spots;
+the error of one spot means little.
+
+### Validation (VV-NBH-10, VV-NBH-14)
+
+The test data is the niche tier and tier S3b. Each Visium section has a synthetic adjacent
+multiplex-IF section (`vv.synth.adjacent`):
+- the same niche layout, sampled anew;
+- rotation within ±20°, scale 0.97–1.03 and shift within ±80 µm;
+- a 6 µm warp;
+- a disc where the niche changes;
+- distances of 10, 40 and 150 µm;
+- one section in five ships its affine.
+
+| Measure | Result |
+|---|---|
+| Sections mapped through a given transform | 3, unchanged |
+| Registration residual beyond the warp (8 sections) | mean 7.0 µm, worst 10.0 µm (limit: a spot radius / 3, 9.2 µm) |
+| Residual ÷ reported uncertainty | at most 0.95 |
+| Per-spot error ÷ the error with the cells' true positions | 0.99 (337 spots) |
+| Niche agreement per spot, away from borders and the change | 100 % (291 spots) |
+| Error inside the changed disc against outside | 0.263 against 0.120 |
+| Spots well inside the tissue flagged as edge spots | 8 of 252 |
+| Statuses at 10 / 40 / 150 µm with limits 20 / 100 µm, and 50 / 200 µm | as set |
+
+The plan asked for a residual within a spot radius / 4 (6.9 µm); 7.0 µm misses it. The
+synthetic tissue has uniform density inside, so only its outline and niche borders steer the
+fit. The residual does not reach the per-spot comparison, which matches that with the true
+positions.
+
 ## Plug-ins
 
 Plug-ins do deeper integration, such as MOFA+ factor models or reference transfer, without

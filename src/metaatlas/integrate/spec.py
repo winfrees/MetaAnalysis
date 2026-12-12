@@ -26,6 +26,10 @@
       window: {diameter_um: 55, spacing_um: 100, slab: whole}
     deconvolution:                    # spot modalities: types from a deconvolution result (E2.5)
       visium: {result: rctd@atlas-snrna@1, weight: spots}
+    adjacent:                         # spots against an adjacent section's cells (E3.11)
+      modality: visium                # a spot modality (in `deconvolution:`)
+      flag_um: 20                     # sections further apart are compared with a warning
+      refuse_um: 100                  # further still: not compared spot by spot
 """
 from __future__ import annotations
 
@@ -99,6 +103,34 @@ class Deconvolution(BaseModel):
     mapping: dict[str, str | None] = {}          # type column -> atlas node (None: not a cell type)
 
 
+class Adjacent(BaseModel):
+    """Spots of a spot modality compared with the cells of the adjacent section the catalogue
+    links them to (E3.11; `integrate.adjacent`). The limits are the study's: they are recorded
+    with every result."""
+    model_config = ConfigDict(extra="forbid")
+    modality: str
+    flag_um: float = Field(20.0, ge=0)            # sections further apart: compared, flagged
+    refuse_um: float = Field(100.0, ge=0)         # further apart: not compared spot by spot
+    use_transform: bool = True                    # a given adjacent_affine instead of registering
+    raster_um: float = Field(10.0, gt=0)
+    sigma_um: float = Field(15.0, gt=0)
+    max_rotation_deg: float = Field(45.0, ge=0, le=180)
+    non_rigid: bool = False
+    min_score: float = Field(0.3, ge=-1, le=1)    # a registration scoring less: flagged
+    min_coverage: float = Field(0.8, ge=0, le=1)  # spots less covered by the adjacent tissue: edge spots
+    min_cells: int = Field(3, ge=1)               # adjacent cells a spot needs to be compared
+
+    @model_validator(mode="after")
+    def _limits(self):
+        if self.refuse_um < self.flag_um:
+            raise ValueError(f"adjacent: refuse_um ({self.refuse_um:g}) is below flag_um ({self.flag_um:g})")
+        return self
+
+    def limits(self) -> dict:
+        return {"flag_um": self.flag_um, "refuse_um": self.refuse_um, "min_score": self.min_score,
+                "min_coverage": self.min_coverage, "min_cells": self.min_cells}
+
+
 class Plugin(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
@@ -127,6 +159,7 @@ class IntegrationSpec(BaseModel):
     rna_protein: list[RnaProtein] = []
     niches: Niches | None = None
     deconvolution: dict[str, Deconvolution] = {}
+    adjacent: Adjacent | None = None
 
     @model_validator(mode="after")
     def _checks(self):
@@ -154,6 +187,8 @@ class IntegrationSpec(BaseModel):
         for m in self.deconvolution:
             if m not in self.modalities:
                 raise ValueError(f"deconvolution: unknown modality {m!r}")
+        if self.adjacent is not None and self.adjacent.modality not in self.deconvolution:
+            raise ValueError(f"adjacent: {self.adjacent.modality!r} is not a spot modality (in deconvolution:)")
         if self.niches is not None:
             from .neighbourhoods import WindowSpec
             WindowSpec(**self.niches.window)
@@ -171,6 +206,8 @@ class IntegrationSpec(BaseModel):
             d.pop("niches", None)
         if not d.get("deconvolution"):    # added in E2.5
             d.pop("deconvolution", None)
+        if d.get("adjacent") is None:     # added in E3.11
+            d.pop("adjacent", None)
         d.pop("description")
         return digest(d)
 
