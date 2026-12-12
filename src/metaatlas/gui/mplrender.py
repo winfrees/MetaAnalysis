@@ -167,10 +167,15 @@ def draw(spec: dict, fig) -> Drawn:
                 continue
             xs, ys = np.array([p[0] for p in pts], float), np.array([p[1] for p in pts], float)
             prow = [p[2] for p in pts]
-            if mt == "line":
-                order = np.argsort(xs)
-                ax.plot(xs[order], ys[order], color=colors.of(prow[0]) if colors.field else colors.const,
-                        linestyle=dash, linewidth=1)
+            if mt == "line":       # as Vega-Lite: a nominal colour field draws one line per value
+                field = colors.field if colors.field and not colors.quant else None
+                keys = sorted({str(r.get(field)) for r in prow}) if field else [None]
+                for key in keys:
+                    m = np.array([field is None or str(r.get(field)) == key for r in prow])
+                    order = np.argsort(xs[m])
+                    first = prow[int(np.flatnonzero(m)[0])]
+                    ax.plot(xs[m][order], ys[m][order], color=colors.of(first) if colors.field else colors.const,
+                            linestyle=dash, linewidth=mopt.get("strokeWidth", 1))
                 continue
             if mt == "text":
                 tf = (enc.get("text") or {}).get("field")

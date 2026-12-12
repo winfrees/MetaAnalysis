@@ -707,6 +707,158 @@ class GenesSection(Section):
             self.status_line.info(f"{self.vm.kind}: {len(r.get('rows') or r.get('boxes') or [])} row(s)")
 
 
+# ---- Analyses ----------------------------------------------------------------------------
+
+
+class AnalysesSection(Section):
+    """Unsupervised analysis runs (E4.12): the embedding coloured by cluster, donor, batch, gene,
+    state or pseudotime; clusters with their stability, markers and flags; trajectories with each
+    donor's progression and a gene along pseudotime per cohort."""
+
+    key = "analyses"
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self.vm = vm.AnalysesVM(ctx.service)
+        self.run = QComboBox()
+        self.run.setToolTip("An analysis run (metaatlas analyses run, or Analyses(catalog).run)")
+        self.run.activated.connect(self._open)
+        self.colour = QComboBox()
+        self.colour.setToolTip("Colour the cells by a cluster column, label, donor, cohort, dataset, a state or a "
+                               "trajectory's pseudotime")
+        self.colour.activated.connect(lambda _i: self._colour())
+        self.gene = QLineEdit()
+        self.gene.setPlaceholderText("or a gene, e.g. LRP2 (log1p CP10k)")
+        self.gene.returnPressed.connect(self._gene)
+        self.space = QComboBox()
+        self.space.addItems(["integrated", "pca"])
+        self.space.setToolTip("The integrated embedding (Harmony) or the PCA before integration")
+        self.space.activated.connect(lambda _i: self._colour())
+        self.emb_plot = PlotView(size=(6.0, 5.4))
+        self.emb_plot.picked.connect(self._emb_picked)
+        emb = QWidget()
+        _vbox(emb, hbox(QLabel("Colour"), self.colour, self.gene, QLabel("Space"), self.space, stretch=False),
+              self.emb_plot, margins=0)
+        self.stab_plot = PlotView(size=(4.6, 3.2))
+        self.stab_plot.picked.connect(lambda row, sel: row.get("resolution") is not None
+                                      and self._colour(f"cluster@{row['resolution']:g}"))
+        self.mk_plot = PlotView(size=(6.0, 3.6))
+        self.mk_plot.picked.connect(lambda row, sel: row.get("cluster") is not None and self._colour("cluster"))
+        self.clusters = RecordsTable(["cluster", "cells", "donors", "flags"])
+        self.quality = QLabel()
+        self.quality.setWordWrap(True)
+        clus = QWidget()
+        _vbox(clus, self.quality, hbox(self.stab_plot, self.mk_plot), self.clusters, margins=0)
+        self.traj = QComboBox()
+        self.traj.activated.connect(lambda _i: self._lineage())
+        self.lgene = QLineEdit()
+        self.lgene.setPlaceholderText("a gene along pseudotime, e.g. HAVCR1")
+        self.lgene.returnPressed.connect(self._lineage)
+        self.bins = QSpinBox()
+        self.bins.setRange(2, 50)
+        self.bins.setValue(10)
+        self.prog_plot = PlotView(size=(4.0, 3.8))
+        self.prog_plot.picked.connect(self._donor)
+        self.along_plot = PlotView(size=(6.0, 3.8))
+        self.along_plot.picked.connect(self._donor)
+        self.lineage_info = QLabel()
+        self.lineage_info.setWordWrap(True)
+        lin = QWidget()
+        _vbox(lin, hbox(QLabel("Trajectory"), self.traj, self.lgene, QLabel("bins"), self.bins,
+                        button("Show", "The donors' progression, and the gene along pseudotime per cohort with one "
+                                       "point per donor and bin", self._lineage), stretch=False),
+              self.lineage_info, hbox(self.prog_plot, self.along_plot), margins=0)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(emb, "Embedding")
+        self.tabs.addTab(clus, "Clusters")
+        self.tabs.addTab(lin, "Lineages")
+        _vbox(self, hbox(QLabel("Run"), self.run, stretch=False), self.tabs, self.status_line)
+        self.vm.subscribe(self._changed)
+
+    def activate(self, **kw):
+        if not self.run.count():
+            self.vm.load()
+        if kw.get("analysis") and kw.get("run"):
+            self.vm.open(kw["analysis"], kw["run"])
+
+    def _open(self, _i=None):
+        d = self.run.currentData()
+        if d:
+            self.vm.open(*d)
+
+    def _colour(self, color=None):
+        color = color or self.colour.currentText() or "cluster"
+        if color != self.colour.currentText():
+            i = self.colour.findText(color)
+            if i >= 0:
+                self.colour.setCurrentIndex(i)
+        self.tabs.setCurrentIndex(0)
+        self.vm.color(color, self.space.currentText())
+
+    def _gene(self):
+        g = self.gene.text().strip()
+        if g:
+            self._colour(f"gene:{g}")
+
+    def _emb_picked(self, row, select):
+        v = row.get("value")
+        self.status_line.info(f"{self.vm.embedding.get('color')}: {v}" + (f" ({row['cells']} cells)" if row.get("cells")
+                                                                          else ""))
+
+    def _lineage(self):
+        t = self.traj.currentText()
+        if t:
+            self.vm.lineage(t, self.lgene.text().strip() or None, self.bins.value())
+
+    def _donor(self, row, select):
+        if row.get("donor") and self.ctx.navigate:
+            self.ctx.navigate("atlas", text=row["donor"])
+
+    def _changed(self, what):
+        self.report(self.vm)
+        if what == "runs":
+            self.run.clear()
+            for r in self.vm.runs:
+                self.run.addItem(f"{r['analysis']}@{r['version']} ({r['run_id']}, {r['cells']} cells)",
+                                 (r["analysis"], r["run_id"]))
+            if self.vm.runs and not self.vm.current:
+                self._open()
+        elif what == "summary" and self.vm.summary:
+            s = self.vm.summary
+            self.colour.clear()
+            self.colour.addItems(s["colors"])
+            self.traj.clear()
+            self.traj.addItems([t["name"] for t in s["trajectories"]])
+            q = s["quality"]
+            mix = "; ".join(f"{k}: iLISI {v['ilisi_before']:.2f} → {v['ilisi_after']:.2f} of {v['levels']}"
+                            for k, v in (q.get("integration") or {}).items())
+            lab = q.get("labels") or {}
+            self.quality.setText(
+                f"Resolution {q['chosen']:g} chosen; {s['record']['clusters']} clusters of {s['record']['cells']} cells. "
+                + (f"Batch mixing: {mix}. " if mix else "")
+                + (f"Labels: silhouette {lab['silhouette_before']:.2f} → {lab['silhouette_after']:.2f}"
+                   + (" (over-corrected)" if q.get("over_corrected") else "") + ". " if lab else "")
+                + (f"{len({f['cluster'] for f in q['flags']})} cluster(s) flagged as one donor's or dataset's."
+                   if q.get("flags") else "No cluster is dominated by one donor or dataset."))
+            self.stab_plot.show_spec(s["specs"]["stability"])
+            self.mk_plot.show_spec(s["specs"]["markers"])
+            self.clusters.set_rows(s["clusters"])
+            self._colour("cluster")
+        elif what == "embedding" and self.vm.embedding:
+            self.emb_plot.show_spec(self.vm.embedding["spec"])
+            self.ctx.last_plot = self.vm.embedding["spec"]
+            self.status_line.info(f"{self.vm.embedding['cells']} cells, {self.vm.embedding['mode']}")
+        elif what == "trajectory" and self.vm.trajectory:
+            t = self.vm.trajectory
+            self.prog_plot.show_spec(t["specs"]["progression"])
+            if "along" in t["specs"]:
+                self.along_plot.show_spec(t["specs"]["along"])
+                self.ctx.last_plot = t["specs"]["along"]
+            self.lineage_info.setText(f"{t['method']}: {t['start']} → {', '.join(t['ends'])}; "
+                                      + ", ".join(f"lineage {r['lineage']}: {r['cells']} cells" for r in t["lineages"])
+                                      + (f"; ends on lineages {t['lineage_of_end']}" if t.get("lineage_of_end") else ""))
+
+
 # ---- Pipelines ---------------------------------------------------------------------------
 
 
@@ -1466,5 +1618,6 @@ class ExportSection(Section):
                 self.status_line.fail(str(e))
 
 
-SECTION_CLASSES = {c.key: c for c in (AtlasSection, CohortsSection, DatasetsSection, GenesSection, PipelinesSection,
+SECTION_CLASSES = {c.key: c for c in (AtlasSection, CohortsSection, DatasetsSection, GenesSection, AnalysesSection,
+                                      PipelinesSection,
                                       DesignerSection, RunsSection, ResultsSection, IntegrationSection, ExportSection)}

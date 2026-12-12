@@ -451,6 +451,49 @@ class GenesVM(ViewModel):
         return self.result
 
 
+# ---- Analyses ------------------------------------------------------------------------------
+
+
+class AnalysesVM(ViewModel):
+    """Unsupervised analysis runs (E4.12): a run's embedding coloured by cluster, donor, batch,
+    gene, state or pseudotime; its stability, markers and flagged clusters; a trajectory's
+    progression per donor and a gene along pseudotime per cohort with donor points."""
+
+    def __init__(self, service):
+        super().__init__(service)
+        self.runs = []
+        self.current = None          # (name, run)
+        self.summary = None
+        self.embedding = None
+        self.trajectory = None
+
+    def load(self):
+        self.runs = self._try(self.service.analyses) or []
+        self.changed("runs")
+        return self.runs
+
+    def open(self, name, run):
+        self.current = (name, run)
+        self.summary = self._try(self.service.analysis_run, name, run)
+        self.changed("summary")
+        return self.summary
+
+    def color(self, color="cluster", space="integrated"):
+        if not self.current:
+            return None
+        self.embedding = self._try(self.service.analysis_embedding, *self.current, color=color, space=space)
+        self.changed("embedding")
+        return self.embedding
+
+    def lineage(self, trajectory, gene=None, bins=10):
+        if not self.current:
+            return None
+        kw = {"bins": bins, **({"gene": gene} if gene else {})}
+        self.trajectory = self._try(self.service.analysis_trajectory, *self.current, trajectory, **kw)
+        self.changed("trajectory")
+        return self.trajectory
+
+
 # ---- Pipelines -----------------------------------------------------------------------------
 
 

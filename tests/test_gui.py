@@ -282,7 +282,7 @@ def test_xenium_tabs(demo, qtbot):
 
 
 def _snrna(demo):
-    return [d["id"] for d in demo.datasets() if d["modality"] == "snrnaseq"]
+    return [d["id"] for d in demo.datasets() if d["modality"] == "snrnaseq" and not d["id"].endswith("-s5")]   # S3
 
 
 @pytest.mark.req("VV-VIZ-01", "VV-VIZ-02")
@@ -469,5 +469,60 @@ def test_spatial_stats_tab(demo, qtbot):
     gene = sec.vm.sstats["specs"]["moran"]["data"]["values"][0]["gene"]
     sec.ss_moran.picked.emit({"gene": gene}, {"field": "gene"})
     assert sec.tabs.currentIndex() == sec._space_index and sec.vm.color == f"gene:{gene}"
-    sec.vm.open(next(d["id"] for d in demo.datasets() if d["modality"] == "snrnaseq"))
+    sec.vm.open(_snrna(demo)[0])
     assert not sec.tabs.isTabEnabled(sec._ss_index)
+
+
+# ---- analyses (E4.12) ---------------------------------------------------------------------------
+
+
+@pytest.mark.req("VV-UNS-11")
+def test_analysis_endpoints(demo):
+    runs = demo.analyses()
+    assert runs and runs[0]["analysis"] == "kidney-states"
+    name, run = runs[0]["analysis"], runs[0]["run_id"]
+    for e in ("analyses", "analysis_run", "analysis_embedding", "analysis_trajectory"):
+        assert ENDPOINTS[e].section == "analyses"
+    s = demo.analysis_run(name, run)
+    assert s["clusters"] and s["trajectories"] and "pseudotime:pt" in s["colors"]
+    assert all(not ps.problems(x) for x in s["specs"].values())
+    e = demo.analysis_embedding(name, run, color="donor", max_points=100, bins=20)
+    assert e["mode"].startswith("bins") and e["cells"] == runs[0]["cells"] and not ps.problems(e["spec"])
+    g = demo.analysis_embedding(name, run, color="gene:LRP2", max_points=10 ** 6)
+    assert g["mode"] == "points" and g["kind"] == "quantitative" and len(g["rows"]) == g["cells"]
+    t = demo.analysis_trajectory(name, run, "pt", gene="SPP1", bins=5)
+    assert {"REF", "AKI", "CKD"} <= {d["cohort"] for d in t["donors"]}
+    assert {r["bin"] for r in t["cohorts"]} <= set(range(5)) and not ps.problems(t["specs"]["along"])
+    # the cohort line is the mean of its donors' bin means
+    aki = [r for r in t["along"] if r["cohort"] == "AKI" and r["bin"] == 4]
+    line = next(r for r in t["cohorts"] if r["cohort"] == "AKI" and r["bin"] == 4)
+    assert abs(line["value"] - sum(r["value"] for r in aki) / len(aki)) < 1e-12
+    for bad in ({"color": "nope"}, {"space": "umap"}):
+        with pytest.raises(ServiceError):
+            demo.analysis_embedding(name, run, **bad)
+    with pytest.raises(ServiceError) as err:
+        demo.analysis_trajectory(name, run, "nope")
+    assert err.value.status == 404
+
+
+def test_analyses_section(demo, qtbot):
+    pytest.importorskip("PySide6")
+    from metaatlas.gui.sections import AnalysesSection, AppContext
+    went = []
+    sec = AnalysesSection(AppContext(demo, release="r1", navigate=lambda k, **kw: went.append((k, kw))))
+    qtbot.addWidget(sec)
+    sec.activate()
+    assert sec.run.count() >= 1 and sec.vm.summary and sec.emb_plot.spec and sec.stab_plot.spec and sec.mk_plot.spec
+    assert sec.colour.count() > 5 and sec.traj.count() == 2 and sec.clusters.rowCount() >= 2
+    sec.gene.setText("SELE")
+    sec._gene()
+    assert sec.vm.embedding["color"] == "gene:SELE" and sec.vm.error is None
+    row = next(r for r in sec.stab_plot.spec["data"]["values"])
+    sec.stab_plot.picked.emit(row, {})
+    assert sec.vm.embedding["color"].startswith("cluster@")
+    sec.traj.setCurrentText("pt")
+    sec.lgene.setText("HAVCR1")
+    sec._lineage()
+    assert sec.prog_plot.spec and sec.along_plot.spec and "lineage" in sec.lineage_info.text()
+    sec._donor({"donor": "D0001"}, {})
+    assert went == [("atlas", {"text": "D0001"})]

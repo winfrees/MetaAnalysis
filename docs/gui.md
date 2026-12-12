@@ -55,6 +55,7 @@ metaatlas gui --server http://127.0.0.1:8765   # … and the desktop against it
 | Cohorts | `CohortsVM` | cohorts; draft by query or list; covariate balance |
 | Datasets | `DatasetsVM` | metadata, channels, files, objects, results; for Xenium, QC and a spatial view coloured by cell type or gene (E1.8); for Visium, the spot map at true size over the H&E (E2.4); for single-cell data, the embedding (binned above 50,000 cells, click a bin for its cells) and QC histograms (E2.1, E2.3); Open in IBIF napari |
 | Genes | `GenesVM` | genes across datasets (E2.2): dot plot, heat map (per type, or per donor within a type), violin per type and cohort with one point per donor and its pseudobulk test; labels or atlas types through an integration run |
+| Analyses | `AnalysesVM` | unsupervised analysis runs (E4.12): the embedding coloured by cluster, donor, batch, gene, state or pseudotime; cluster stability (a resolution recolours the embedding), markers and flagged clusters; lineages with each donor's mean pseudotime by cohort and a gene along pseudotime per cohort with one point per donor and bin |
 | Pipelines | `PipelinesVM` | registry, spec and contract, version diff, import (spec or `.vtea.json`) |
 | Experiment designer | `DesignerVM` | step-by-step spec, check, plan, YAML, run |
 | Runs | `RunsVM` | jobs, pipeline runs, per-dataset progress, cancel |

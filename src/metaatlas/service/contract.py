@@ -20,7 +20,7 @@ def cases(service) -> list[tuple[str, dict, str]]:
     datasets = service.datasets()
     ds = next(d["id"] for d in datasets if d["modality"] == "multiplex-if")
     xen = next(d["id"] for d in datasets if d["modality"] == "xenium")
-    sn = next(d["id"] for d in datasets if d["modality"] == "snrnaseq")
+    sn = next(d["id"] for d in datasets if d["modality"] == "snrnaseq" and not d["id"].endswith("-s5"))   # S3, with embeddings
     vis = next(d["id"] for d in datasets if d["modality"] == "visium")
     sel = {"release": "r1", "modality": ["snrnaseq"], "cohorts": ["REF", "AKI"]}
     exp = service.experiments()[0]
@@ -30,6 +30,8 @@ def cases(service) -> list[tuple[str, dict, str]]:
     nn = nich["integration"], nich["run_id"]
     nds = service.integration_niches(*nn)["datasets"]
     if2d, nvis = (next(r["dataset"] for r in nds if r["modality"] == m) for m in ("if2d", "visium"))
+    an = service.analyses()[0]
+    ar = {"name": an["analysis"], "run": an["run_id"]}
     pipes = service.pipelines()
     ref_a, ref_b = (f"{p['name']}@{p['version']}" for p in pipes[:2])
     small = {**EXPERIMENT, "name": "contract-exp", "design": {**EXPERIMENT["design"], "outcomes": [{"composition": {}}],
@@ -121,6 +123,19 @@ def cases(service) -> list[tuple[str, dict, str]]:
         ("integration_niches", {"name": nn[0], "run": nn[1], "modality": "visium:corrected"}, "equal"),
         ("integration_niches", {"name": nn[0], "run": nn[1], "modality": "nope"}, "error"),
         ("integration_niches", {"name": integ["integration"], "run": integ["run_id"]}, "error"),
+        ("analyses", {}, "equal"),
+        ("analyses", {"name": an["analysis"]}, "equal"),
+        ("analysis_run", ar, "equal"),
+        ("analysis_run", {"name": an["analysis"], "run": "no-such-run"}, "error"),
+        ("analysis_embedding", {**ar, "max_points": 100, "bins": 20}, "equal"),
+        ("analysis_embedding", {**ar, "color": "gene:LRP2", "max_points": 100, "bins": 20}, "equal"),
+        ("analysis_embedding", {**ar, "color": "pseudotime:pt", "space": "pca", "max_points": 100, "bins": 20}, "equal"),
+        ("analysis_embedding", {**ar, "color": "state:PT healthy", "max_points": 100, "bins": 20}, "equal"),
+        ("analysis_embedding", {**ar, "color": "nope"}, "error"),
+        ("analysis_trajectory", {**ar, "trajectory": "pt", "gene": "SPP1"}, "equal"),
+        ("analysis_trajectory", {**ar, "trajectory": "ec"}, "equal"),
+        ("analysis_trajectory", {**ar, "trajectory": "nope"}, "error"),
+        ("analysis_trajectory", {**ar, "trajectory": "pt", "gene": "NOT-A-GENE"}, "error"),
     ]
 
 

@@ -16,20 +16,7 @@ from ...objects import ObjectStore
 from ..synth import trajectories as T
 from . import Context, Result
 
-STATES = {
-    "PT": {"labels": ["PT"]},
-    "PT healthy": {"rule": "LRP2 > 3.6", "within": "PT"},
-    "PT repaired": {"rule": "PROM1 > 2.6", "within": "PT"},
-    "PT failed": {"rule": "CCL2 > 3.3", "within": "PT"},
-    "EC": {"labels": ["Endothelial"]},
-    "EC resting": {"rule": "PLVAP > 3.3", "within": "EC"},
-    "EC activated": {"rule": "SELE > 3.9", "within": "EC"},
-}
-TRAJECTORIES = [
-    {"name": "pt", "scope": "PT", "start": "PT healthy", "ends": ["PT repaired", "PT failed"]},
-    # one unbranched lineage: diffusion pseudotime (Slingshot adds a lineage per leaf of its tree)
-    {"name": "ec", "scope": "EC", "start": "EC resting", "ends": ["EC activated"], "method": "dpt"},
-]
+STATES, TRAJECTORIES = T.ANALYSIS_STATES, T.ANALYSIS_TRAJECTORIES
 
 
 def _catalog(ctx, key, batch=True):
@@ -470,5 +457,96 @@ def uns06_cohorts(ctx: Context) -> Result:
     return res
 
 
-CHECKS = {"uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
+def uns11_views(ctx: Context) -> Result:
+    """VV-UNS-11: the Analyses views (E4.12) through their web path, on the S5 run."""
+    import inspect
+    from pathlib import Path
+
+    from ...expression import ExpressionStore
+    from ...gui import plotspec
+    from ...gui.viewmodels import AnalysesVM
+    from ...service import ENDPOINTS, ServiceError, contract
+    from ...service.local import LocalService
+    res = Result()
+    folder, cat, summary, run, truth = setup(ctx)
+    svc = LocalService(cat)
+    name, rid = run["analysis"], run["run_id"]
+    eps = ("analyses", "analysis_run", "analysis_embedding", "analysis_trajectory")
+    src = inspect.getsource(contract.cases)
+    ok = all(e in ENDPOINTS and f'("{e}"' in src for e in eps)
+    res.add("the endpoints are declared and have contract cases (in-process against REST, run by VV-GUI-04)", ok,
+            ", ".join(ENDPOINTS[e].path for e in eps if e in ENDPOINTS), "declared, with cases")
+    f = Path(run["folder"])
+    cells = pd.read_parquet(f / "cells.parquet")
+    emb = np.load(f / "embedding.npz")
+    s = svc.analysis_run(name, rid)
+    e = svc.analysis_embedding(name, rid, color="cluster", max_points=10 ** 7)
+    xy = np.array([[r["x"], r["y"]] for r in e["rows"]])
+    same_xy = e["mode"] == "points" and np.array_equal(xy, emb["integrated"][:, :2])
+    same_c = [r["value"] for r in e["rows"]] == cells["cluster"].astype(str).tolist()
+    # a gene: log1p CP10k from the expression store, computed here independently
+    es = ExpressionStore.of(cat)
+    g = svc.analysis_embedding(name, rid, color="gene:LRP2", max_points=10 ** 7)
+    want = []
+    for d, part in cells.groupby("dataset", sort=False):
+        m = es.matrix(d).tocsr()
+        feats = es.features(d)
+        is_gene = (feats["type"] == "Gene Expression").to_numpy()
+        lib = np.asarray(m[:, np.flatnonzero(is_gene)].sum(1)).ravel()
+        x = np.asarray(m[:, int(np.flatnonzero(feats["name"].to_numpy() == "LRP2")[0])].todense()).ravel()
+        want.append(pd.Series(np.log1p(x[part["row"]] / lib[part["row"]] * 1e4), index=part.index))
+    want = pd.concat(want).sort_index().to_numpy()
+    d_gene = float(np.abs(np.array([r["value"] for r in g["rows"]]) - want).max())
+    t, _ = trajectory_of(run, "pt")
+    tr = svc.analysis_trajectory(name, rid, "pt", gene="SPP1", bins=8)
+    got = {r["donor"]: r["pseudotime"] for r in tr["donors"]}
+    ind = t.dropna(subset=["pseudotime"]).groupby("donor")["pseudotime"].mean()
+    d_prog = max(abs(got[k] - v) for k, v in ind.items()) if set(got) == set(ind.index) else np.inf
+    per = pd.DataFrame(tr["along"])
+    line = pd.DataFrame(tr["cohorts"]).set_index(["cohort", "bin"])["value"]
+    d_line = float((per.groupby(["cohort", "bin"])["value"].mean() - line).abs().max())
+    res.add("the views show the run unchanged: embedding positions and clusters, a gene's log1p CP10k, each donor's "
+            "mean pseudotime, cohort lines as the mean of their donors",
+            same_xy and same_c and d_gene < 1e-9 and d_prog < 1e-12 and d_line < 1e-12,
+            f"positions {'identical' if same_xy else 'differ'}, clusters {'identical' if same_c else 'differ'}; "
+            f"gene {d_gene:.1e}; progression {d_prog:.1e}; lines {d_line:.1e}", "identical")
+    specs = [*s["specs"].values(), e["spec"], g["spec"], *tr["specs"].values(),
+             svc.analysis_embedding(name, rid, color="pseudotime:ec", space="pca", max_points=200, bins=30)["spec"],
+             svc.analysis_embedding(name, rid, color="state:PT failed", max_points=200, bins=30)["spec"]]
+    probs = [p for x in specs for p in plotspec.problems(x)]
+    res.add("every view is a valid plot specification (stability, markers, embeddings, progression, gene along "
+            "pseudotime)", not probs, "; ".join(probs[:3]) or f"{len(specs)} valid", "no problems")
+    sel = {k: (x.get("usermeta") or {}).get("select", {}).get("field") for k, x in
+           {**s["specs"], **tr["specs"]}.items()}
+    v = AnalysesVM(svc)
+    v.load()
+    v.open(name, rid)
+    v.color(f"cluster@{s['quality']['resolutions'][-1]['resolution']:g}")
+    v.lineage("ec", gene="SELE")
+    vm_ok = v.error is None and v.embedding and v.trajectory and v.trajectory["gene"] == "SELE"
+    res.add("drill-down: a resolution recolours the embedding by its clusters, a cluster selects its markers, a donor "
+            "point selects the donor", sel == {"stability": "resolution", "markers": "cluster", "progression": "donor",
+                                               "along": "donor"} and bool(vm_ok),
+            f"select {sel}; view-model {'works' if vm_ok else v.error}", "all")
+    errs = []
+    for fn, kw, status in ((svc.analysis_run, {"name": name, "run": "nope"}, 404),
+                           (svc.analysis_embedding, {"name": name, "run": rid, "color": "nope"}, 404),
+                           (svc.analysis_embedding, {"name": name, "run": rid, "space": "umap"}, 400),
+                           (svc.analysis_trajectory, {"name": name, "run": rid, "trajectory": "pt", "bins": 1}, 400),
+                           (svc.analysis_trajectory, {"name": name, "run": rid, "trajectory": "pt",
+                                                      "gene": "NOT-A-GENE"}, 404)):
+        try:
+            fn(**kw)
+            errs.append(f"{fn.__name__} {kw}: no error")
+        except ServiceError as err:
+            if err.status != status:
+                errs.append(f"{fn.__name__}: {err.status}")
+    res.add("bad requests are refused with their status", not errs, "; ".join(errs) or "404, 400", "as declared")
+    note = (Path(__file__).resolve().parents[2] / "gui" / "web" / "analyses.md").read_text(encoding="utf-8")
+    listed = all(f"`{ENDPOINTS[x].path}`" in note for x in eps)
+    res.add("the web-readiness note lists the endpoints", listed, "listed" if listed else "absent", "listed")
+    return res
+
+
+CHECKS = {"uns11_views": uns11_views, "uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
           "uns04_flags": uns04_flags, "uns05_trajectories": uns05_trajectories}

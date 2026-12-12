@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import Context, Result
 
-SECTIONS_WITH_NOTES = ("atlas", "cohorts", "datasets", "genes", "pipelines", "designer", "runs", "results", "integration",
+SECTIONS_WITH_NOTES = ("atlas", "cohorts", "datasets", "genes", "analyses", "pipelines", "designer", "runs", "results", "integration",
                        "export")
 
 

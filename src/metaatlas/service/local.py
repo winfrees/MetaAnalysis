@@ -940,6 +940,158 @@ class LocalService:
             t.join(timeout)
         return self.job(job_id)
 
+    # ---- unsupervised analyses (E4.12) -----------------------------------------------------
+
+    def _analysis(self, name, run):
+        from ..unsupervised import Analyses
+        if not self.catalog.store_dir:
+            raise ServiceError("this catalogue has no store folder")
+        try:
+            return Analyses(self.catalog).folder(name, run)
+        except ValueError as e:
+            raise ServiceError(str(e), 404) from e
+
+    @endpoint("GET", "/analyses", "analyses")
+    def analyses(self, name: str | None = None) -> list[dict]:
+        """Unsupervised analysis runs (E4): analysis, version, run id, release, cells, finished."""
+        from ..unsupervised import Analyses
+        if not self.catalog.store_dir:
+            return []
+        a = Analyses(self.catalog)
+        names = [name] if name else sorted(p.name for p in a.root.iterdir() if p.is_dir()) if a.root.exists() else []
+        return jsonable([r for nm in names for r in a.runs(nm)])
+
+    @endpoint("GET", "/analyses/{name}/runs/{run}", "analyses")
+    def analysis_run(self, name: str, run: str, markers: int = 3) -> dict:
+        """An analysis run: its record, quality (stability per resolution, batch mixing, label conservation, flagged clusters), cluster sizes, states and trajectories, the top `markers` genes per cluster; with the stability and marker plot specifications."""
+        from ..gui import plotspec
+        f = self._analysis(name, run)
+        rec = json.loads((f / "run.json").read_text(encoding="utf-8"))
+        q = json.loads((f / "quality.json").read_text(encoding="utf-8"))
+        cells = pd.read_parquet(f / "cells.parquet", columns=["dataset", "donor", "cohort", "cluster"])
+        sizes = (cells.groupby("cluster").agg(cells=("dataset", "size"), donors=("donor", "nunique"))
+                 .reset_index())
+        flagged = {}
+        for fl in q.get("flags") or []:
+            flagged.setdefault(int(fl["cluster"]), []).append(f"{fl['key']} {fl['level']} ({fl['share']:.0%})")
+        sizes["flags"] = [", ".join(flagged.get(int(c), [])) for c in sizes["cluster"]]
+        mk = pd.read_csv(f / "markers.csv")
+        top = mk.sort_values(["cluster", "log2_fold"], ascending=[True, False]).groupby("cluster").head(max(1, markers))
+        genes = list(dict.fromkeys(top["gene"]))
+        heat = mk[mk["gene"].isin(genes)][["cluster", "gene", "log2_fold", "fraction_in"]].copy()
+        heat["cluster"] = heat["cluster"].astype(str)
+        stab = [{"resolution": r["resolution"], "kind": kind, "ari": r[key], "clusters": r["clusters"]}
+                for r in q["resolutions"] for kind, key in (("seeds", "ari_seeds"), ("donors left out",
+                                                                                     "ari_leave_donors_out"))
+                if r.get(key) is not None]
+        states = pd.read_csv(f / "states.csv")
+        trajs = []
+        for t in rec.get("trajectories", {}):
+            info = json.loads((f / f"trajectory_{t}.json").read_text(encoding="utf-8"))
+            trajs.append({"name": t, "method": info["method"], "start": info["start"], "ends": info["ends"],
+                          "lineages": info["lineages"], "cells": info["cells"],
+                          "lineage_of_end": info.get("lineage_of_end")})
+        return jsonable({"analysis": name, "run": run, "record": rec, "quality": q, "clusters": sizes,
+                         "markers": top, "states": {c: int(states[c].sum()) for c in states.columns},
+                         "trajectories": trajs,
+                         "colors": ["cluster", "label", "donor", "cohort", "dataset",
+                                    *[c for c in pd.read_parquet(f / "cells.parquet").columns
+                                      if c.startswith("cluster@")],
+                                    *[f"state:{c}" for c in states.columns],
+                                    *[f"pseudotime:{t['name']}" for t in trajs]],
+                         "specs": {"stability": plotspec.stability(stab, f"{name}: cluster stability"),
+                                   "markers": plotspec.markers(jsonable(heat), f"{name}: markers per cluster")}})
+
+    def _analysis_expression(self, cells, gene):
+        """log1p CP10k of a gene for an analysis' cells, from the expression store (NaN where a
+        dataset does not measure it)."""
+        es = self._expression()
+        out = np.full(len(cells), np.nan)
+        for d, idx in cells.groupby("dataset").indices.items():
+            if not es.has(d) or gene not in es.measured(d):
+                continue
+            x = es.genes(d, [gene])[gene].to_numpy(float)
+            lib = es.library_sizes(d)
+            rows = cells["row"].to_numpy()[idx]
+            out[idx] = np.log1p(x[rows] / np.maximum(lib[rows], 1) * 1e4)
+        if np.isnan(out).all():
+            raise ServiceError(f"no dataset of the analysis measures {gene!r}", 404)
+        return out
+
+    @endpoint("GET", "/analyses/{name}/runs/{run}/embedding", "analyses")
+    def analysis_embedding(self, name: str, run: str, color: str = "cluster", space: str = "integrated",
+                           max_points: int = 50000, bins: int = 200) -> dict:
+        """An analysis run's cells in the first two dimensions of its integrated (or PCA) embedding, coloured by a column (cluster, cluster@<resolution>, label, donor, cohort, dataset, a batch key), `gene:<symbol>` (log1p CP10k), `state:<name>` or `pseudotime:<trajectory>`; binned above `max_points` cells."""
+        from .. import views
+        from ..gui import plotspec
+        f = self._analysis(name, run)
+        if space not in ("integrated", "pca"):
+            raise ServiceError("space: integrated or pca")
+        e = np.load(f / "embedding.npz")[space]
+        cells = pd.read_parquet(f / "cells.parquet")
+        if color.startswith("gene:"):
+            v, kind, label = self._analysis_expression(cells, color[5:]), "quantitative", f"{color[5:]} (log1p CP10k)"
+        elif color.startswith("state:"):
+            st = pd.read_csv(f / "states.csv")
+            if color[6:] not in st.columns:
+                raise ServiceError(f"no state {color[6:]!r} in this run", 404)
+            v, kind, label = np.where(st[color[6:]].to_numpy(), color[6:], "(other)"), "nominal", color[6:]
+        elif color.startswith("pseudotime:"):
+            tp = f / f"trajectory_{color[11:]}.parquet"
+            if not tp.exists():
+                raise ServiceError(f"no trajectory {color[11:]!r} in this run", 404)
+            t = pd.read_parquet(tp, columns=["dataset", "row", "pseudotime"])
+            v = cells[["dataset", "row"]].merge(t, on=["dataset", "row"], how="left")["pseudotime"].to_numpy(float)
+            kind, label = "quantitative", f"pseudotime ({color[11:]})"
+        elif color in cells.columns:
+            col = cells[color]
+            v = col.astype(object).where(col.notna(), "(none)").astype(str).to_numpy()
+            kind, label = "nominal", color
+        else:
+            raise ServiceError(f"cannot colour by {color!r}", 404)
+        rows, mode, _ = views.points_or_bins(e[:, 0], e[:, 1], v, kind, max_points, bins)
+        basis = "Harmony" if space == "integrated" else "PC"
+        sp = plotspec.embedding(rows, kind, label, basis, f"{name}: {label}" + ("" if mode == "points" else f" ({mode})"))
+        return jsonable({"analysis": name, "run": run, "space": space, "color": color, "kind": kind, "mode": mode,
+                         "cells": int(len(cells)), "rows": rows, "spec": sp})
+
+    @endpoint("GET", "/analyses/{name}/runs/{run}/trajectories/{trajectory}", "analyses")
+    def analysis_trajectory(self, name: str, run: str, trajectory: str, gene: str | None = None,
+                            bins: int = 10) -> dict:
+        """A trajectory of a run: per donor its mean pseudotime and cells (by cohort), per lineage its cells; with `gene`, the gene along pseudotime per cohort (the mean over donors per bin) and per donor and bin (log1p CP10k). Plot specifications for both."""
+        from ..gui import plotspec
+        f = self._analysis(name, run)
+        tp = f / f"trajectory_{trajectory}.parquet"
+        if not tp.exists():
+            raise ServiceError(f"no trajectory {trajectory!r} in run {run}", 404)
+        if not 2 <= int(bins) <= 50:
+            raise ServiceError("bins: 2 to 50")
+        info = json.loads((f / f"trajectory_{trajectory}.json").read_text(encoding="utf-8"))
+        t = pd.read_parquet(tp)
+        cells = pd.read_parquet(f / "cells.parquet", columns=["dataset", "row", "cohort"])
+        t = t.merge(cells, on=["dataset", "row"], how="left")
+        ok = t[t["pseudotime"].notna()]
+        donors = (ok.groupby(["donor", "cohort"]).agg(pseudotime=("pseudotime", "mean"), cells=("row", "size"))
+                  .reset_index())
+        lineages = ok.groupby("lineage").size().rename("cells").reset_index()
+        out = {"analysis": name, "run": run, "trajectory": trajectory, "method": info["method"],
+               "start": info["start"], "ends": info["ends"], "lineage_of_end": info.get("lineage_of_end"),
+               "donors": donors, "lineages": lineages,
+               "specs": {"progression": plotspec.progression(jsonable(donors), trajectory)}}
+        if gene:
+            ok = ok.assign(value=self._analysis_expression(ok[["dataset", "row"]].reset_index(drop=True), gene))
+            ok = ok[ok["value"].notna()]
+            ok["bin"] = np.minimum((ok["pseudotime"].clip(0, 1) * int(bins)).astype(int), int(bins) - 1)
+            per = (ok.groupby(["donor", "cohort", "bin"]).agg(value=("value", "mean"), cells=("row", "size"))
+                   .reset_index())
+            per["pseudotime"] = (per["bin"] + 0.5) / int(bins)
+            coh = per.groupby(["cohort", "bin", "pseudotime"]).agg(value=("value", "mean"),
+                                                                   donors=("donor", "nunique")).reset_index()
+            rows = [{**r, "kind": "donor"} for r in jsonable(per)] + [{**r, "kind": "cohort"} for r in jsonable(coh)]
+            out.update(gene=gene, along=per, cohorts=coh,
+                       specs={**out["specs"], "along": plotspec.along_pseudotime(rows, gene, trajectory)})
+        return jsonable(out)
+
     # ---- integration --------------------------------------------------------------------
 
     @endpoint("POST", "/integrations/check", "integration")

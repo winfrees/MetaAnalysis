@@ -13,6 +13,9 @@ donor level (E4.11, to come).
 
 ```bash
 pip install -e ".[unsupervised]"            # harmonypy, leidenalg, igraph
+# on Windows the extra leaves out harmonypy: version 2 has no Windows wheels and does not build with
+# MSVC. Install the pure-Python 0.0.10 by hand (pip install "harmonypy==0.0.10"); its corrections are
+# not the same numbers as version 2's, and the VV-UNS checks are run with version 2.
 # trajectories use vtea-core's Slingshot port (the one IBIF napari uses):
 pip install --no-deps "vtea-core @ git+https://github.com/winfrees/vtea-python#subdirectory=packages/vtea-core"
 ```
@@ -179,6 +182,24 @@ The experiment writes `along_pseudotime.csv` (unit × bin × gene).
 
 The run's `run.json` names the analysis run each outcome used (`analysis_runs`).
 
+## In the GUI (E4.12)
+
+The **Analyses** section opens a run and has three tabs:
+- **Embedding:** the first two integrated (Harmony) or PCA dimensions, coloured by cluster, a
+  resolution's clusters, label, donor, cohort, dataset, a state, a trajectory's pseudotime, or a
+  gene (log1p CP10k). Above 50,000 cells, the cells are binned.
+- **Clusters:**
+  - the quality summary;
+  - stability per resolution, where clicking a resolution recolours the embedding by its
+    clusters;
+  - markers per cluster;
+  - cluster sizes, with the clusters flagged as one donor's or dataset's.
+- **Lineages:** each donor's mean pseudotime by cohort, and a gene along pseudotime (one line per
+  cohort over one point per donor and bin). Clicking a donor opens it in the Atlas.
+
+The demo store (`metaatlas-vv demo`) includes S5 and an analysis run of it, `kidney-states`.
+Endpoints and plot specifications: `gui/web/analyses.md` (VV-UNS-11).
+
 ## Verification (tier S5)
 
 `vv.synth.trajectories.add` gives every donor an snRNA-seq dataset of 700 nuclei in the quick
@@ -200,10 +221,11 @@ suite (1,500 in full). It plants:
 | VV-UNS-03 | Clusters recover the planted populations (ARI ≈ 0.98), myofibroblasts included |
 | VV-UNS-04 | The artefact is one cluster, flagged as one donor's. The chosen resolution is stable across seeds and with donors left out |
 | VV-UNS-05 | PT pseudotime ρ ≈ 0.98 with the planted position, with branches about 99 % right past the branch point. Endothelial ρ ≈ 0.93 |
+| VV-UNS-11 | The Analyses views come through declared endpoints with contract cases and valid plot specifications. They show the run unchanged: positions, clusters, LRP2 against an independent log1p CP10k, and progression and cohort lines exactly |
 | VV-UNS-06 | Per-donor progression follows the planted donor positions, and the planted AKI and CKD shifts are detected. The donor-level test holds its level under permuted cohorts; a test pooling cells does not. Along pseudotime, the planted SPP1 × AKI interaction is found (q ≈ 0.002), 7.6 % of the other gene tests reach p < 0.05, and the slope test holds its level under permutation (4.8 %) |
 
 **Still to come:**
 - R fixtures (Harmony, Slingshot);
 - Xenium and imaging tiers;
 - Visium domains (E4.7);
-- the GUI (E4.12).
+- the GUI's remaining views: UMAP for display, the correspondence view and tissue maps of states.

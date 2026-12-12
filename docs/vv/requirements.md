@@ -99,6 +99,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-UNS-04 | Unsupervised | Artefact and unstable clusters are flagged | validation | A | E4 | G4 | checked |
 | VV-UNS-05 | Unsupervised | Trajectories recover pseudotime and branches | validation | A | E4 | G5 | checked |
 | VV-UNS-06 | Unsupervised | Cohort tests along trajectories are calibrated and powered | validation | A | E4 | G4 | checked |
+| VV-UNS-11 | Unsupervised | The Analyses views keep their web path | verification | B | E4 | G2 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
 | VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
 | VV-PERF-02 | Performance | Aggregation scales | verification | B | M8 | G4 | planned |
@@ -111,7 +112,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | Goal | Requirements |
 |---|---|
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
-| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-VIZ-10, VV-VIZ-12, VV-VIZ-06, VV-VIZ-07, VV-NBH-09, VV-UX-01 |
+| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-VIZ-10, VV-VIZ-12, VV-VIZ-06, VV-VIZ-07, VV-NBH-09, VV-UNS-11, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
 | G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-NBH-06, VV-UNS-04, VV-UNS-06, VV-PERF-02 |
 | G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-07, VV-NBH-12, VV-NBH-10, VV-NBH-14, VV-NBH-11, VV-UNS-02, VV-UNS-03, VV-UNS-05 |
@@ -1649,3 +1650,22 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - along pseudotime: the slope test holds its level under permutation
 
 *kind: validation; risk class A; gate E4; goals G4*
+
+## VV-UNS-11: The Analyses views keep their web path
+
+**Requirement.** The Analyses views (the embedding coloured by cluster, donor, batch, gene, state or pseudotime; cluster stability, markers and flags; each donor's progression and a gene along pseudotime per cohort) shall come through declared endpoints with contract cases, as valid plot specifications showing the run unchanged, with drill-down, and the endpoints listed in the web-readiness note (E4.12).
+
+**Feature.** service.LocalService (analyses, analysis_run, analysis_embedding, analysis_trajectory); gui.plotspec (stability, markers, progression, along_pseudotime); gui.viewmodels.AnalysesVM; gui.sections.AnalysesSection; gui/web/analyses.md
+
+**Method.** Test: the S5 analysis run of VV-UNS-01 to 05; the embedding as points against embedding.npz and cells.parquet, LRP2 against log1p CP10k computed from the expression store, progression against the trajectory table.
+
+**Acceptance criteria.**
+
+- the endpoints are declared and have contract cases (in-process against REST, run by VV-GUI-04)
+- the views show the run unchanged: embedding positions and clusters, a gene's log1p CP10k, each donor's mean pseudotime, cohort lines as the mean of their donors
+- every view is a valid plot specification (stability, markers, embeddings, progression, gene along pseudotime)
+- drill-down: a resolution recolours the embedding by its clusters, a cluster selects its markers, a donor point selects the donor
+- bad requests are refused with their status
+- the web-readiness note lists the endpoints
+
+*kind: verification; risk class B; gate E4; goals G2*

@@ -40,7 +40,8 @@ pseudobulk model) and parts of E2 (the Visium import and the embedding views), a
   - E4.13: tier S5, as snRNA-seq;
   - E4.15: states from labels, clusters and marker rules, as versioned records;
   - E4.11: the progression, cluster and along-pseudotime outcomes;
-  - VV-UNS-01 to 06 on snRNA-seq.
+  - E4.12, first views: the Analyses section (embedding, clusters and stability, lineages);
+  - VV-UNS-01 to 06 and 11 on snRNA-seq.
 - **Still to come:**
   - sketching and SLURM/GPU engines;
   - imaging feature spaces;

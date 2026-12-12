@@ -1092,6 +1092,24 @@ REQUIREMENTS += [
        "along pseudotime: the planted interaction is found", "along pseudotime: other genes rarely significant",
        "along pseudotime: the slope test holds its level under permutation"),
       "validation", "A", "E4", ("G4",), "uns06_cohorts", needs=("harmonypy", "leidenalg", "vtea_core")),
+    R("VV-UNS-11", "Unsupervised", "The Analyses views keep their web path",
+      "The Analyses views (the embedding coloured by cluster, donor, batch, gene, state or pseudotime; cluster "
+      "stability, markers and flags; each donor's progression and a gene along pseudotime per cohort) shall come "
+      "through declared endpoints with contract cases, as valid plot specifications showing the run unchanged, with "
+      "drill-down, and the endpoints listed in the web-readiness note (E4.12).",
+      "service.LocalService (analyses, analysis_run, analysis_embedding, analysis_trajectory); gui.plotspec "
+      "(stability, markers, progression, along_pseudotime); gui.viewmodels.AnalysesVM; gui.sections.AnalysesSection; "
+      "gui/web/analyses.md",
+      "Test: the S5 analysis run of VV-UNS-01 to 05; the embedding as points against embedding.npz and cells.parquet, "
+      "LRP2 against log1p CP10k computed from the expression store, progression against the trajectory table.",
+      ("the endpoints are declared and have contract cases (in-process against REST, run by VV-GUI-04)",
+       "the views show the run unchanged: embedding positions and clusters, a gene's log1p CP10k, each donor's mean "
+       "pseudotime, cohort lines as the mean of their donors",
+       "every view is a valid plot specification (stability, markers, embeddings, progression, gene along pseudotime)",
+       "drill-down: a resolution recolours the embedding by its clusters, a cluster selects its markers, a donor "
+       "point selects the donor",
+       "bad requests are refused with their status", "the web-readiness note lists the endpoints"),
+      "verification", "B", "E4", ("G2",), "uns11_views", needs=("harmonypy", "leidenalg", "vtea_core")),
 ]
 
 # Planned requirements of later milestones (VV_PLAN §3): listed for traceability.

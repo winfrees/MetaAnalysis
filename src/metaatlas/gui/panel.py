@@ -46,6 +46,9 @@ SECTIONS = (
             "and results; open it in IBIF napari"),
     Section("genes", "Genes", "Genes across datasets: dot plot and heat map of marker genes, and a gene per type and "
             "cohort with one point per donor and its pseudobulk test"),
+    Section("analyses", "Analyses", "Unsupervised analysis runs: the embedding by cluster, donor, batch, gene, state or "
+            "pseudotime; cluster stability, markers and flags; lineages with each donor's progression and genes "
+            "along pseudotime per cohort"),
     Section("pipelines", "Pipelines", "The pipeline registry: versions, specs and input contracts, differences "
             "between versions; import from IBIF napari or vtea-core"),
     Section("designer", "Experiment designer", "Design a comparison experiment step by step, see the plan (datasets, "

@@ -5,6 +5,8 @@ One note per GUI section: its REST endpoints (all in `/openapi.json` of `metaatl
 - [atlas](atlas.md)
 - [cohorts](cohorts.md)
 - [datasets](datasets.md)
+- [genes](genes.md)
+- [analyses](analyses.md)
 - [pipelines](pipelines.md)
 - [designer](designer.md)
 - [runs](runs.md)

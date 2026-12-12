@@ -388,3 +388,53 @@ def histogram(d: dict) -> dict:
                     {"mark": {"type": "bar"}, "encoding": {"x": q("mid", d["metric"]), "y": q("cells", "cells")}},
                     {"data": {"values": [{"v": d["low"]}, {"v": d["high"]}]}, "mark": {"type": "rule", "strokeDash": [4, 4]},
                      "encoding": {"x": q("v")}}])
+
+
+# ---- unsupervised analyses (E4.12) ----------------------------------------------------------
+
+
+def stability(rows, title="Cluster stability") -> dict:
+    """ARI per resolution, across Leiden seeds and with donors left out (one line and points per
+    kind); a point selects its resolution."""
+    rows = rows_of(rows)
+    enc = {"x": q("resolution", "resolution"), "y": q("ari", "ARI", scale={"domain": [0, 1]}),
+           "color": n("kind", "stability", scale={"range": GROUP_COLORS})}
+    return spec(rows, title, select={"field": "resolution", "kind": "resolution"},
+                layer=[{"mark": {"type": "line"}, "encoding": enc},
+                       {"mark": {"type": "point", "filled": True},
+                        "encoding": {**enc, "tooltip": [q("resolution"), n("kind"), q("ari"), q("clusters")]}}])
+
+
+def markers(rows, title="Cluster markers") -> dict:
+    """Clusters × marker genes, coloured by log2 fold change; a cell selects its cluster."""
+    return spec(rows, title, select={"field": "cluster", "kind": "cluster"}, mark={"type": "rect"},
+                encoding={"x": n("gene", "gene"), "y": n("cluster", "cluster"),
+                          "color": q("log2_fold", "log2 fold", scale={"scheme": "redblue", "reverse": True,
+                                                                     "domainMid": 0}),
+                          "tooltip": [n("cluster"), n("gene"), q("log2_fold"), q("fraction_in")]})
+
+
+def progression(rows, trajectory="", title=None) -> dict:
+    """One point per donor: its mean pseudotime, by cohort (the donor, not the cell, is the unit);
+    a point selects its donor."""
+    return spec(rows, title or f"Mean pseudotime per donor ({trajectory})", select={"field": "donor", "kind": "donor"},
+                mark={"type": "point", "filled": True},
+                encoding={"x": n("cohort", "cohort"), "y": q("pseudotime", "mean pseudotime"),
+                          "color": n("cohort", "cohort", scale={"range": GROUP_COLORS}),
+                          "tooltip": [n("donor"), n("cohort"), q("pseudotime"), q("cells")]})
+
+
+def along_pseudotime(rows, gene, trajectory="", title=None) -> dict:
+    """A gene along pseudotime: one line per cohort (the mean of its donors per bin) over one
+    point per donor and bin; a point selects its donor."""
+    rows = rows_of(rows)
+    donors = [r for r in rows if r.get("kind") == "donor"]
+    means = [r for r in rows if r.get("kind") == "cohort"]
+    color = n("cohort", "cohort", scale={"range": GROUP_COLORS})
+    return spec(donors, title or f"{gene} along pseudotime ({trajectory})", select={"field": "donor", "kind": "donor"},
+                layer=[{"mark": {"type": "point", "opacity": 0.35},
+                        "encoding": {"x": q("pseudotime", "pseudotime (bin centre)"),
+                                     "y": q("value", f"{gene}, mean log1p CP10k"), "color": color,
+                                     "tooltip": [n("donor"), n("cohort"), q("pseudotime"), q("value"), q("cells")]}},
+                       {"data": {"values": means}, "mark": {"type": "line", "strokeWidth": 2},
+                        "encoding": {"x": q("pseudotime"), "y": q("value"), "color": color}}])

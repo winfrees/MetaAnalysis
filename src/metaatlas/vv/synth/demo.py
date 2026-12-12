@@ -1,7 +1,8 @@
-"""A demo store: the synthetic atlas with tiers S3 (snRNA-seq), the niche tier, S3b (Visium) and S4
-(Xenium), imported, frozen, ingested, with one experiment run (with statistics), one integration
-run, and one niche integration (2D imaging and Visium spots, with the bias correction). For
-trying the GUI, its tests and the manual's screenshots.
+"""A demo store: the synthetic atlas with tiers S3 (snRNA-seq), the niche tier, S3b (Visium), S4
+(Xenium) and S5 (cell states and lineages), imported, frozen, ingested, with one experiment run
+(with statistics), one integration run, one niche integration (2D imaging and Visium spots, with
+the bias correction) and one unsupervised analysis run of S5 (clusters, states, two
+trajectories). For trying the GUI, its tests and the manual's screenshots.
 
     metaatlas-vv demo demo/            # then: metaatlas gui demo/store
 """
@@ -46,6 +47,14 @@ NICHE_INTEGRATION = {
     "niches": {"definition": "kidney-niches", "spots": {"cells": 8}, "correction": "if2d"},
 }
 
+# the unsupervised analysis of S5 (E4), light on stability so the demo builds quickly
+ANALYSIS = {
+    "name": "kidney-states", "release": "r1", "description": "Demo: clusters, cell states and two lineages of S5",
+    "select": {"cohorts": ["REF", "AKI", "CKD"], "modality": ["snrnaseq"]},
+    "features": {"hvg": 500}, "integrate": {"method": "harmony", "batch": ["site"]},
+    "cluster": {"resolution": [0.1, 0.4], "stability": {"seeds": 1, "repeats": 1}}, "seed": 0,
+}
+
 
 def build(folder, spec=None) -> dict:
     """Write `folder/truth` and `folder/store`; returns the experiment and integration records."""
@@ -64,6 +73,8 @@ def build(folder, spec=None) -> dict:
     niches.add(truth)
     visium.add(truth)                  # after the niche tier: the same donors' niche proportions
     xenium.add(truth)
+    from . import trajectories
+    s5 = trajectories.add(truth)
     store.mkdir(parents=True)
     shutil.copy(truth / "rrid_cache.tsv", store / "rrid_cache.tsv")
     with Catalog.open(store) as cat:
@@ -83,8 +94,18 @@ def build(folder, spec=None) -> dict:
         run = ex.run(ex.plan(ExperimentSpec(**EXPERIMENT)))
         integ = Integrations(cat).run(IntegrationSpec(**INTEGRATION))
         niche_run = _niche_integration(cat)
+        analysis = _analysis(cat, s5)
     return {"store": str(store), "experiment": run["run_id"], "integration": integ["run_id"],
-            "niche_integration": niche_run["run_id"]}
+            "niche_integration": niche_run["run_id"], "analysis": analysis["run_id"]}
+
+
+def _analysis(cat, s5) -> dict:
+    """The unsupervised analysis of S5's datasets: its states and trajectories (E4)."""
+    from ...unsupervised import Analyses, AnalysisSpec
+    from . import trajectories as T
+    spec = {**ANALYSIS, "select": {**ANALYSIS["select"], "datasets": s5["datasets"]},
+            "states": T.ANALYSIS_STATES, "trajectories": T.ANALYSIS_TRAJECTORIES}
+    return Analyses(cat).run(AnalysisSpec.model_validate(spec))
 
 
 def _niche_integration(cat) -> dict:

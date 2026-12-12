@@ -68,6 +68,23 @@ NAMED = {"injury": ["HAVCR1", "VCAM1", "LCN2"], "healthy": ["LRP2", "CUBN", "SLC
          "repair": ["PROM1", "SOX9"], "failed": ["CCL2", "TNC"], "ec_active": ["SELE", "ICAM1"],
          "ec_rest": ["PLVAP"]}
 
+# States and trajectories an analysis of S5 uses (marker-rule states within the type labels); the
+# V&V checks (VV-UNS-*) and the demo store's analysis share them.
+ANALYSIS_STATES = {
+    "PT": {"labels": ["PT"]},
+    "PT healthy": {"rule": "LRP2 > 3.6", "within": "PT"},
+    "PT repaired": {"rule": "PROM1 > 2.6", "within": "PT"},
+    "PT failed": {"rule": "CCL2 > 3.3", "within": "PT"},
+    "EC": {"labels": ["Endothelial"]},
+    "EC resting": {"rule": "PLVAP > 3.3", "within": "EC"},
+    "EC activated": {"rule": "SELE > 3.9", "within": "EC"},
+}
+ANALYSIS_TRAJECTORIES = [
+    {"name": "pt", "scope": "PT", "start": "PT healthy", "ends": ["PT repaired", "PT failed"]},
+    # one unbranched lineage: diffusion pseudotime (Slingshot adds a lineage per leaf of its tree)
+    {"name": "ec", "scope": "EC", "start": "EC resting", "ends": ["EC activated"], "method": "dpt"},
+]
+
 
 def genes() -> dict[str, list[str]]:
     """The gene sets, in order: markers per type, the programmes, the artefact, background."""
