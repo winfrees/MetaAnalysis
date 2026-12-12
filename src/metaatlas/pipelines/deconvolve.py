@@ -206,7 +206,13 @@ class DeconvolutionAdapter:
         old = st.meta(dataset, f"{method}@{s['reference']}")
         if old and old.get("step_key") == step_key:
             return old
+        from ..references import ReferenceRegistry
+        try:
+            states = (ReferenceRegistry.of(catalog).get(s["reference"]).get("states") or {}).get("columns") or {}
+        except Exception:       # an external reference not in the registry: no states
+            states = {}
         return st.import_table(catalog, dataset, Path(folder) / "result.csv", method, s["reference"],
+                               mapping={k: v["type"] for k, v in states.items()} or None,
                                replace=True, origin=f"pipeline {spec.ref}",
                                extra={"pipeline": spec.ref, "pipeline_hash": spec.hash(), "step_key": step_key,
                                       "method_settings": s.get("settings", {}), "algorithm": s["method"]})

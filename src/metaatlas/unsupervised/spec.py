@@ -142,6 +142,20 @@ class Trajectory(BaseModel):
     clusters: int = Field(8, ge=2, le=50)     # k-means clusters in that space, the nodes of the lineage tree
 
 
+class Gradient(BaseModel):
+    """A spatial gradient between two domains (by number, as a run of the same spec numbers them:
+    by size, 0 the largest)."""
+    model_config = ConfigDict(extra="forbid")
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+    name: str | None = Field(None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$", max_length=64)
+    steps: int = Field(2, ge=0, le=20)        # neighbour averages after the projection
+
+    @property
+    def label(self) -> str:
+        return self.name or f"{self.start}-{self.end}"
+
+
 class Domains(BaseModel):
     """Spatial domains (E4.7, `domains.py`): a mixture of `n` domains over the first `dims`
     dimensions of the integrated embedding, with a Potts prior of strength `smoothing` (0 = off)
@@ -153,6 +167,18 @@ class Domains(BaseModel):
     radius_um: float = Field(150.0, gt=0)
     iterations: int = Field(200, ge=1, le=10000)
     depth: Literal["regress", "none"] = "regress"     # regress log total counts out of the embedding first
+    gradients: list[Gradient] = []
+
+    @model_validator(mode="after")
+    def _gradients(self):
+        seen = set()
+        for g in self.gradients:
+            if g.start >= self.n or g.end >= self.n or g.start == g.end:
+                raise ValueError(f"gradient {g.label}: start and end are two different domains below n = {self.n}")
+            if g.label in seen:
+                raise ValueError(f"gradient {g.label!r} twice")
+            seen.add(g.label)
+        return self
 
 
 class AnalysisSpec(BaseModel):

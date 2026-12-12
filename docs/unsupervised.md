@@ -217,7 +217,45 @@ spots per domain: the sum of its spots' probabilities, so an uncertain spot coun
 domain by its probability. These are compared with the composition models like cluster counts.
 Rows are named `domain k`, and the counts are not whole numbers (noted).
 
-**Still to come (E4.7b):** spatial gradients along a domain, and spot state fractions.
+## Spatial gradients and states in spots (E4.7b)
+
+**Gradients.** Name a gradient between two domains, by their numbers in a run of the same spec
+(domains are numbered by size, and a rerun with the same spec and seed numbers them the same):
+
+```yaml
+domains:
+  n: 4
+  gradients:
+    - {start: 0, end: 3, name: injury}    # e.g. cortex → the injured region
+```
+
+Each spot is placed on the axis from the start domain's mean to the end domain's mean, in the
+same depth-corrected space the domains use: 0 at the start's mean, 1 at the end's. The value is
+then averaged with its neighbours' mean `steps` times (default 2), half its own value and half
+theirs. `domains.parquet` gains `gradient:<name>`, and `domains.json` records each gradient's
+domains, steps and the distance between the means. Values outside 0–1 are kept.
+
+It is a **gradient of mixtures**: how far a spot's transcriptome has moved from one region
+towards another. It is not a trajectory of cells. On S5, the cortex → injury gradient follows
+the planted mean PT pseudotime of each spot's cells with r = 0.85, and r = 0.84 on the
+low-depth spots. Diffusion pseudotime over the spots did much worse (ρ 0.31), because spot
+noise dominates its graph.
+
+**States in spots.** A cell-resolved trajectory reaches Visium through the deconvolution
+reference (docs/deconvolution.md, "Trajectory states"). The reference's `states` block splits
+one type, such as PT, into pseudotime bins, and splits each bin past the branch by lineage.
+Deconvolution then estimates each spot's fraction of each state, and
+`deconvolution.spot_states` gives, per spot:
+- the type's share;
+- each state's share of the type;
+- the spot's **mean pseudotime**.
+
+On S5, with PT in 4 bins split past 0.5:
+- spot mean pseudotime against the planted one: r = 0.89;
+- the failed lineage's share of PT over 150 µm neighbourhoods: r = 0.90 (single spots: 0.65);
+- the repaired lineage, in only 67 spots: r = 0.63 over neighbourhoods.
+
+Read states over neighbourhoods or regions: a spot holds about three PT cells.
 
 ## Cell states
 
@@ -361,12 +399,11 @@ is noisy.
 | VV-UNS-03 | Clusters recover the planted populations, myofibroblasts included: snRNA-seq ARI 1.00. Xenium ARI: 5K 1.00, v1 0.98, both panels on shared genes 0.98. 3D cytometry ARI: Leiden 1.00, k-means on the identity markers 1.00. SOX9 is left out and listed |
 | VV-UNS-04 | The artefact is one cluster, flagged as one donor's. The chosen resolution is stable across seeds and with donors left out |
 | VV-UNS-05 | snRNA-seq: PT pseudotime ρ 0.98 with the planted position, branches 99.6 % right past the branch point, endothelial ρ 0.92. Xenium: PT ρ 0.91, branches 94 %, endothelial ρ 0.83. 3D cytometry: PT ρ 0.96, branches 99 %, endothelial ρ 0.91. The limit is 0.8 for Xenium and imaging |
-| VV-UNS-08 | Domains on S5's Visium sections: ARI 0.78 against the planted regions (91 % of spots right), each region its own domain, the same as the fit started from the truth. Smoothing raises ARI from 0.53 to 0.78 (noisy spots: 0.59 to 0.71); smoothing 0 is the plain mixture. Expected calibration error 0.055; 98 % of confident spots inside regions are right. Per-donor shares follow the planted ones (r 0.93–0.94). The experiment's counts are the probabilities' sums, and the injured domain's AKI excess is found (propeller q 5 × 10⁻⁵) |
+| VV-UNS-08 | Domains on S5's Visium sections: ARI 0.78 against the planted regions (91 % of spots right), each region its own domain, the same as the fit started from the truth. Smoothing raises ARI from 0.53 to 0.78 (noisy spots: 0.59 to 0.71); smoothing 0 is the plain mixture. Expected calibration error 0.055; 98 % of confident spots inside regions are right. Per-donor shares follow the planted ones (r 0.93–0.94). The experiment's counts are the probabilities' sums, and the injured domain's AKI excess is found (propeller q 5 × 10⁻⁵). The cortex → injury gradient follows the spots' planted PT pseudotime (r 0.85; noisy spots 0.84). Against a reference with PT's trajectory states, each spot's mean pseudotime follows the planted one (r 0.89), and the failed lineage's share over neighbourhoods follows it too (r 0.90) |
 | VV-UNS-11 | The Analyses views come through declared endpoints with contract cases and valid plot specifications. They show the run unchanged: positions, clusters, LRP2 against an independent log1p CP10k, and progression and cohort lines exactly |
 | VV-UNS-06 | Per-donor progression follows the planted donor positions, and the planted AKI and CKD shifts are detected. The donor-level test holds its level under permuted cohorts; a test pooling cells does not. Along pseudotime, the planted SPP1 × AKI interaction is found (q ≈ 0.002), 7.6 % of the other gene tests reach p < 0.05, and the slope test holds its level under permutation (4.8 %) |
 
 **Still to come:**
 - R fixtures (Harmony, Slingshot);
-- spatial gradients and spot state fractions (E4.7b);
 - `along_pseudotime` with imaging intensities;
-- the GUI's remaining views: UMAP for display, the correspondence view and tissue maps of states.
+- the GUI's remaining views: UMAP for display, the correspondence view and tissue maps of domains, gradients and states.

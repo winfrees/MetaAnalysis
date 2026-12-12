@@ -4,7 +4,8 @@ One catalogue holds S5's snRNA-seq datasets (with planted site and dataset batch
 control catalogue holds the same nuclei without them (`trajectories.add(batch=False)`). The
 main analysis clusters every nucleus and fits two trajectories between states written as
 marker rules (PT: healthy → repaired / failed; endothelium: resting → activated). VV-UNS-08
-analyses S5's Visium sections for spatial domains in a catalogue of their own.
+analyses S5's Visium sections for spatial domains and gradients in a catalogue of their own,
+with S5's snRNA-seq as the deconvolution reference whose PT is split into trajectory states.
 """
 from __future__ import annotations
 
@@ -689,10 +690,49 @@ def visium(ctx: Context):
     if "e4v" in ctx.memo:
         return ctx.memo["e4v"]
     from ...unsupervised import Analyses
-    folder, cat, summary = _catalog(ctx, "e4v", technologies=("visium",), ingest="visium")
+    folder, cat, summary = _catalog(ctx, "e4v", technologies=("snrnaseq", "visium"))
     run = Analyses(cat).run(domain_spec(summary))
     ctx.memo["e4v"] = (folder, cat, summary, run)
     return ctx.memo["e4v"]
+
+
+STATE_BINS, STATE_BRANCH = 4, 0.5
+
+
+def state_reference(cat, summary, analysis="vv-s5", bins=STATE_BINS):
+    """A reference of S5's snRNA-seq with PT split by the analysis' PT trajectory (E4.7b)."""
+    from ...references import ReferenceRegistry, ReferenceSpec
+    from ..synth.omics import HIERARCHY, MAPPINGS
+    have = {(m["source"], m["label"]) for m in MAPPINGS}
+    maps = list(MAPPINGS) + [{"source": "anndata:cell_type", "label": x, "to": x} for x in T.TYPES
+                             if ("anndata:cell_type", x) not in have]
+    spec = ReferenceSpec(name="vv-s5-states", release="r1", select={"modality": ["snrnaseq"],
+                                                                    "datasets": summary["datasets"]},
+                         hierarchy={"nodes": HIERARCHY, "mappings": maps},
+                         states={"analysis": analysis, "trajectory": "pt", "type": "PT", "bins": bins,
+                                 "branch": STATE_BRANCH})
+    return ReferenceRegistry.of(cat).build(cat, spec)
+
+
+def visium_states(ctx: Context):
+    """The snRNA-seq analysis (with the PT trajectory), the reference with its states, and every
+    Visium section deconvolved against it with the built-in nnls through the engine."""
+    if "e4vs" in ctx.memo:
+        return ctx.memo["e4vs"]
+    from ...engine import Engine
+    from ...pipelines.spec import PipelineSpec
+    from ...unsupervised import Analyses
+    folder, cat, summary, run = visium(ctx)
+    rna = Analyses(cat).run(spec(summary))
+    rec = state_reference(cat, summary)
+    ps = PipelineSpec.model_validate({"metaatlas_pipeline_version": 1, "name": "vv-s5-states", "version": 1,
+                                      "adapter": "deconvolution", "requires": {"modality": ["visium"]},
+                                      "steps": [{"method": "nnls", "reference": rec["ref"]}]})
+    cat.register_pipeline(ps)
+    eng = Engine(cat)
+    out = eng.run(eng.plan(ps.ref))
+    ctx.memo["e4vs"] = (rna, rec, out)
+    return ctx.memo["e4vs"]
 
 
 def _expected_calibration(p_max, correct, bins=10) -> float:
@@ -822,7 +862,94 @@ def uns08_domains(ctx: Context) -> Result:
     res.metrics.update({"ari": a, "oracle_ari": ao, "ari_no_smoothing": a_0, "noisy_ari": an_s,
                         "noisy_ari_no_smoothing": an_0, "ece": ece, "interior_accuracy": acc_in,
                         "share_r": rows, "converged": run["domains"]["converged"]})
+    _gradients_and_states(ctx, res, folder, cat, summary, run, t, mp, dm)
     return res
+
+
+def _gradients_and_states(ctx, res, folder, cat, summary, run, t, mp, dm):
+    """E4.7b: the gradient from cortex to the injured region, and the PT trajectory states in the
+    spots, against the planted PT pseudotime of each spot's cells (mean s)."""
+    from pathlib import Path
+
+    from ...deconvolution import DeconvolutionStore, spot_states
+    from ...unsupervised import Analyses
+    from ...unsupervised import domains as D
+    lim = ctx.limits
+    inv = {v: int(k) for k, v in mp.items()}
+    # the gradient, through the spec: a rerun of the same spec with the gradient named
+    g_spec = domain_spec(summary, domains={"n": dm.n, "gradients": [{"start": inv["cortex"], "end": inv["injury"],
+                                                                     "name": "injury"}]})
+    g_run = Analyses(cat).run(g_spec)
+    gd = pd.read_parquet(Path(g_run["folder"]) / "domains.parquet")
+    dom0 = pd.read_parquet(Path(run["folder"]) / "domains.parquet")
+    same = bool((gd["domain"].to_numpy() == dom0["domain"].to_numpy()).all()
+                and np.allclose(gd["p_max"].to_numpy(), dom0["p_max"].to_numpy(), atol=1e-12))
+    g = gd[["dataset", "row", "gradient:injury"]].merge(t[["dataset", "row", "truth", "mean_s", "injury_distance",
+                                                           "noisy"]], on=["dataset", "row"])
+    sel = g["truth"].isin(["cortex", "injury"]).to_numpy() & np.isfinite(g["mean_s"].to_numpy())
+    x, y = g["gradient:injury"].to_numpy()[sel], g["mean_s"].to_numpy()[sel]
+    r_g = float(np.corrcoef(x, y)[0, 1])
+    nz = g["noisy"].to_numpy()[sel] == 1
+    r_gn = float(np.corrcoef(x[nz], y[nz])[0, 1])
+    from scipy.stats import spearmanr
+    rho_d = float(spearmanr(x, -g["injury_distance"].to_numpy()[sel])[0])
+    inner = g[sel & (g["truth"] == "cortex").to_numpy()]["gradient:injury"].median()
+    core = g[sel & (g["truth"] == "injury").to_numpy()]["gradient:injury"].median()
+    res.add(f"the gradient from cortex to the injured region follows the planted PT pseudotime of the spots' cells "
+            f"(Pearson ≥ {lim['uns08_gradient']} over cortex and injured spots with PT, and on the noisy ones); the "
+            "domains are unchanged by asking for it",
+            r_g >= lim["uns08_gradient"] and r_gn >= lim["uns08_gradient"] and same,
+            f"r {r_g:.3f} over {sel.sum()} spots ({nz.sum()} noisy: r {r_gn:.3f}); Spearman with closeness to the "
+            f"injured region's centre {rho_d:.3f}; median gradient cortex {inner:.2f}, injury {core:.2f}; domains "
+            f"unchanged: {same}")
+    # states in spots
+    rna, rec, out = visium_states(ctx)
+    split = rec["states"]
+    st = DeconvolutionStore.of(cat)
+    key = f"nnls@{rec['ref']}"
+    parts, mapped = [], True
+    for d in summary["visium"]["datasets"]:
+        meta = st.meta(d, key)
+        mapped &= bool(meta) and all(meta["mapping"].get(c) == "PT" for c in split["columns"])
+        tr = pd.read_csv(folder / "truth" / "s5" / f"{d}.spots.csv")
+        parts.append(spot_states(st, d, key, rec).merge(tr, on="barcode").assign(dataset=d))
+    m = pd.concat(parts, ignore_index=True)
+    m = m[m["cells"] > 0].reset_index(drop=True)
+    ok = np.isfinite(m["pseudotime"].to_numpy()) & np.isfinite(m["mean_s"].to_numpy())
+    r_pt = float(np.corrcoef(m["pseudotime"][ok], m["mean_s"][ok])[0, 1])
+    r_share = float(np.corrcoef(m["PT"], m["n:PT"] / m["cells"])[0, 1])
+    res.add(f"each spot's mean PT pseudotime, from its trajectory states' fractions, follows the planted mean of its "
+            f"PT cells (Pearson ≥ {lim['uns08_pseudotime']}); PT's share sums its states; each state maps to PT",
+            r_pt >= lim["uns08_pseudotime"] and mapped,
+            f"r {r_pt:.3f} over {ok.sum()} spots with PT; PT share r {r_share:.3f}; states "
+            + ", ".join(f"{k}: {v['cells']} cells, pseudotime {v['pseudotime']:.2f}" for k, v in split["columns"].items())
+            + (f"; merged {split['merges']}" if split["merges"] else ""))
+    import scipy.sparse as sp
+    W = D.section_weights(m[["x_um", "y_um"]].to_numpy(float), m["dataset"].to_numpy(), dm.radius_um) \
+        + sp.identity(len(m), format="csr")
+    pt_cells = m["PT"].to_numpy() * m["cells"].to_numpy(float)
+    rows = []
+    for end in ("PT failed", "PT repaired"):
+        est = sum(m[c].fillna(0).to_numpy() for c, v in split["columns"].items() if v["lineage"] == end) * pt_cells
+        tru = m[f"n:{end}"].to_numpy(float)
+        n_pt = W @ m["n:PT"].to_numpy(float)
+        k = n_pt >= 3
+        rows.append({"lineage": end, "spots_with": int((tru > 0).sum()),
+                     "neighbourhood_r": float(np.corrcoef((W @ est)[k] / (W @ pt_cells)[k], (W @ tru)[k] / n_pt[k])[0, 1]),
+                     "spot_r": float(np.corrcoef(est / np.maximum(pt_cells, 1e-9), tru / np.maximum(m["n:PT"], 1))[0, 1])})
+    lt = pd.DataFrame(rows)
+    res.tables["uns08_lineages"] = lt
+    fail = lt.set_index("lineage").loc["PT failed"]
+    res.add(f"the failed-repair lineage's share of PT, over each spot's neighbourhood ({dm.radius_um:g} µm), follows "
+            f"the planted share (Pearson ≥ {lim['uns08_lineage']})", fail["neighbourhood_r"] >= lim["uns08_lineage"],
+            "; ".join(f"{r.lineage}: neighbourhoods r {r.neighbourhood_r:.3f}, single spots r {r.spot_r:.3f} "
+                      f"({r.spots_with} spots hold one)" for r in lt.itertuples()))
+    res.notes.append("States in spots are read best over neighbourhoods: a spot holds about three PT cells, so a "
+                     "state's share in one spot is a small count. The repaired lineage is rare in S5's sections "
+                     "(see the table) and is reported, not required.")
+    res.metrics.update({"gradient_r": r_g, "gradient_noisy_r": r_gn, "gradient_distance_rho": rho_d,
+                        "spot_pseudotime_r": r_pt, "pt_share_r": r_share, "lineages": rows,
+                        "reference": rec["ref"], "rna_run": rna["run_id"]})
 
 
 CHECKS = {"uns08_domains": uns08_domains, "uns11_views": uns11_views, "uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,

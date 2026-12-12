@@ -75,6 +75,9 @@ LIMITS = {
     "uns08_ece": 0.10,           # expected calibration error of the most likely domain's probability
     "uns08_interior": 0.95,      # spots inside a region given ≥ 95 %: share right
     "uns08_share_r": 0.80,       # per-donor share of the injured and fibrotic regions against the planted shares
+    "uns08_gradient": 0.80,      # cortex → injury gradient against the spots' planted mean PT pseudotime
+    "uns08_pseudotime": 0.80,    # a spot's mean PT pseudotime from its state fractions, against the planted
+    "uns08_lineage": 0.80,       # the failed lineage's share of PT over neighbourhoods, against the planted
     "uns06_donor_rho": 0.90,     # per-donor mean pseudotime against the planted donor positions
     "uns06_share_rho": 0.70,     # per-donor share of failed repair against the planted share (few cells past the branch)
     "uns06_reps": 1000,          # cohort permutations for the calibration
@@ -1107,23 +1110,31 @@ REQUIREMENTS += [
        "along pseudotime: the planted interaction is found", "along pseudotime: other genes rarely significant",
        "along pseudotime: the slope test holds its level under permutation"),
       "validation", "A", "E4", ("G4",), "uns06_cohorts", needs=("harmonypy", "leidenalg", "vtea_core")),
-    R("VV-UNS-08", "Unsupervised", "Spatial domains are recovered, calibrated and compared by donor",
+    R("VV-UNS-08", "Unsupervised", "Spatial domains, gradients and spot states are recovered",
       "Visium spots shall be given spatial domains as probabilities, from a mixture over the spots' transcriptomes "
       "with a prior that neighbours share a domain (smoothing, which can be turned off); each donor's expected "
-      "spots per domain shall be a cohort comparison's outcome (E4.7). Spatial gradients and spot state fractions "
-      "follow.",
+      "spots per domain shall be a cohort comparison's outcome; a spatial gradient between two domains shall place "
+      "each spot between them; and a deconvolution reference shall carry a single-cell trajectory's states, so each "
+      "spot gets its states' fractions and mean pseudotime (E4.7).",
       "unsupervised.domains (fit: diagonal Gaussians with a depth term, mean-field Potts prior; regress_depth; "
-      "section_weights; calibration); unsupervised.run (_domains, domains.parquet); experiments.spec (clusters, "
-      "of: domains); experiments.aggregate (expected spots per domain)",
+      "section_weights; gradient; calibration); unsupervised.run (_domains, domains.parquet); experiments.spec "
+      "(clusters, of: domains); experiments.aggregate (expected spots per domain); references (states: a "
+      "trajectory's pseudotime bins and lineages); pipelines.deconvolve (states mapped to their type); "
+      "deconvolution.spot_states",
       "Test: S5's Visium sections (one per donor): cortex, glomeruli, an injured region growing with the donor's "
       "injury and a fibrotic band growing with the donor's failed repair, about 7 cells per spot, 15 % of spots at "
-      "a tenth of the depth; an experiment over them (AKI and CKD against REF).",
+      "a tenth of the depth; PT's pseudotime falls from the injured region's centre; an experiment over them (AKI "
+      "and CKD against REF); S5's snRNA-seq analysed with its PT trajectory and built into a reference with PT "
+      "split into 4 pseudotime bins and, past 0.5, by lineage; every section deconvolved against it (nnls).",
       ("ARI ≥ 0.75 of the most likely domain, each region its own domain",
        "the fit reaches the optimum the same model finds from the planted regions",
        "smoothing raises the noisy spots' ARI; smoothing 0 is the plain mixture",
        "expected calibration error ≤ 0.10; confident spots inside regions ≥ 95 % right",
        "per-donor injured and fibrotic shares follow the planted shares (r ≥ 0.8)",
-       "the experiment's counts are each donor's sums of probabilities, with the run recorded"),
+       "the experiment's counts are each donor's sums of probabilities, with the run recorded",
+       "the cortex → injury gradient follows the spots' planted mean PT pseudotime (r ≥ 0.8, also on noisy spots)",
+       "each spot's mean PT pseudotime from its state fractions follows the planted one (r ≥ 0.8)",
+       "the failed lineage's share of PT over neighbourhoods follows the planted share (r ≥ 0.8)"),
       "validation", "A", "E4", ("G4", "G5"), "uns08_domains", needs=("leidenalg",)),
     R("VV-UNS-11", "Unsupervised", "The Analyses views keep their web path",
       "The Analyses views (the embedding coloured by cluster, donor, batch, gene, state or pseudotime; cluster "

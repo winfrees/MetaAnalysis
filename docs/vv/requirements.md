@@ -99,7 +99,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-UNS-04 | Unsupervised | Artefact and unstable clusters are flagged | validation | A | E4 | G4 | checked |
 | VV-UNS-05 | Unsupervised | Trajectories recover pseudotime and branches | validation | A | E4 | G5 | checked |
 | VV-UNS-06 | Unsupervised | Cohort tests along trajectories are calibrated and powered | validation | A | E4 | G4 | checked |
-| VV-UNS-08 | Unsupervised | Spatial domains are recovered, calibrated and compared by donor | validation | A | E4 | G4, G5 | checked |
+| VV-UNS-08 | Unsupervised | Spatial domains, gradients and spot states are recovered | validation | A | E4 | G4, G5 | checked |
 | VV-UNS-11 | Unsupervised | The Analyses views keep their web path | verification | B | E4 | G2 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
 | VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
@@ -1655,13 +1655,13 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 *kind: validation; risk class A; gate E4; goals G4*
 
-## VV-UNS-08: Spatial domains are recovered, calibrated and compared by donor
+## VV-UNS-08: Spatial domains, gradients and spot states are recovered
 
-**Requirement.** Visium spots shall be given spatial domains as probabilities, from a mixture over the spots' transcriptomes with a prior that neighbours share a domain (smoothing, which can be turned off); each donor's expected spots per domain shall be a cohort comparison's outcome (E4.7). Spatial gradients and spot state fractions follow.
+**Requirement.** Visium spots shall be given spatial domains as probabilities, from a mixture over the spots' transcriptomes with a prior that neighbours share a domain (smoothing, which can be turned off); each donor's expected spots per domain shall be a cohort comparison's outcome; a spatial gradient between two domains shall place each spot between them; and a deconvolution reference shall carry a single-cell trajectory's states, so each spot gets its states' fractions and mean pseudotime (E4.7).
 
-**Feature.** unsupervised.domains (fit: diagonal Gaussians with a depth term, mean-field Potts prior; regress_depth; section_weights; calibration); unsupervised.run (_domains, domains.parquet); experiments.spec (clusters, of: domains); experiments.aggregate (expected spots per domain)
+**Feature.** unsupervised.domains (fit: diagonal Gaussians with a depth term, mean-field Potts prior; regress_depth; section_weights; gradient; calibration); unsupervised.run (_domains, domains.parquet); experiments.spec (clusters, of: domains); experiments.aggregate (expected spots per domain); references (states: a trajectory's pseudotime bins and lineages); pipelines.deconvolve (states mapped to their type); deconvolution.spot_states
 
-**Method.** Test: S5's Visium sections (one per donor): cortex, glomeruli, an injured region growing with the donor's injury and a fibrotic band growing with the donor's failed repair, about 7 cells per spot, 15 % of spots at a tenth of the depth; an experiment over them (AKI and CKD against REF).
+**Method.** Test: S5's Visium sections (one per donor): cortex, glomeruli, an injured region growing with the donor's injury and a fibrotic band growing with the donor's failed repair, about 7 cells per spot, 15 % of spots at a tenth of the depth; PT's pseudotime falls from the injured region's centre; an experiment over them (AKI and CKD against REF); S5's snRNA-seq analysed with its PT trajectory and built into a reference with PT split into 4 pseudotime bins and, past 0.5, by lineage; every section deconvolved against it (nnls).
 
 **Acceptance criteria.**
 
@@ -1671,6 +1671,9 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - expected calibration error ≤ 0.10; confident spots inside regions ≥ 95 % right
 - per-donor injured and fibrotic shares follow the planted shares (r ≥ 0.8)
 - the experiment's counts are each donor's sums of probabilities, with the run recorded
+- the cortex → injury gradient follows the spots' planted mean PT pseudotime (r ≥ 0.8, also on noisy spots)
+- each spot's mean PT pseudotime from its state fractions follows the planted one (r ≥ 0.8)
+- the failed lineage's share of PT over neighbourhoods follows the planted share (r ≥ 0.8)
 
 *kind: validation; risk class A; gate E4; goals G4, G5*
 

@@ -384,11 +384,14 @@ class Analyses:
                               "domain": q.argmax(1), "p_max": q.max(1)})
         for k in range(dm.n):
             table[f"p_{k}"] = q[:, k]
+        grads = {}
+        for g in dm.gradients:
+            table[f"gradient:{g.label}"], grads[g.label] = D.gradient(Y, q, W, g.start, g.end, g.steps)
         deg = np.asarray(W.sum(1)).ravel()
         info = {**dm.model_dump(), "dims_used": int(Y.shape[1]), "weights": r["pi"].tolist(), "means": r["mu"].tolist(),
                 "variances": r["var"].tolist(), "technical_variance": r["t"].tolist(), "log_likelihood": r["log_likelihood"], "iterations": r["iterations"],
                 "converged": r["converged"], "neighbours_mean": float(deg.mean()) if len(deg) else 0.0,
-                "spots_without_neighbours": int((deg == 0).sum())}
+                "spots_without_neighbours": int((deg == 0).sum()), "gradients": grads}
         return table, info
 
     def _trajectory(self, tr, space, cells, member, seed, batch=()):

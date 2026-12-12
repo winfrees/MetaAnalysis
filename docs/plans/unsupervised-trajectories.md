@@ -42,17 +42,18 @@ pseudobulk model) and parts of E2 (the Visium import and the embedding views), a
     mixtures and BIC-k from vtea-core;
   - E4.7a: spatial domains for Visium spots as probabilities (a depth-aware Gaussian mixture with a
     mean-field Potts prior), with each donor's expected spots per domain as an experiment outcome;
+  - E4.7b: spatial gradients between domains; trajectory states in deconvolution references, so
+    spots get state fractions and a mean pseudotime;
   - E4.13: tier S5, as snRNA-seq, Xenium (v1 and 5K), 3D cytometry (site panels) and Visium
     (planted regions, an injury gradient, noisy spots);
   - E4.15: states from labels, clusters and marker rules, as versioned records;
   - E4.11: the progression, cluster and along-pseudotime outcomes;
   - E4.12, first views: the Analyses section (embedding, clusters and stability, lineages);
   - VV-UNS-01 to 06 and 11 on snRNA-seq; VV-UNS-03 and 05 also on Xenium and imaging; VV-UNS-08
-    (domains) on Visium.
+    (domains, gradients and states) on Visium.
 - **Still to come:**
   - sketching and SLURM/GPU engines;
   - scVI;
-  - E4.7b: spatial gradients and spot state fractions;
   - the remaining tasks.
 
 ## 0. Answers that shape this plan (2026-12-06)

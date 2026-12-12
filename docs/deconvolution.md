@@ -138,6 +138,56 @@ reference_agreement(a, b, labels=("sc", "sn"))    # type, mean_sc, mean_sn, rati
 Per spot, the sampling noise of a few cells is as large as the bias. Compare pooled results
 (per section or per donor, as the integration's donor table does) to read the bias.
 
+### Trajectory states (E4.7b)
+
+A reference can split one type into the states of a trajectory, from an analysis
+(docs/unsupervised.md) of its own single-cell datasets. A deconvolution then places the states
+in the tissue: for example, how far each spot's PT cells are along injury, and whether they are
+on the failed-repair lineage.
+
+```yaml
+# atlas-snrna-states.yaml
+name: atlas-snrna-states
+release: r1
+select: {modality: [snrnaseq], qc: [passed]}
+hierarchy: kidney-hierarchy.yaml
+states:
+  analysis: kidney-rna         # an analysis whose run has the trajectory
+  run: null                    # its run id; default the latest
+  trajectory: pt
+  type: PT                     # the reference type to split
+  bins: 4                      # equal bins of pseudotime
+  branch: 0.5                  # past this, each bin is split by lineage
+```
+
+**Which state each cell gets.**
+- A cell of the type gets `PT pt 2/4`, its bin.
+- Past the branch, it gets `PT pt 3/4 (PT failed)`: the declared end of its lineage, meaning the
+  declared lineage with the largest weight.
+- Cells of the type that the run does not hold stay `PT`; `reference.json` counts them under
+  `states.outside`.
+- A state with fewer than `min_cells` cells, or fewer than `min_donors` donors, is merged into
+  the previous bin of its lineage, and the merge is listed.
+
+`reference.json` records:
+- the run and the trajectory file's checksum, so a new run makes a new version;
+- each state's cells, donors, bin, lineage and mean pseudotime.
+
+A pipeline step against this reference stores the states as columns, mapped to their type. The
+integration and the region views therefore see PT as before. To read the states:
+
+```python
+from metaatlas.deconvolution import DeconvolutionStore, spot_states
+from metaatlas.references import ReferenceRegistry
+rec = ReferenceRegistry.of(catalog).get("atlas-snrna-states@1")
+s = spot_states(DeconvolutionStore.of(catalog), ds, "rctd@atlas-snrna-states@1", rec)
+# barcode, PT (the type's share), one column per state (its share of PT), pseudotime
+```
+
+Each spot's `pseudotime` is its states' shares times their mean pseudotime. It is left empty
+where the type's share is below 5 %. Read states over neighbourhoods or regions: one spot holds
+a few cells of the type (VV-UNS-08).
+
 ## 2. Write a deconvolution pipeline
 
 ```yaml

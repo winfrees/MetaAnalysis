@@ -38,6 +38,28 @@ Deconvolution then estimates proportions of cells, not of RNA.
 | `cells/` | the sampled cells: `matrix.mtx.gz` (genes × cells), `genes.tsv`, `obs.csv` (cell, type, donor, dataset), for R tools (RCTD, ENIGMA) |
 | `cells.h5ad` | the same cells as AnnData (cells × genes, `obs` as `obs.csv`), for Python tools (cell2location); when anndata is installed |
 
+**Trajectory states (E4.7b, plan §2B).** `states` splits one type's cells by an analysis'
+trajectory (E4), so a deconvolution gives each spot its fraction of each state, such as early or
+late injured PT:
+
+    states:
+      analysis: s5-rna                 # an analysis (E4) of single-cell data in the reference
+      run: 20261212T081058-a92fea8e    # its run (default: the latest)
+      trajectory: pt                   # one of the run's trajectories
+      type: PT                         # the reference type whose cells it splits
+      bins: 4                          # equal bins of pseudotime (0–1)
+      branch: 0.5                      # past this pseudotime, each bin is split by lineage
+
+A cell of the type in the trajectory gets the state `<type> <trajectory> <bin>/<bins>`; past
+`branch`, `… (<end>)` after the declared end of its lineage (the declared lineage with the
+largest weight). Cells of the type outside the trajectory (not in the run, or out of its scope)
+stay the type. A state with fewer than `min_cells` cells or `min_donors` donors is merged with
+the previous bin of its lineage (or the next, for the first), and the merge reported. The
+record's `states` lists each state with its cells, bin, lineage and mean pseudotime, so a
+spot's mean pseudotime is its states' fractions times their mean pseudotime
+(`deconvolution.spot_states`). A deconvolution step against this reference maps each state to
+its type, so type-level results are unchanged in kind.
+
 Versions are immutable: building a spec whose content (spec and sources) matches an existing
 version returns that version; anything else gets the next number.
 """
@@ -66,6 +88,16 @@ class ReferenceError(ValueError):
     pass
 
 
+class StateSplit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    analysis: str = Field(min_length=1)
+    run: str | None = None
+    trajectory: str = Field(min_length=1)
+    type: str = Field(min_length=1)
+    bins: int = Field(4, ge=1, le=20)
+    branch: float = Field(0.5, ge=0, le=1)
+
+
 class ReferenceSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
     metaatlas_reference_version: int = FORMAT_VERSION
@@ -78,6 +110,7 @@ class ReferenceSpec(BaseModel):
     min_cells: int = Field(50, ge=1)
     min_donors: int = Field(3, ge=1)
     max_cells_per_type: int = Field(2000, ge=1)
+    states: StateSplit | None = None
     seed: int = 0
 
     def hash(self) -> str:
@@ -232,7 +265,7 @@ def _build(catalog, spec: ReferenceSpec) -> dict:
         blocks.append(m[keep])
         ids = es.cell_ids(r["id"])
         obs.append(pd.DataFrame({"cell": [f"{r['id']}:{ids[i]}" for i in keep], "type": at[keep],
-                                 "donor": r["donor"], "dataset": r["id"]}))
+                                 "donor": r["donor"], "dataset": r["id"], "row": keep}))
         meta = objects.meta(r["id"])
         sources.append({"dataset": r["id"], "donor": r["donor"],
                         "files": sorted((s["path"], s["sha256"]) for s in meta.get("sources", []))})
@@ -268,6 +301,10 @@ def _build(catalog, spec: ReferenceSpec) -> dict:
     unresolved = int((~resolved).sum())
     obs = obs[resolved].reset_index(drop=True)
     X = X[np.flatnonzero(resolved)]
+    split = None
+    if spec.states is not None:
+        split = _split_states(catalog, spec, obs, types)
+        obs["type"] = split.pop("labels")
     stats = obs.groupby("type").agg(cells=("cell", "size"), donors=("donor", "nunique"))
     lib = np.asarray(X.sum(1)).ravel()
     target = float(np.median(lib[lib > 0])) if (lib > 0).any() else 1.0
@@ -290,8 +327,9 @@ def _build(catalog, spec: ReferenceSpec) -> dict:
         keep.extend(sorted(rng.choice(rows, size=min(len(rows), spec.max_cells_per_type), replace=False)))
     keep = np.array(sorted(keep), int)
     leaves = [n for n in h.nodes if (h.depth(n) == depth or (h.depth(n) < depth and not h.children(n)))]
-    covered = {leaf: next((t for t in stats.index if t in h.path(leaf)), None) for leaf in leaves}
-    content = digest({"spec": spec.hash(), "sources": sources, "genes": genes})
+    covered = {leaf: next((t for t in sorted(types) if t in h.path(leaf)), None) for leaf in leaves}
+    content = digest({"spec": spec.hash(), "sources": sources, "genes": genes,
+                      **({"states": {k: split[k] for k in ("run", "trajectory_sha256")}} if split else {})})
     record = {"name": spec.name, "release": spec.release, "spec": spec.model_dump(mode="json"),
               "spec_hash": spec.hash(), "content_hash": content, "depth": depth,
               "built": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
@@ -300,6 +338,85 @@ def _build(catalog, spec: ReferenceSpec) -> dict:
               "coverage": covered, "missing_leaves": [leaf for leaf, t in covered.items() if t is None],
               "merges": merges, "unresolved_cells": unresolved, "unmapped_cells": unmapped,
               "cells": int(len(obs)), "genes": len(genes), "library_median": target,
-              "datasets": sources}
+              "datasets": sources, "states": split}
     return {"record": record, "signatures": sig, "cells": X[keep], "genes": genes,
-            "obs": obs.iloc[keep].reset_index(drop=True)}
+            "obs": obs.iloc[keep].drop(columns="row").reset_index(drop=True)}
+
+
+def _split_states(catalog, spec: ReferenceSpec, obs: pd.DataFrame, types) -> dict:
+    """The states of `spec.states` for the reference's cells: new labels per cell, and the record."""
+    import hashlib
+
+    from .unsupervised.run import Analyses
+    st = spec.states
+    if st.type not in types:
+        raise ReferenceError(f"states: {st.type!r} is not a type of this reference ({sorted(types)})")
+    an = Analyses(catalog)
+    runs = an.runs(st.analysis)
+    if not runs:
+        raise ReferenceError(f"states: analysis {st.analysis!r} has no run")
+    run_id = st.run or runs[-1]["run_id"]
+    try:
+        folder = an.folder(st.analysis, run_id)
+    except ValueError as e:
+        raise ReferenceError(f"states: {e}") from None
+    path = folder / f"trajectory_{st.trajectory}.parquet"
+    if not path.exists():
+        raise ReferenceError(f"states: run {run_id} of {st.analysis!r} has no trajectory {st.trajectory!r}")
+    info = json.loads((folder / f"trajectory_{st.trajectory}.json").read_text(encoding="utf-8"))
+    tp = pd.read_parquet(path)
+    ends = {int(v): k for k, v in (info.get("lineage_of_end") or {}).items() if v is not None}
+    declared = [j for j in sorted(ends)]
+    key = pd.MultiIndex.from_frame(obs[["dataset", "row"]])
+    tk = pd.MultiIndex.from_frame(tp[["dataset", "row"]])
+    pos = tk.get_indexer(key)
+    is_type = obs["type"].to_numpy() == st.type
+    inside = is_type & (pos >= 0)
+    pt = np.full(len(obs), np.nan)
+    pt[inside] = tp["pseudotime"].to_numpy(float)[pos[inside]]
+    inside &= np.isfinite(pt)
+    bins = np.minimum((np.nan_to_num(pt) * st.bins).astype(int), st.bins - 1)
+    lineage = np.full(len(obs), "", dtype=object)
+    if declared:
+        wcols = [f"weight_{j}" for j in declared]
+        if all(c in tp.columns for c in wcols):
+            w = tp[wcols].to_numpy(float)[pos[inside]]
+            choice = np.array(declared)[np.nanargmax(np.where(np.isfinite(w), w, -np.inf), 1)]
+        else:
+            choice = tp["lineage"].to_numpy(int)[pos[inside]]
+        past = pt[inside] > st.branch
+        lineage[np.flatnonzero(inside)[past]] = [ends.get(int(c), "") for c in choice[past]]
+
+    def name(b, lin):
+        return f"{st.type} {st.trajectory} {b + 1}/{st.bins}" + (f" ({lin})" if lin else "")
+    # chains: the shared bins, then each lineage's bins past the branch
+    order = [(b, "") for b in range(st.bins)] + [(b, e) for e in sorted(set(ends.values())) for b in range(st.bins)]
+    groups = {(b, lin): np.flatnonzero(inside & (bins == b) & (lineage == lin)) for b, lin in order}
+    groups = {k: v for k, v in groups.items() if len(v)}
+    donors = obs["donor"].to_numpy()
+    merges = []
+    while True:
+        weak = [k for k, v in groups.items() if len(v) < spec.min_cells or len(set(donors[v])) < spec.min_donors]
+        if not weak or len(groups) == 1:
+            break
+        k = weak[0]
+        chain = sorted(g for g in groups if g[1] == k[1]) or []
+        if len(chain) == 1:                      # a lineage with one bin: into the shared bins
+            target = min(groups, key=lambda g: (g[1] != "", abs(g[0] - k[0]), g[0]))
+        else:
+            i = chain.index(k)
+            target = chain[i - 1] if i > 0 else chain[1]
+        merges.append({"state": name(*k), "into": name(*target), "cells": int(len(groups[k]))})
+        groups[target] = np.concatenate([groups[target], groups.pop(k)])
+    labels = obs["type"].to_numpy(dtype=object).copy()
+    states = {}
+    for k in sorted(groups, key=lambda g: (g[1], g[0])):
+        idx = groups[k]
+        labels[idx] = name(*k)
+        states[name(*k)] = {"type": st.type, "bin": int(k[0]) + 1, "lineage": k[1] or None,
+                            "pseudotime": float(np.mean(pt[idx])), "cells": int(len(idx)),
+                            "donors": int(len(set(donors[idx])))}
+    return {"labels": labels, "analysis": st.analysis, "run": run_id, "trajectory": st.trajectory, "type": st.type,
+            "bins": st.bins, "branch": st.branch, "columns": states, "merges": merges,
+            "outside": int((is_type & ~inside).sum()),
+            "trajectory_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

@@ -277,3 +277,29 @@ def test_domains_spec_and_clusters_of_domains(tmp_path):
     (run / "domains.parquet").unlink()
     with pytest.raises(ValueError, match="no spatial domains"):
         aggregate.clusters(Store(), units, Clusters(analysis="a", of="domains"))
+
+
+def test_gradient_between_domains():
+    from metaatlas.unsupervised import domains as D
+    rng = np.random.default_rng(0)
+    a, b = np.zeros(3), np.array([2.0, 0, 0])
+    Y = np.vstack([a + rng.normal(0, 0.01, (20, 3)), b + rng.normal(0, 0.01, (20, 3)), [[1.0, 5, 0]]])
+    q = np.zeros((41, 2))
+    q[:20, 0] = q[20:40, 1] = 1
+    q[40] = 0.0                    # a spot of neither domain: not in their means
+    g, info = D.gradient(Y, q, None, 0, 1, steps=0)
+    assert np.allclose(g[:20], 0, atol=0.02) and np.allclose(g[20:40], 1, atol=0.02)
+    assert abs(g[40] - 0.5) < 0.02 and info["distance"] == pytest.approx(2, abs=0.02)
+    # smoothing: a spot between neighbours at 0 and 1 moves toward their mean; an isolated one keeps its value
+    W = sp.csr_matrix(([1.0, 1.0], ([0, 0], [1, 20])), shape=(41, 41))
+    gs, _ = D.gradient(Y, q, W, 0, 1, steps=1)
+    assert gs[0] == pytest.approx(0.5 * g[0] + 0.25 * (g[1] + g[20]))
+    assert gs[5] == g[5]
+    with pytest.raises(ValueError, match="has no spots"):
+        D.gradient(Y, np.c_[q[:, 0], np.zeros(41)], None, 0, 1)
+    with pytest.raises(ValueError, match="two different domains"):
+        AnalysisSpec.model_validate({"name": "x", "release": "r1", "select": {}, "domains": {
+            "n": 3, "gradients": [{"start": 1, "end": 1}]}})
+    with pytest.raises(ValueError, match="twice"):
+        AnalysisSpec.model_validate({"name": "x", "release": "r1", "select": {}, "domains": {
+            "n": 3, "gradients": [{"start": 0, "end": 1}, {"start": 0, "end": 1}]}})

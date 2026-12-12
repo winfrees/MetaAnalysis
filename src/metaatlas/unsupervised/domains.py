@@ -28,6 +28,13 @@ probabilities) is the cohort comparison's input (the `clusters` outcome with `of
 
 Domains are numbered by size (0 the largest). Visium spots are mixtures, so domains are tissue
 regions (cortex, glomeruli, injured regions), not cell states.
+
+**Spatial gradients (E4.7b).** A gradient from domain a to domain b places every spot on the
+axis between the two domains' means (in the same depth-corrected space): 0 at a's mean, 1 at
+b's, a straight-line projection, then averaged with its neighbours' mean `steps` times (half
+its own value, half theirs). It is a **gradient of mixtures** across the tissue (how far a spot's
+transcriptome has moved from healthy cortex towards the injured region), not a trajectory of
+cells. Values outside 0–1 are kept: beyond either mean.
 """
 from __future__ import annotations
 
@@ -175,6 +182,27 @@ def section_weights(xy, sections, radius_um) -> sp.csr_matrix:
     r = np.concatenate(rows) if rows else np.array([], int)
     c = np.concatenate(cols) if cols else np.array([], int)
     return sp.coo_matrix((np.ones(len(r)), (r, c)), shape=(n, n)).tocsr()
+
+
+def gradient(Y, q, W, start, end, steps=2) -> tuple[np.ndarray, dict]:
+    """Each spot's position on the axis from domain `start`'s mean to domain `end`'s (0 → 1),
+    the means weighted by the domains' probabilities q, then smoothed over the neighbours W
+    `steps` times (a spot without neighbours keeps its own value)."""
+    Y, q = np.asarray(Y, float), np.asarray(q, float)
+    wa, wb = q[:, start], q[:, end]
+    if wa.sum() <= 0 or wb.sum() <= 0:
+        raise ValueError(f"domain {start if wa.sum() <= 0 else end} has no spots")
+    mu_a, mu_b = wa @ Y / wa.sum(), wb @ Y / wb.sum()
+    v = mu_b - mu_a
+    if not np.any(v):
+        raise ValueError(f"domains {start} and {end} have the same mean")
+    g = (Y - mu_a) @ v / (v @ v)
+    if W is not None and steps:
+        deg = np.asarray(W.sum(1)).ravel()
+        Wn = sp.diags(np.where(deg > 0, 1 / np.maximum(deg, 1e-12), 0.0)) @ W
+        for _ in range(int(steps)):
+            g = np.where(deg > 0, 0.5 * g + 0.5 * (Wn @ g), g)
+    return g, {"start": int(start), "end": int(end), "steps": int(steps), "distance": float(np.sqrt(v @ v))}
 
 
 def calibration(p_max, correct, bins=(0.0, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1.0001)) -> list[dict]:

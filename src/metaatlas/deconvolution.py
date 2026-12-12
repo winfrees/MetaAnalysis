@@ -32,6 +32,11 @@ snRNA-seq reference, a type whose nuclei hold a smaller share of its RNA is over
 the ratio (snRNA-seq over scRNA-seq) estimates the inverse of that share relative to the other
 types (VV-VIZ-10).
 
+**States in spots** (E4.7b): against a reference with trajectory states (`references`,
+`states`), `spot_states` gives per spot the type's share, each state's share of the type, and
+the spot's mean pseudotime (the states' shares times their mean pseudotime in the reference).
+A deconvolution step against such a reference maps each state to its type.
+
 A result is never overwritten in place: importing the same method and reference again
 replaces it only with `replace=True`, and the old provenance is kept in `history`.
 """
@@ -243,6 +248,31 @@ def spot_nodes(store: DeconvolutionStore, dataset, k, hierarchy, mapping=None) -
         out[m[c]] += x[ok, j] / s[ok]
     out.insert(0, "barcode", p["barcode"].to_numpy()[ok])
     return out, rep
+
+
+def spot_states(store: DeconvolutionStore, dataset, k, reference: dict, min_share=0.05) -> pd.DataFrame:
+    """Per spot, for a reference with trajectory states (its record): `<type>` (the type's share,
+    its states and any unsplit cells), `<state>` (each state's share of the type) and
+    `pseudotime` (the mean over the type's states; NaN where the type's share is below
+    `min_share` or only unsplit cells are seen)."""
+    split = (reference or {}).get("states")
+    if not split:
+        raise DeconvolutionError(f"reference {reference.get('ref')!r} has no states")
+    p = store.proportions(dataset, k)
+    cols = [c for c in split["columns"] if c in p.columns]
+    if not cols:
+        raise DeconvolutionError(f"{dataset} {k}: none of the reference's states is a column")
+    typ = split["type"]
+    x = p[cols].to_numpy(float)
+    own = x.sum(1)
+    share = own + (p[typ].to_numpy(float) if typ in p.columns else 0.0)
+    centre = np.array([split["columns"][c]["pseudotime"] for c in cols])
+    out = pd.DataFrame({"barcode": p["barcode"].to_numpy(), typ: share})
+    with np.errstate(invalid="ignore", divide="ignore"):
+        for j, c in enumerate(cols):
+            out[c] = np.where(share > 0, x[:, j] / share, np.nan)
+        out["pseudotime"] = np.where((share >= min_share) & (own > 0), x @ centre / own, np.nan)
+    return out
 
 
 def reference_agreement(a: pd.DataFrame, b: pd.DataFrame, labels=("a", "b")) -> pd.DataFrame:
