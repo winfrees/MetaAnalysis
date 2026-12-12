@@ -1,0 +1,125 @@
+"""E4: unsupervised methods, cell states and the analysis spec (VV-UNS-* run the whole pipeline on S5)."""
+import numpy as np
+import pandas as pd
+import pytest
+import scipy.sparse as sp
+
+from metaatlas.unsupervised import AnalysisSpec, CellState, StateRegistry
+from metaatlas.unsupervised import methods as M
+from metaatlas.unsupervised.states import members, parse_rule
+
+
+def _blobs(n=300, k=3, dim=10, seed=0):
+    rng = np.random.default_rng(seed)
+    centres = rng.normal(0, 6, (k, dim))
+    lab = np.repeat(np.arange(k), n // k)
+    return centres[lab] + rng.normal(0, 1, (len(lab), dim)), lab
+
+
+def test_normalise_scale_and_pca():
+    X = sp.csr_matrix(np.array([[1, 3, 0], [2, 2, 4], [0, 5, 5]], float))
+    L = M.log_cp10k(X).toarray()
+    assert np.allclose(L[0], np.log1p(np.array([1, 3, 0]) / 4 * 1e4))
+    Z = M.scale(np.random.default_rng(1).normal(size=(50, 8)))
+    assert np.allclose(Z.mean(0), 0, atol=1e-12)
+    P, V, ve = M.pca(Z, 5)
+    U, S, _ = np.linalg.svd(Z - Z.mean(0), full_matrices=False)
+    assert np.allclose(np.abs(P), np.abs(U[:, :5] * S[:5]), atol=1e-10)
+    assert np.all(np.diff(ve) <= 1e-12) and ve.sum() <= 1 + 1e-12
+    assert np.all(V[np.argmax(np.abs(V), 0), np.arange(5)] > 0)        # signs fixed
+
+
+def test_hvg_prefers_variable_genes():
+    rng = np.random.default_rng(0)
+    X = rng.poisson(5, (400, 30)).astype(float)
+    X[:200, 3] *= 8                                                   # gene 3 differs between two groups
+    L = M.log_cp10k(sp.csr_matrix(X))
+    hv = M.hvg(L, np.tile(["a", "b"], 200), 5)                        # batches across the groups
+    assert 3 in hv and len(hv) == 5
+    assert 3 not in M.hvg(L, np.repeat(["a", "b"], 200), 5)            # within-batch: a batch difference is not variable
+
+
+def test_leiden_finds_blobs_and_is_seeded():
+    pytest.importorskip("leidenalg")
+    P, lab = _blobs()
+    e = M.graph_edges(M.knn(P, 15))
+    a = M.leiden(e, len(P), 0.3, seed=0)
+    assert M.ari(a, lab) > 0.99
+    assert np.array_equal(a, M.leiden(e, len(P), 0.3, seed=0))
+    st = M.stability(P, a, np.repeat(np.arange(10), 30), 0.3, seeds=2, repeats=2)
+    assert st["ari_seeds"] > 0.99 and st["ari_leave_donors_out"] > 0.95
+
+
+def test_mixing_and_conservation_metrics():
+    P, lab = _blobs()
+    rng = np.random.default_rng(0)
+    mixed = rng.integers(0, 2, len(P))
+    assert M.lisi(P, mixed, 30).mean() > 1.8                         # batches mixed
+    assert M.lisi(P, lab, 30).mean() < 1.05                          # types apart
+    assert M.kbet(P, mixed, seed=0) < 0.15 and M.kbet(P, lab, seed=0) > 0.9
+    assert M.silhouette(P, lab) > 0.5
+    merged = P.copy()
+    merged[lab == 1] = P[lab == 0] + rng.normal(0, 0.1, P[lab == 0].shape)
+    q = M.label_conservation(P, merged, lab)
+    assert q["over_corrected"] and not M.label_conservation(P, P, lab)["over_corrected"]
+
+
+def test_dominated_flags_one_donor_cluster():
+    lab = np.array([0] * 50 + [1] * 50)
+    donors = pd.DataFrame({"donor": ["a", "b"] * 25 + ["c"] * 50})
+    d = M.dominated(lab, donors, 0.5)
+    assert d.set_index("cluster")["flagged"].to_dict() == {0: False, 1: True}
+
+
+def test_diffusion_pseudotime_orders_a_line():
+    rng = np.random.default_rng(0)
+    t = np.sort(rng.random(400))
+    P = np.column_stack([np.cos(3 * t), np.sin(3 * t), rng.normal(0, 0.02, 400)])
+    dc, lam = M.diffusion_map(P, 15, 5)
+    pt = M.dpt(dc, lam, int(np.argmin(t)))
+    from scipy.stats import spearmanr
+    assert spearmanr(pt, t).statistic > 0.95 and pt.min() == 0 and pt.max() == 1
+
+
+def test_declared_pseudotime_ignores_side_branches():
+    pt = np.array([[0.1, 0.1], [0.5, np.nan], [np.nan, 0.9], [0.3, 0.8]])
+    w = np.array([[1, 1], [1, 0], [0, 1], [0, 1]], float)
+    out = M.declared_pseudotime(pt, w, [0])
+    assert np.allclose(out, [0.1, 0.5, np.nan, 0.3], equal_nan=True)
+
+
+def test_states_rules_within_and_registry(tmp_path):
+    assert parse_rule("LRP2 > 4 and HAVCR1 <= 2.5") == [("LRP2", ">", 4.0), ("HAVCR1", "<=", 2.5)]
+    with pytest.raises(ValueError):
+        parse_rule("LRP2 high")
+    with pytest.raises(ValueError):
+        CellState("x", {"labels": ["PT"], "rule": "A > 1"})
+    pt = CellState("PT", {"labels": ["PT"]})
+    hi = CellState("hi", {"rule": "A > 1", "within": "PT"})
+    cl = CellState("c", {"clusters": [1]})
+    labels = np.array(["PT", "PT", "EC", "PT"], dtype=object)
+    expr = {"A": np.array([2.0, 0.5, 3.0, 1.5])}
+    assert members(hi, labels, expr.get, others={"PT": pt}).tolist() == [True, False, False, True]
+    assert members(cl, labels, clusters={0.5: np.array([0, 1, 1, 0])}, resolution=0.5).tolist() == \
+        [False, True, True, False]
+    with pytest.raises(ValueError):
+        members(CellState("z", {"rule": "B > 1"}), labels, lambda g: np.full(4, np.nan))
+    reg = StateRegistry(tmp_path)
+    a = reg.register(hi)
+    assert a.version == 1 and reg.register(hi).version == 1
+    b = reg.register(CellState("hi", {"rule": "A > 2", "within": "PT"}))
+    assert b.version == 2 and reg.get("hi@1").definition["rule"] == "A > 1" and reg.versions("hi") == [1, 2]
+
+
+def test_spec_validates_states_and_trajectories():
+    base = {"name": "a", "release": "r1", "select": {"cohorts": ["REF"]}, "states": {"PT": {"labels": ["PT"]}, "h": {"rule": "A > 1"}},
+            "trajectories": [{"name": "t", "scope": "PT", "start": "h", "ends": ["h"]}]}
+    s = AnalysisSpec.model_validate(base)
+    assert s.integrate.method == "harmony" and s.hash() == AnalysisSpec.model_validate(base).hash()
+    with pytest.raises(ValueError):
+        AnalysisSpec.model_validate({**base, "trajectories": [{"name": "t", "scope": "PT", "start": "nope",
+                                                                "ends": ["h"]}]})
+    with pytest.raises(ValueError):
+        AnalysisSpec.model_validate({**base, "cluster": {"resolution": []}})
+    with pytest.raises(ValueError):
+        AnalysisSpec.model_validate({**base, "states": {"x": {"labels": []}}, "trajectories": []})

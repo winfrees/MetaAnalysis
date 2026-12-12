@@ -190,6 +190,7 @@ class Experiments:
             comps, feats, dcomps, dfeats, spat, dspat, pbs, covs = [], [], [], [], [], [], [], []
             nich, nwin, refs = [], [], {}
             acs, dacs = [], []
+            clus, prog, pcells, analysis_runs = [], [], [], {}
             expr_notes = []
             niche_runs = {}
             for i, (kind, o) in enumerate(outcomes):
@@ -215,6 +216,17 @@ class Experiments:
                     nich.append(tab.assign(outcome=i))
                     nwin.append(win.assign(outcome=i))
                     refs[str(i)] = reg.get(o.definition).ref
+                elif kind == "clusters":
+                    tab, notes = aggregate.clusters(store, units, o)
+                    clus.append(tab.assign(outcome=i))
+                    expr_notes += notes
+                    analysis_runs[str(i)] = str(tab["analysis_run"].iloc[0]) if len(tab) else None
+                elif kind == "progression":
+                    tab, cl, notes = aggregate.progression(store, units, o)
+                    prog.append(tab.assign(outcome=i))
+                    pcells.append(cl.assign(outcome=i))
+                    expr_notes += notes
+                    analysis_runs[str(i)] = str(tab["analysis_run"].iloc[0]) if len(tab) else None
                 elif kind == "autocorrelation":
                     u, dtab = aggregate.autocorrelation(store, units, o)
                     acs.append(u.assign(outcome=i))
@@ -227,7 +239,8 @@ class Experiments:
                                 ("dataset_composition", dcomps), ("dataset_features", dfeats),
                                 ("dataset_spatial", dspat), ("pseudobulk", pbs), ("expression_coverage", covs),
                                 ("niches", nich), ("niche_windows", nwin), ("autocorrelation", acs),
-                                ("dataset_autocorrelation", dacs)):
+                                ("dataset_autocorrelation", dacs), ("clusters", clus), ("progression", prog),
+                                ("progression_cells", pcells)):
                 if parts:
                     pd.concat(parts, ignore_index=True).to_csv(out / f"{name}.csv", index=False)
             summary[v.id] = {"values": v.values, "datasets": len(units), "units": int(units["unit"].nunique()) if len(units) else 0,
@@ -238,6 +251,8 @@ class Experiments:
                 summary[v.id]["niche_definitions"] = refs      # outcome -> name@version used
             if niche_runs:
                 summary[v.id]["niche_runs"] = niche_runs       # outcome -> integration/run whose niches were used
+            if analysis_runs:
+                summary[v.id]["analysis_runs"] = analysis_runs  # outcome -> analysis/run whose cells were used (E4)
         used_rel = sel.selected.get("source_release")
         data_releases = ({str(k): int(v) for k, v in used_rel.dropna().value_counts().sort_index().items()}
                          if used_rel is not None else {})

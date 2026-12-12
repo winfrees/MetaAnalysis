@@ -30,13 +30,14 @@ from .checks.programmes import CHECKS as _PROG
 from .checks.regions import CHECKS as _REG
 from .checks.spot_stats import CHECKS as _SPOT
 from .checks.statistics import CHECKS as _STAT
+from .checks.unsupervised import CHECKS as _UNS
 from .checks.views import CHECKS as _VIZ
 from .checks.visium import CHECKS as _VIS
 from .checks.xenium import CHECKS as _XEN
 from .requirements import CURRENT_MILESTONE, LIMITS, REQUIREMENTS, gated
 from .synth.atlas import AtlasSpec, CohortSpec
 
-CHECKS = {**_CATALOG, **_IO, **_PIPE, **_EXP, **_STAT, **_INT, **_GUI, **_XEN, **_VIZ, **_VIS, **_DEC, **_NBH, **_NBHV, **_SPOT, **_ADJ, **_NEX, **_PROG, **_NUC, **_REG}
+CHECKS = {**_CATALOG, **_IO, **_PIPE, **_EXP, **_STAT, **_INT, **_GUI, **_XEN, **_VIZ, **_VIS, **_DEC, **_NBH, **_NBHV, **_SPOT, **_ADJ, **_NEX, **_PROG, **_NUC, **_REG, **_UNS}
 
 
 def load_spec(truth: Path) -> AtlasSpec:

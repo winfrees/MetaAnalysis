@@ -173,6 +173,32 @@ class Autocorrelation(BaseModel):
     radius_um: float = Field(150.0, gt=0)      # the six nearest spots on the Visium lattice
 
 
+class Clusters(BaseModel):
+    """Cluster proportions per unit (E4.11): the cells of an unsupervised analysis run (E4),
+    counted per unit and cluster and compared with the composition models. `analysis` is a name
+    or name@version, `run` a run id (default: that analysis' latest run), `resolution` one of its
+    resolutions (default: the chosen one)."""
+
+    model_config = ConfigDict(extra="forbid")
+    analysis: str = Field(min_length=1)
+    run: str | None = None
+    resolution: float | None = None
+    clusters: list[int] | None = None           # the clusters compared (default: all)
+
+
+class Progression(BaseModel):
+    """Progression per unit along a trajectory of an analysis run (E4.11): the mean pseudotime of
+    the unit's cells in the trajectory's scope and, for a branching trajectory, the share of its
+    cells past the start on each declared end's lineage; compared between groups at the unit
+    level (never pooled cells)."""
+
+    model_config = ConfigDict(extra="forbid")
+    analysis: str = Field(min_length=1)
+    run: str | None = None
+    trajectory: str = Field(min_length=1)
+    min_cells: int = Field(10, ge=1)            # a unit with fewer cells in scope is left out
+
+
 class Models(BaseModel):
     """Which statistical models M5 fits (decision D4)."""
 
@@ -188,7 +214,7 @@ class Models(BaseModel):
 
 
 OUTCOMES = {"composition": Composition, "feature": Feature, "spatial": Spatial, "expression": Expression,
-            "niche": Niche, "autocorrelation": Autocorrelation}
+            "niche": Niche, "autocorrelation": Autocorrelation, "clusters": Clusters, "progression": Progression}
 
 
 class Design(BaseModel):

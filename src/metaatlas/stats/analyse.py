@@ -59,11 +59,14 @@ def analyse(folder, spec: ExperimentSpec | None = None, models=None) -> dict:
                         "n_units": len(design.units)}
                 small = _warn_small(design, a, b, spec.design.unit)
                 notes = design.notes + small
-                if kind in ("composition", "niche"):
-                    c = pd.read_csv(vdir / ("composition.csv" if kind == "composition" else "niches.csv"))
+                if kind in ("composition", "niche", "clusters"):
+                    fname = {"composition": "composition.csv", "niche": "niches.csv", "clusters": "clusters.csv"}[kind]
+                    c = pd.read_csv(vdir / fname)
                     c = c[c["outcome"] == i]
                     if kind == "niche":
                         base["definition"] = str(c["definition"].iloc[0]) if len(c) else ""
+                    if kind == "clusters":
+                        base["definition"] = str(c["analysis_run"].iloc[0]) if len(c) else ""
                     c = c.pivot(index="unit", columns="cell_type", values="count").fillna(0)
                     for model in comp_models:
                         kw = {}
@@ -146,6 +149,33 @@ def analyse(folder, spec: ExperimentSpec | None = None, models=None) -> dict:
                              or k in ("p", "q")}
                         d["warnings"] = "; ".join(x for x in [d.get("warnings", "")] + notes if x)
                         results.append({**base, **d})
+                elif kind == "progression":
+                    pg = pd.read_csv(vdir / "progression.csv") if (vdir / "progression.csv").exists() \
+                        else pd.DataFrame(columns=["outcome", "unit", "measure", "value"])
+                    pg = pg[pg["outcome"] == i]
+                    rows_pg = []
+                    for measure in sorted(pg["measure"].unique(), key=lambda x: (x != "mean pseudotime", x)):
+                        y = pg[pg["measure"] == measure].set_index("unit")["value"].reindex(design.units)
+                        ok = y.notna().to_numpy()
+                        row = {**base, "cell_type": "", "feature": f"{measure} ({o.trajectory})",
+                               "model": "progression (unit-level OLS)", "scale": "difference in means",
+                               "n_units": int(ok.sum()), "definition": str(pg["analysis_run"].iloc[0])}
+                        try:
+                            if ok.sum() <= design.X.shape[1]:
+                                raise ValueError(f"{int(ok.sum())} unit(s) with cells for {measure}")
+                            fit = linear.ols(y.to_numpy()[ok], design.X.to_numpy()[ok])
+                            row.update({k: float(v[0]) for k, v in fit.contrast(design.contrast(a, b)).items()})
+                        except (ValueError, np.linalg.LinAlgError) as e:
+                            warns.append({**base, "model": "progression", "feature": measure, "warning": str(e)})
+                            row["p"] = np.nan
+                        row["warnings"] = "; ".join(notes)
+                        rows_pg.append(row)
+                    p_pg = np.array([r.get("p", np.nan) for r in rows_pg], float)
+                    q_pg = np.full(len(p_pg), np.nan)
+                    if np.isfinite(p_pg).any():
+                        q_pg[np.isfinite(p_pg)] = multiple.adjust(p_pg[np.isfinite(p_pg)], m.multiple_testing)
+                    for r, q in zip(rows_pg, q_pg, strict=True):
+                        results.append({**r, "q": q})
                 elif kind == "autocorrelation":
                     ac = pd.read_csv(vdir / "autocorrelation.csv") if (vdir / "autocorrelation.csv").exists() \
                         else pd.DataFrame(columns=["outcome", "unit", "gene", "I"])

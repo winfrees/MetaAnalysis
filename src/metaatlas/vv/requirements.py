@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 CURRENT_MILESTONE = "M6"
-MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "E1", "E2", "E3", "M8")
+MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "E1", "E2", "E3", "E4", "M8")
 
 # Acceptance limits. Names are stable: they are what --limits overrides.
 LIMITS = {
@@ -53,6 +53,24 @@ LIMITS = {
     "viz10_share": 0.15,         # relative nuclear share recovered by the two-reference comparison
     "nbh12_split": 0.80,         # balanced accuracy over the pure spots of a niche pair split by a programme
     "nbh12_group": 0.90,         # imaging windows of the pair given the composition-equivalent group
+    # VV-UNS: unsupervised analysis and trajectories (E4), on tier S5
+    "uns01_pca": 1e-8,           # PCA scores against NumPy's SVD, relative to the largest score
+    "uns01_harmony": 1e-8,       # Harmony against harmonypy called directly
+    "uns02_ilisi": 0.25,         # site iLISI after Harmony within this of the batch-free control's
+    "uns02_kbet": 0.10,          # kBET rejection rate after Harmony within this of the control's
+    "uns02_labels": 0.05,        # cLISI and silhouette of the planted populations within this of the control's
+    "uns03_ari": 0.85,           # chosen clusters against the planted populations (snRNA-seq)
+    "uns03_purity": 0.80,        # every cluster at least this much one planted population
+    "uns04_artefact": 0.90,      # the planted artefact's nuclei in one cluster
+    "uns04_seeds": 0.90,         # ARI across Leiden seeds and with donors left out, at the chosen resolution
+    "uns05_rho": 0.90,           # Spearman of pseudotime with the planted position (RNA)
+    "uns05_branch": 0.90,        # branch assignment past the branch point
+    "uns05_margin": 0.10,        # … for nuclei at least this far past it
+    "uns06_donor_rho": 0.90,     # per-donor mean pseudotime against the planted donor positions
+    "uns06_share_rho": 0.70,     # per-donor share of failed repair against the planted share (few cells past the branch)
+    "uns06_reps": 1000,          # cohort permutations for the calibration
+    "uns06_band": (0.02, 0.08),  # rejection rate at 5 % of the donor-level test under permutation
+    "uns06_pooled": 0.30,        # … of the pooled-cell test, at least (it ignores the donor)
     # VV-NBH-10: adjacent sections (E3.11)
     "nbh10_reg_um": 9.17,        # mean registration residual beyond the planted warp: a spot radius / 3 (the plan's
                                  # radius / 4 was missed, 7.0 µm: the synthetic tissue has uniform density, so only its
@@ -1006,6 +1024,69 @@ REQUIREMENTS += [
       ("both the whole volume and a 10 µm slab recover each section's cell type composition",
        "rare types are found more often in thicker windows, as the planted density predicts"),
       "validation", "B", "E3", ("G5",), "nbh11_slab_thickness", needs=("anndata",)),
+    R("VV-UNS-01", "Unsupervised", "Reduction, integration and clustering are computed exactly",
+      "PCA, Harmony and Leiden shall equal their reference implementations on the same input and seed, and the "
+      "same spec, release and seed shall give identical results (E4.0–E4.2).",
+      "unsupervised.methods (pca, harmony, leiden); unsupervised.run (Analyses.run)",
+      "Test: tier S5 (vv.synth.trajectories: 20 donors' snRNA-seq with planted site and dataset batch effects) "
+      "analysed by the spec of vv.checks.unsupervised; the run's embedding against NumPy's SVD of the scaled "
+      "variable genes, harmonypy called directly, leidenalg on the same graph; the analysis run again.",
+      ("PCA equals NumPy's SVD (signs aside)", "Harmony equals harmonypy", "Leiden equals leidenalg",
+       "a rerun is identical"),
+      "verification", "A", "E4", ("G6",), "uns01_exact", needs=("harmonypy", "leidenalg", "vtea_core")),
+    R("VV-UNS-02", "Unsupervised", "Integration removes batch and keeps biology",
+      "Integration shall mix the batches as well as a batch-free control does, keep the planted types apart as "
+      "well as that control, and flag a run that merges types (E4.2).",
+      "unsupervised.methods (harmony, lisi, kbet, label_conservation); unsupervised.run (quality.json)",
+      "Test: S5 with its batch effects (Harmony on site) against the same nuclei written without them "
+      "(trajectories.add(batch=False), no integration); an extra integration on a key that follows PT vs "
+      "endothelium, which merges them.",
+      ("site iLISI after Harmony reaches the control's", "kBET after Harmony reaches the control's",
+       "without integration the sites are not mixed", "cLISI of the planted populations within 0.05 of the control",
+       "silhouette within 0.05 of the control", "the run is not flagged as over-corrected",
+       "a run merging two types is flagged"),
+      "validation", "A", "E4", ("G5",), "uns02_integration", needs=("harmonypy", "leidenalg", "vtea_core")),
+    R("VV-UNS-03", "Unsupervised", "Clusters recover the planted types and states",
+      "The chosen clustering shall recover the planted populations, including a sub-type the hierarchy lacks "
+      "(E4.3). Xenium and imaging (ARI ≥ 0.75) follow with their tiers.",
+      "unsupervised.run (Leiden per resolution, the chosen resolution)",
+      "Test: S5; the chosen clusters against the planted types, with the myofibroblasts (labelled Fibroblast) and "
+      "the artefact as their own populations.",
+      ("ARI ≥ 0.85 (snRNA-seq)", "every cluster mostly one population", "the myofibroblasts are their own cluster"),
+      "validation", "A", "E4", ("G5",), "uns03_clusters", needs=("harmonypy", "leidenalg", "vtea_core")),
+    R("VV-UNS-04", "Unsupervised", "Artefact and unstable clusters are flagged",
+      "A cluster dominated by one donor or dataset shall be flagged, and every resolution's stability across seeds "
+      "and with donors left out reported (E4.3).",
+      "unsupervised.methods (dominated, stability); unsupervised.run (quality.json flags, resolutions)",
+      "Test: S5's planted artefact (8 % of one AKI donor's nuclei, stressed, labelled PT).",
+      ("the artefact is one cluster", "it is flagged as one donor's", "no planted type is flagged",
+       "the chosen resolution reaches ARI ≥ 0.9 across seeds and with donors left out",
+       "stability is reported for every resolution"),
+      "validation", "A", "E4", ("G4",), "uns04_flags", needs=("harmonypy", "leidenalg", "vtea_core")),
+    R("VV-UNS-05", "Unsupervised", "Trajectories recover pseudotime and branches",
+      "A trajectory between user-defined states shall order the cells by the planted position and assign cells "
+      "past a branch point to the right branch (E4.4, E4.6). Imaging (ρ ≥ 0.8) and R Slingshot fixtures follow.",
+      "unsupervised.states (marker rules within labels); unsupervised.run (_trajectory: diffusion map, k-means, "
+      "Slingshot from vtea-core, or diffusion pseudotime)",
+      "Test: S5's branching PT lineage (healthy → injured → repaired or failed; Slingshot) and linear endothelial "
+      "lineage (resting → activated; diffusion pseudotime), between states written as marker rules.",
+      ("PT: Spearman ≥ 0.9 with the planted position", "each declared end has its own lineage",
+       "branch assignment ≥ 90 % correct past the branch point", "endothelium: Spearman ≥ 0.9"),
+      "validation", "A", "E4", ("G5",), "uns05_trajectories", needs=("harmonypy", "leidenalg", "vtea_core")),
+    R("VV-UNS-06", "Unsupervised", "Cohort tests along trajectories are calibrated and powered",
+      "Cohorts shall be compared along trajectories and over clusters with the donor as the unit: progression "
+      "(mean pseudotime, shares of branches) and cluster proportions per donor, as experiment outcomes (E4.11). "
+      "Along-pseudotime expression follows.",
+      "experiments.spec (progression, clusters); experiments.aggregate (progression, clusters, analysis_run); "
+      "stats.analyse (unit-level OLS for progression; composition models for clusters)",
+      "Test: an experiment over S5 with progression outcomes on the PT and endothelial trajectories and a clusters "
+      "outcome, AKI and CKD against REF; per-donor values against the planted donor positions (truth/s5_donors.csv); "
+      "1,000 permutations of the cohorts among REF and AKI donors.",
+      ("per-donor mean pseudotime follows the planted positions", "per-donor failed share follows the planted share",
+       "the AKI shift is detected along both lineages", "the CKD excess of failed repair is detected",
+       "the donor-level test holds its level under permutation", "a pooled-cell test is anticonservative",
+       "cluster counts equal an independent count, and the analysis run is recorded"),
+      "validation", "A", "E4", ("G4",), "uns06_cohorts", needs=("harmonypy", "leidenalg", "vtea_core")),
 ]
 
 # Planned requirements of later milestones (VV_PLAN §3): listed for traceability.

@@ -1,0 +1,147 @@
+"""The analysis spec (E4.0): what an unsupervised analysis selects, how it reduces, integrates,
+clusters, and which trajectories it fits between which cell states.
+
+    metaatlas_analysis_version: 1
+    name: kidney-states
+    release: r1
+    select: {cohorts: [REF, AKI, CKD], modality: [snrnaseq]}
+    features: {hvg: 2000}
+    reduce: {pcs: 30}
+    integrate: {method: harmony, batch: [site]}
+    cluster: {resolution: [0.2, 0.5, 1.0], k: 15, stability: {seeds: 3, leave_donors_out: 0.2}}
+    states:
+      PT: {labels: [PT]}
+      PT healthy: {rule: "LRP2 > 4 and HAVCR1 < 3"}
+      PT repaired: {rule: "PROM1 > 4"}
+      PT failed: {rule: "CCL2 > 4"}
+    trajectories:
+      - {name: pt-repair, scope: PT, start: PT healthy, ends: [PT repaired, PT failed]}
+    seed: 0
+
+**Batch keys** (`integrate.batch`): `dataset`, `site`, `run`, `panel_family`, `modality`, or any
+column of the catalogue's dataset view. Correcting by a key that is confounded with the donor
+(one dataset per donor) also removes donor-level biology, such as a cohort's shift along a
+trajectory: prefer keys that vary within donors or groups (site, run).
+
+**States** are named here, inline, or registered (`StateRegistry`, `name@version`); see
+`states.py`. A trajectory runs within its `scope` (a state), from the cluster richest in its
+`start` state to those richest in its `ends`.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from ..experiments.spec import Selection
+from ..pipelines.spec import digest
+
+FORMAT_VERSION = 1
+BATCH_COLUMNS = {"dataset": "id", "site": "batch.site", "run": "batch.run", "panel_family": "panel.family",
+                 "modality": "modality", "donor": "donor"}
+
+
+class Features(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hvg: int = Field(2000, ge=10)
+    genes: list[str] = []                 # a fixed gene list instead of the highly variable genes
+
+
+class Reduce(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pcs: int = Field(30, ge=2, le=200)
+
+
+class Integrate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    method: Literal["harmony", "none"] = "harmony"
+    batch: list[str] = ["site"]
+
+
+class Stability(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    seeds: int = Field(3, ge=0, le=20)
+    leave_donors_out: float = Field(0.2, ge=0, lt=1)
+    repeats: int = Field(3, ge=0, le=20)
+
+
+class Cluster(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    method: Literal["leiden"] = "leiden"
+    resolution: list[float] = [0.2, 0.5, 1.0]
+    k: int = Field(15, ge=2, le=200)
+    choose: float | None = None           # the resolution to report; default: the most stable, then the lowest
+    stability: Stability = Stability()
+
+    @field_validator("resolution")
+    @classmethod
+    def _positive(cls, v):
+        if not v or any(x <= 0 for x in v):
+            raise ValueError("give at least one resolution, each > 0")
+        return sorted(set(v))
+
+
+class Quality(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    k: int = Field(30, ge=5, le=200)
+    dominated: float = Field(0.5, gt=0, le=1)     # a cluster with more than this share from one donor or batch
+    keys: list[str] = ["donor", "dataset"]
+
+
+class Trajectory(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
+    scope: str
+    start: str
+    ends: list[str] = []
+    method: Literal["slingshot", "dpt"] = "slingshot"
+    hvg: int = Field(500, ge=10)
+    pcs: int = Field(15, ge=2, le=100)
+    dcs: int = Field(3, ge=1, le=20)          # diffusion components the curves are fitted in
+    clusters: int = Field(8, ge=2, le=50)     # k-means clusters in that space, the nodes of the lineage tree
+
+
+class AnalysisSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    metaatlas_analysis_version: int = FORMAT_VERSION
+    name: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
+    description: str = ""
+    release: str = Field(min_length=1)
+    select: Selection
+    features: Features = Features()
+    reduce: Reduce = Reduce()
+    integrate: Integrate = Integrate()
+    cluster: Cluster = Cluster()
+    quality: Quality = Quality()
+    states: dict[str, Any] = {}
+    trajectories: list[Trajectory] = []
+    seed: int = 0
+
+    @model_validator(mode="after")
+    def _check(self):
+        from .states import CellState
+        for name, d in self.states.items():
+            if not (isinstance(d, str) and "@" in d):
+                CellState(name=name, definition=d)          # raises on a bad definition
+        names = set(self.states)
+        seen = set()
+        for t in self.trajectories:
+            if t.name in seen:
+                raise ValueError(f"trajectory {t.name!r} twice")
+            seen.add(t.name)
+            for s in [t.scope, t.start, *t.ends]:
+                if s not in names:
+                    raise ValueError(f"trajectory {t.name!r}: state {s!r} is not in states")
+        return self
+
+    def hash(self) -> str:
+        d = self.model_dump(mode="json")
+        d.pop("name")
+        d.pop("description")
+        return digest(d)
+
+
+def load(path) -> AnalysisSpec:
+    return AnalysisSpec.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")))

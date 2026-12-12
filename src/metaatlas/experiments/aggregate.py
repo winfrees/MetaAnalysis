@@ -282,3 +282,99 @@ def niche(objects_store, units: pd.DataFrame, nc: Niche, registry, level="unit")
     out = ab.rename(columns={"niche": "cell_type", "windows": "count"})[
         ["unit", "cell_type", "count", "total", "proportion", "definition"]]
     return out.reset_index(drop=True), aw[cols]
+
+
+def analysis_run(objects_store, analysis: str, run: str | None = None):
+    """The folder of an unsupervised analysis run (E4) in the store beside the object store:
+    `run`, or the latest run of `analysis` (name, or name@version: its latest run of that version)."""
+    import json
+    root = Path(objects_store.root).parent / "analyses"
+    name, _, version = analysis.partition("@")
+    runs = root / name / "runs"
+    if run:
+        f = runs / run
+        if not (f / "run.json").exists():
+            raise ValueError(f"no run {run!r} of analysis {name!r}")
+        return f
+    cands = []
+    for rj in sorted(runs.glob("*/run.json")) if runs.exists() else []:
+        r = json.loads(rj.read_text(encoding="utf-8"))
+        if not version or int(version) == r["version"]:
+            cands.append((r["finished"], rj.parent.name, rj.parent))
+    if not cands:
+        raise ValueError(f"analysis {analysis!r} has no run (metaatlas analyses run)")
+    return max(cands)[2]
+
+
+def clusters(objects_store, units: pd.DataFrame, cl) -> tuple[pd.DataFrame, list[str]]:
+    """Cluster counts per unit (E4.11), in the composition table's shape (unit, cell_type, count,
+    total, proportion) with the analysis run named; and notes."""
+    import json
+    f = analysis_run(objects_store, cl.analysis, cl.run)
+    q = json.loads((f / "quality.json").read_text(encoding="utf-8"))
+    res = q["chosen"] if cl.resolution is None else cl.resolution
+    cells = pd.read_parquet(f / "cells.parquet")
+    col = f"cluster@{res:g}"
+    if col not in cells.columns:
+        raise ValueError(f"run {f.name} has no clustering at resolution {res:g}")
+    unit_of = dict(zip(units["dataset_id"], units["unit"], strict=True))
+    notes = []
+    missing = sorted(set(unit_of) - set(cells["dataset"]))
+    if missing:
+        notes.append(f"{len(missing)} dataset(s) are not in analysis run {f.name}: " + ", ".join(missing[:10]))
+    c = cells[cells["dataset"].isin(unit_of)].assign(unit=lambda d: d["dataset"].map(unit_of))
+    names = sorted(set(cells[col].tolist())) if cl.clusters is None else list(cl.clusters)
+    tab = (c[c[col].isin(names)].groupby(["unit", col]).size().unstack(fill_value=0)
+           .reindex(columns=names, fill_value=0))
+    out = tab.stack().rename("count").reset_index().rename(columns={col: "cluster"})
+    out["cell_type"] = "cluster " + out["cluster"].astype(str)
+    out["total"] = out.groupby("unit")["count"].transform("sum")
+    out["proportion"] = out["count"] / out["total"].where(out["total"] > 0)
+    out["analysis_run"] = f"{f.parent.parent.name}/{f.name}"
+    out["resolution"] = res
+    return out[["unit", "cell_type", "count", "total", "proportion", "analysis_run", "resolution"]], notes
+
+
+def progression(objects_store, units: pd.DataFrame, pg) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+    """Per unit (E4.11): `mean pseudotime` of its cells in the trajectory, and for Slingshot the
+    share of its cells on each declared end's lineage among those past the trunk (the cells
+    whose main lineage ends in a declared end state). Returns (unit table: unit, measure, value,
+    cells; the cells: dataset, row, unit, pseudotime, lineage; notes)."""
+    import json
+    f = analysis_run(objects_store, pg.analysis, pg.run)
+    tp = f / f"trajectory_{pg.trajectory}.parquet"
+    if not tp.exists():
+        raise ValueError(f"run {f.name} has no trajectory {pg.trajectory!r}")
+    t = pd.read_parquet(tp)
+    info = json.loads((f / f"trajectory_{pg.trajectory}.json").read_text(encoding="utf-8"))
+    unit_of = dict(zip(units["dataset_id"], units["unit"], strict=True))
+    t = t[t["dataset"].isin(unit_of) & t["pseudotime"].notna()].assign(unit=lambda d: d["dataset"].map(unit_of))
+    notes = []
+    n = t.groupby("unit").size()
+    few = sorted(n[n < pg.min_cells].index)
+    if few:
+        notes.append(f"{len(few)} unit(s) with fewer than {pg.min_cells} cells in the trajectory are left out")
+    t = t[~t["unit"].isin(few)]
+    rows = [{"unit": u, "measure": "mean pseudotime", "value": float(g["pseudotime"].mean()), "cells": len(g)}
+            for u, g in t.groupby("unit")]
+    lin = info.get("lineage_of_end") or {}
+    if info.get("method") == "slingshot" and len(lin) > 1:
+        # past the trunk: cells whose main lineage is a declared one and which are not on every declared
+        # lineage at once (weights for each declared lineage clearly above the others)
+        decl = {e: j for e, j in lin.items() if j}
+        wcols = {e: f"weight_{j}" for e, j in decl.items() if f"weight_{j}" in t.columns}
+        if wcols:
+            W = t[list(wcols.values())].to_numpy()
+            top = W.max(1)
+            off = (W < top[:, None] - 0.5).any(1)      # one declared lineage clearly ahead of another
+            main = np.array(list(wcols))[W.argmax(1)]
+            for u, g in t.assign(_off=off, _main=main).groupby("unit"):
+                past = g[g["_off"]]
+                for e in wcols:
+                    rows.append({"unit": u, "measure": f"share {e}",
+                                 "value": float((past["_main"] == e).mean()) if len(past) else np.nan,
+                                 "cells": len(past)})
+    out = pd.DataFrame(rows, columns=["unit", "measure", "value", "cells"])
+    out["analysis_run"] = f"{f.parent.parent.name}/{f.name}"
+    cells = t[["dataset", "row", "unit", "pseudotime", "lineage"]].copy()
+    return out, cells, notes

@@ -30,6 +30,23 @@ between cohorts is made on donor-level summaries**, with the models of M5 and E1
 pseudobulk model) and parts of E2 (the Visium import and the embedding views), and uses E3
 (niches) where available.
 
+**Built so far (E4 step 1, 2026-12-12):** see [../unsupervised.md](../unsupervised.md).
+- **Built:**
+  - E4.0: the spec, versioned specs and run folders;
+  - E4.2: PCA, Harmony and diffusion maps;
+  - E4.3: Leiden over resolutions, stability and markers;
+  - E4.4: iLISI, kBET, cLISI and silhouette, over-correction and dominated-cluster flags;
+  - E4.6: Slingshot from vtea-core in diffusion space, and diffusion pseudotime;
+  - E4.13: tier S5, as snRNA-seq;
+  - E4.15: states from labels, clusters and marker rules, as versioned records;
+  - E4.11 progression and cluster outcomes;
+  - VV-UNS-01 to 06 on snRNA-seq.
+- **Still to come:**
+  - sketching and SLURM/GPU engines;
+  - imaging feature spaces;
+  - scVI;
+  - the remaining tasks.
+
 ## 0. Answers that shape this plan (2026-12-06)
 
 | Question | Answer | What it changes |

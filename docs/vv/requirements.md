@@ -93,6 +93,12 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-NBH-06 | Neighbourhoods | Cohort differences in niches are found and calibrated | validation | A | E3 | G4 | checked |
 | VV-NBH-08 | Neighbourhoods | Niche versions and provenance | verification | A | E3 | G6 | checked |
 | VV-NBH-11 | Neighbourhoods | Slab thickness | validation | B | E3 | G5 | checked |
+| VV-UNS-01 | Unsupervised | Reduction, integration and clustering are computed exactly | verification | A | E4 | G6 | checked |
+| VV-UNS-02 | Unsupervised | Integration removes batch and keeps biology | validation | A | E4 | G5 | checked |
+| VV-UNS-03 | Unsupervised | Clusters recover the planted types and states | validation | A | E4 | G5 | checked |
+| VV-UNS-04 | Unsupervised | Artefact and unstable clusters are flagged | validation | A | E4 | G4 | checked |
+| VV-UNS-05 | Unsupervised | Trajectories recover pseudotime and branches | validation | A | E4 | G5 | checked |
+| VV-UNS-06 | Unsupervised | Cohort tests along trajectories are calibrated and powered | validation | A | E4 | G4 | checked |
 | VV-UX-01 | GUI | Users can do the main tasks | validation | B | M7 | G2 | planned |
 | VV-PERF-01 | Performance | The catalogue is fast at atlas scale | verification | B | M8 | G1 | planned |
 | VV-PERF-02 | Performance | Aggregation scales | verification | B | M8 | G4 | planned |
@@ -107,9 +113,9 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-VIZ-10, VV-VIZ-12, VV-VIZ-06, VV-VIZ-07, VV-NBH-09, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
-| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-NBH-06, VV-PERF-02 |
-| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-07, VV-NBH-12, VV-NBH-10, VV-NBH-14, VV-NBH-11 |
-| G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-NBH-08, VV-SEC-02, VV-PUB-01 |
+| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-NBH-06, VV-UNS-04, VV-UNS-06, VV-PERF-02 |
+| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-07, VV-NBH-12, VV-NBH-10, VV-NBH-14, VV-NBH-11, VV-UNS-02, VV-UNS-03, VV-UNS-05 |
+| G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-NBH-08, VV-UNS-01, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
 
 ## VV-H-01: The synthetic atlas generator produces what its parameters say
@@ -1532,3 +1538,111 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - rare types are found more often in thicker windows, as the planted density predicts
 
 *kind: validation; risk class B; gate E3; goals G5*
+
+## VV-UNS-01: Reduction, integration and clustering are computed exactly
+
+**Requirement.** PCA, Harmony and Leiden shall equal their reference implementations on the same input and seed, and the same spec, release and seed shall give identical results (E4.0–E4.2).
+
+**Feature.** unsupervised.methods (pca, harmony, leiden); unsupervised.run (Analyses.run)
+
+**Method.** Test: tier S5 (vv.synth.trajectories: 20 donors' snRNA-seq with planted site and dataset batch effects) analysed by the spec of vv.checks.unsupervised; the run's embedding against NumPy's SVD of the scaled variable genes, harmonypy called directly, leidenalg on the same graph; the analysis run again.
+
+**Acceptance criteria.**
+
+- PCA equals NumPy's SVD (signs aside)
+- Harmony equals harmonypy
+- Leiden equals leidenalg
+- a rerun is identical
+
+*kind: verification; risk class A; gate E4; goals G6*
+
+## VV-UNS-02: Integration removes batch and keeps biology
+
+**Requirement.** Integration shall mix the batches as well as a batch-free control does, keep the planted types apart as well as that control, and flag a run that merges types (E4.2).
+
+**Feature.** unsupervised.methods (harmony, lisi, kbet, label_conservation); unsupervised.run (quality.json)
+
+**Method.** Test: S5 with its batch effects (Harmony on site) against the same nuclei written without them (trajectories.add(batch=False), no integration); an extra integration on a key that follows PT vs endothelium, which merges them.
+
+**Acceptance criteria.**
+
+- site iLISI after Harmony reaches the control's
+- kBET after Harmony reaches the control's
+- without integration the sites are not mixed
+- cLISI of the planted populations within 0.05 of the control
+- silhouette within 0.05 of the control
+- the run is not flagged as over-corrected
+- a run merging two types is flagged
+
+*kind: validation; risk class A; gate E4; goals G5*
+
+## VV-UNS-03: Clusters recover the planted types and states
+
+**Requirement.** The chosen clustering shall recover the planted populations, including a sub-type the hierarchy lacks (E4.3). Xenium and imaging (ARI ≥ 0.75) follow with their tiers.
+
+**Feature.** unsupervised.run (Leiden per resolution, the chosen resolution)
+
+**Method.** Test: S5; the chosen clusters against the planted types, with the myofibroblasts (labelled Fibroblast) and the artefact as their own populations.
+
+**Acceptance criteria.**
+
+- ARI ≥ 0.85 (snRNA-seq)
+- every cluster mostly one population
+- the myofibroblasts are their own cluster
+
+*kind: validation; risk class A; gate E4; goals G5*
+
+## VV-UNS-04: Artefact and unstable clusters are flagged
+
+**Requirement.** A cluster dominated by one donor or dataset shall be flagged, and every resolution's stability across seeds and with donors left out reported (E4.3).
+
+**Feature.** unsupervised.methods (dominated, stability); unsupervised.run (quality.json flags, resolutions)
+
+**Method.** Test: S5's planted artefact (8 % of one AKI donor's nuclei, stressed, labelled PT).
+
+**Acceptance criteria.**
+
+- the artefact is one cluster
+- it is flagged as one donor's
+- no planted type is flagged
+- the chosen resolution reaches ARI ≥ 0.9 across seeds and with donors left out
+- stability is reported for every resolution
+
+*kind: validation; risk class A; gate E4; goals G4*
+
+## VV-UNS-05: Trajectories recover pseudotime and branches
+
+**Requirement.** A trajectory between user-defined states shall order the cells by the planted position and assign cells past a branch point to the right branch (E4.4, E4.6). Imaging (ρ ≥ 0.8) and R Slingshot fixtures follow.
+
+**Feature.** unsupervised.states (marker rules within labels); unsupervised.run (_trajectory: diffusion map, k-means, Slingshot from vtea-core, or diffusion pseudotime)
+
+**Method.** Test: S5's branching PT lineage (healthy → injured → repaired or failed; Slingshot) and linear endothelial lineage (resting → activated; diffusion pseudotime), between states written as marker rules.
+
+**Acceptance criteria.**
+
+- PT: Spearman ≥ 0.9 with the planted position
+- each declared end has its own lineage
+- branch assignment ≥ 90 % correct past the branch point
+- endothelium: Spearman ≥ 0.9
+
+*kind: validation; risk class A; gate E4; goals G5*
+
+## VV-UNS-06: Cohort tests along trajectories are calibrated and powered
+
+**Requirement.** Cohorts shall be compared along trajectories and over clusters with the donor as the unit: progression (mean pseudotime, shares of branches) and cluster proportions per donor, as experiment outcomes (E4.11). Along-pseudotime expression follows.
+
+**Feature.** experiments.spec (progression, clusters); experiments.aggregate (progression, clusters, analysis_run); stats.analyse (unit-level OLS for progression; composition models for clusters)
+
+**Method.** Test: an experiment over S5 with progression outcomes on the PT and endothelial trajectories and a clusters outcome, AKI and CKD against REF; per-donor values against the planted donor positions (truth/s5_donors.csv); 1,000 permutations of the cohorts among REF and AKI donors.
+
+**Acceptance criteria.**
+
+- per-donor mean pseudotime follows the planted positions
+- per-donor failed share follows the planted share
+- the AKI shift is detected along both lineages
+- the CKD excess of failed repair is detected
+- the donor-level test holds its level under permutation
+- a pooled-cell test is anticonservative
+- cluster counts equal an independent count, and the analysis run is recorded
+
+*kind: validation; risk class A; gate E4; goals G4*

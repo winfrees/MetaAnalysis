@@ -1,0 +1,440 @@
+"""Checks for extension E4, unsupervised analysis: VV-UNS-01 to 05 on tier S5.
+
+One catalogue holds S5's snRNA-seq datasets (with planted site and dataset batch effects); a
+control catalogue holds the same nuclei without them (`trajectories.add(batch=False)`). The
+main analysis clusters every nucleus and fits two trajectories between states written as
+marker rules (PT: healthy → repaired / failed; endothelium: resting → activated).
+"""
+from __future__ import annotations
+
+import shutil
+
+import numpy as np
+import pandas as pd
+
+from ...objects import ObjectStore
+from ..synth import trajectories as T
+from . import Context, Result
+
+STATES = {
+    "PT": {"labels": ["PT"]},
+    "PT healthy": {"rule": "LRP2 > 3.6", "within": "PT"},
+    "PT repaired": {"rule": "PROM1 > 2.6", "within": "PT"},
+    "PT failed": {"rule": "CCL2 > 3.3", "within": "PT"},
+    "EC": {"labels": ["Endothelial"]},
+    "EC resting": {"rule": "PLVAP > 3.3", "within": "EC"},
+    "EC activated": {"rule": "SELE > 3.9", "within": "EC"},
+}
+TRAJECTORIES = [
+    {"name": "pt", "scope": "PT", "start": "PT healthy", "ends": ["PT repaired", "PT failed"]},
+    # one unbranched lineage: diffusion pseudotime (Slingshot adds a lineage per leaf of its tree)
+    {"name": "ec", "scope": "EC", "start": "EC resting", "ends": ["EC activated"], "method": "dpt"},
+]
+
+
+def _catalog(ctx, key, batch=True):
+    folder = ctx.scratch(f"{key}-truth")
+    shutil.copytree(ctx.truth, folder, dirs_exist_ok=True)
+    summary = T.add(folder, batch=batch)
+    cat = ctx.new_catalog(key)
+    rep = cat.import_manifest(folder / "manifest")
+    if not rep.ok:
+        raise RuntimeError("the manifest with tier S5 does not import: " + "; ".join(map(str, rep.errors))[:500])
+    cat.freeze("synthetic-kidney", "r1")
+    res = ObjectStore.of(cat).ingest(cat, summary["datasets"])
+    if any(r.status == "failed" for r in res):
+        raise RuntimeError("S5 datasets failed to ingest: " + "; ".join(r.message for r in res
+                                                                       if r.status == "failed")[:500])
+    return folder, cat, summary
+
+
+def spec(summary, **kw):
+    from ...unsupervised.spec import AnalysisSpec
+    d = {"name": kw.pop("name", "vv-s5"), "release": "r1",
+         "select": {"cohorts": sorted(T.COHORTS), "modality": ["snrnaseq"], "datasets": summary["datasets"]},
+         "features": {"hvg": 500}, "reduce": {"pcs": 30}, "integrate": {"method": "harmony", "batch": ["site"]},
+         "cluster": {"resolution": [0.1, 0.2, 0.4]}, "states": STATES, "trajectories": TRAJECTORIES, "seed": 0}
+    d.update(kw)
+    return AnalysisSpec.model_validate(d)
+
+
+def setup(ctx: Context):
+    """S5 (with batches) and its control (without), each analysed once."""
+    if "e4" in ctx.memo:
+        return ctx.memo["e4"]
+    from ...unsupervised import Analyses
+    folder, cat, summary = _catalog(ctx, "e4")
+    run = Analyses(cat).run(spec(summary))
+    truth = truth_cells(folder, summary)
+    ctx.memo["e4"] = (folder, cat, summary, run, truth)
+    return ctx.memo["e4"]
+
+
+def control(ctx: Context):
+    if "e4c" in ctx.memo:
+        return ctx.memo["e4c"]
+    from ...unsupervised import Analyses
+    folder, cat, summary = _catalog(ctx, "e4c", batch=False)
+    run = Analyses(cat).run(spec(summary, integrate={"method": "none", "batch": ["site"]}, trajectories=[]))
+    ctx.memo["e4c"] = (folder, cat, summary, run)
+    return ctx.memo["e4c"]
+
+
+def truth_cells(folder, summary) -> pd.DataFrame:
+    parts = [pd.read_csv(folder / "truth" / "s5" / f"{d}.cells.csv").assign(dataset=d) for d in summary["datasets"]]
+    return pd.concat(parts, ignore_index=True)
+
+
+def cells_of(run) -> pd.DataFrame:
+    from pathlib import Path
+    return pd.read_parquet(Path(run["folder"]) / "cells.parquet")
+
+
+def trajectory_of(run, name):
+    import json
+    from pathlib import Path
+    f = Path(run["folder"])
+    return pd.read_parquet(f / f"trajectory_{name}.parquet"), json.loads((f / f"trajectory_{name}.json").read_text())
+
+
+def truth_label(t: pd.DataFrame) -> np.ndarray:
+    """The planted populations: the types, with the myofibroblasts and the artefact apart."""
+    lab = t["type"].astype(str).to_numpy().copy()
+    lab[t["myofibroblast"].to_numpy() == 1] = "Myofibroblast"
+    lab[t["artefact"].to_numpy() == 1] = "(artefact)"
+    return lab
+
+
+def _quality(run):
+    import json
+    from pathlib import Path
+    return json.loads((Path(run["folder"]) / "quality.json").read_text())
+
+
+def _matrix(cat, run):
+    """The run's log-normalised counts and variable genes, rebuilt from the catalogue."""
+    from pathlib import Path
+
+    from ...unsupervised import Analyses
+    from ...unsupervised import methods as M
+    a = Analyses(cat)
+    spec = a.get(run["ref"])
+    X, genes, cells = a._cells(spec, a.datasets(spec))
+    emb = np.load(Path(run["folder"]) / "embedding.npz", allow_pickle=False)
+    gi = {g: j for j, g in enumerate(genes)}
+    hv = np.array([gi[g] for g in emb["genes"]])
+    return M.log_cp10k(X), hv, cells, emb, spec
+
+
+def uns01_exact(ctx: Context) -> Result:
+    """VV-UNS-01: reduction, integration and clustering equal direct calls of the reference
+    implementations, and a rerun is identical."""
+    from pathlib import Path
+
+    import harmonypy
+    import igraph as ig
+    import leidenalg
+
+    from ...unsupervised import Analyses
+    from ...unsupervised import methods as M
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    L, hv, cells, emb, spec = _matrix(cat, run)
+    Z = M.scale(L[:, hv])
+    # PCA against NumPy's SVD, signs aside
+    Zc = Z - Z.mean(0)
+    U, S, _ = np.linalg.svd(Zc, full_matrices=False)
+    ref = (U * S)[:, : spec.reduce.pcs]
+    P = emb["pca"]
+    sign = np.sign((ref * P).sum(0))
+    d_pca = float(np.abs(P - ref * sign).max() / np.abs(ref).max())
+    res.add("PCA equals NumPy's SVD of the scaled variable genes (signs aside)", d_pca <= lim["uns01_pca"],
+            f"largest difference {d_pca:.1e} of the largest score (limit {lim['uns01_pca']:g})")
+    # Harmony against harmonypy called directly
+    meta = cells[spec.integrate.batch].astype(str).reset_index(drop=True)
+    h = harmonypy.run_harmony(P, meta, list(spec.integrate.batch), random_state=spec.seed, verbose=False)
+    Hd = np.asarray(h.Z_corr)
+    Hd = Hd.T if Hd.shape[0] != len(P) else Hd
+    d_h = float(np.abs(emb["integrated"] - Hd).max())
+    res.add("Harmony equals harmonypy on the same embedding, keys and seed", d_h <= lim["uns01_harmony"],
+            f"largest difference {d_h:.1e} (limit {lim['uns01_harmony']:g}; the R package's fixtures are to come)")
+    # Leiden against leidenalg on the same graph
+    H = emb["integrated"]
+    e = M.graph_edges(M.knn(H, spec.cluster.k))
+    g = ig.Graph(n=len(H), edges=e.tolist(), directed=False)
+    part = leidenalg.find_partition(g, leidenalg.RBConfigurationVertexPartition,
+                                    resolution_parameter=run["chosen_resolution"], seed=spec.seed, n_iterations=-1)
+    c = cells_of(run)
+    same = M.ari(c["cluster"], part.membership)
+    res.add("Leiden equals leidenalg on the same graph, resolution and seed", same == 1.0,
+            f"ARI {same:.6f} (the same partition, numbered by size)")
+    # a rerun is identical
+    run2 = Analyses(cat).run(run["ref"])
+    f1, f2 = Path(run["folder"]), Path(run2["folder"])
+    c2 = cells_of(run2)
+    e2 = np.load(f2 / "embedding.npz")
+    t1, _ = trajectory_of(run, "pt")
+    t2, _ = trajectory_of(run2, "pt")
+    ident = (c.equals(c2) and np.array_equal(emb["integrated"], e2["integrated"])
+             and t1.equals(t2) and (f1 / "quality.json").read_text() == (f2 / "quality.json").read_text())
+    res.add("the same spec, release and seed give identical results", ident,
+            f"cells, clusters, embedding, quality and trajectory {'identical' if ident else 'differ'} "
+            f"({run['run_id']} vs {run2['run_id']}, the same version {run2['ref']})")
+    res.metrics.update({"pca_diff": d_pca, "harmony_diff": d_h, "leiden_ari": same})
+    return res
+
+
+def uns02_integration(ctx: Context) -> Result:
+    """VV-UNS-02: Harmony mixes the planted sites as well as a batch-free control, keeps the
+    types apart as well as the control, and a run that merges types is flagged."""
+    from ...unsupervised import methods as M
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    cfolder, _, csummary, crun = control(ctx)
+    q, qc = _quality(run), _quality(crun)
+    i, ic = q["integration"]["site"], qc["integration"]["site"]
+    res.add("site mixing (iLISI) after Harmony reaches the batch-free control's",
+            i["ilisi_after"] >= ic["ilisi_before"] - lim["uns02_ilisi"],
+            f"iLISI {i['ilisi_before']:.2f} → {i['ilisi_after']:.2f} of {i['levels']}; control "
+            f"{ic['ilisi_before']:.2f} (within {lim['uns02_ilisi']})")
+    res.add("kBET's rejection rate after Harmony reaches the control's",
+            i["kbet_after"] <= ic["kbet_before"] + lim["uns02_kbet"],
+            f"{i['kbet_before']:.2f} → {i['kbet_after']:.2f}; control {ic['kbet_before']:.2f} "
+            f"(within {lim['uns02_kbet']})")
+    res.add("without integration the planted sites are not mixed (the test has power)",
+            i["ilisi_before"] < ic["ilisi_before"] - lim["uns02_ilisi"],
+            f"iLISI before {i['ilisi_before']:.2f} vs control {ic['ilisi_before']:.2f}")
+    # label conservation against the control, on the planted populations
+    from pathlib import Path
+    tl = cells_of(run).merge(truth, on=["dataset", "row"])
+    tlc = cells_of(crun).merge(truth_cells(cfolder, csummary), on=["dataset", "row"])
+    emb = np.load(Path(run["folder"]) / "embedding.npz")
+    embc = np.load(Path(crun["folder"]) / "embedding.npz")
+    lab, labc = truth_label(tl), truth_label(tlc)
+    k = 30
+    a = M.label_conservation(emb["pca"], emb["integrated"], lab, k)
+    b = M.label_conservation(embc["pca"], embc["pca"], labc, k)
+    for name in ("clisi", "silhouette"):
+        d = abs(a[f"{name}_after"] - b[f"{name}_before"])
+        res.add(f"{name} of the planted populations within {lim['uns02_labels']} of the control's",
+                d <= lim["uns02_labels"], f"{a[f'{name}_after']:.3f} vs control {b[f'{name}_before']:.3f}")
+    res.add("the run is not flagged as over-corrected", not q.get("over_corrected", True),
+            f"labels before/after {q.get('labels')}")
+    # over-correction: a linear correction (each batch centred) by a key that follows the types
+    # (PT in one 'batch', endothelium in the other) moves the two onto each other; the flag must
+    # show it. (Harmony itself does not merge types even then: its clusters keep them apart.)
+    pick = np.isin(lab, ["PT", "Endothelial"])
+    Pp = emb["pca"][pick]
+    key = lab[pick] == "PT"
+    Hbad = Pp.copy()
+    for v in (True, False):
+        Hbad[key == v] -= Pp[key == v].mean(0)
+    bad = M.label_conservation(Pp, Hbad, lab[pick], k)
+    good = M.label_conservation(Pp, emb["integrated"][pick], lab[pick], k)
+    res.add("a run that merges two planted types is flagged as over-corrected, and the real run is not",
+            bad["over_corrected"] and not good["over_corrected"],
+            f"each batch centred, by a key confounded with PT vs endothelium: silhouette "
+            f"{bad['silhouette_before']:.2f} → {bad['silhouette_after']:.2f}, cLISI {bad['clisi_before']:.2f} → "
+            f"{bad['clisi_after']:.2f}; Harmony by site: silhouette {good['silhouette_after']:.2f}")
+    res.metrics.update({"ilisi": i, "ilisi_control": ic, "labels": a, "labels_control": b, "over_corrected": bad})
+    return res
+
+
+def uns03_clusters(ctx: Context) -> Result:
+    """VV-UNS-03: the chosen clusters recover the planted populations (snRNA-seq)."""
+    from ...unsupervised import methods as M
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    c = cells_of(run).merge(truth, on=["dataset", "row"])
+    lab = truth_label(c)
+    a = M.ari(c["cluster"], lab)
+    res.add(f"ARI of the chosen clusters against the planted types ≥ {lim['uns03_ari']}", a >= lim["uns03_ari"],
+            f"{a:.3f} at resolution {run['chosen_resolution']:g}, {run['clusters']} clusters, {len(c)} nuclei")
+    tab = pd.crosstab(c["cluster"], lab)
+    purity = float((tab.max(axis=1) / tab.sum(axis=1)).min())
+    res.add("every cluster is mostly one planted population", purity >= lim["uns03_purity"],
+            f"least pure cluster {purity:.1%}")
+    res.add("the planted sub-type the hierarchy lacks (myofibroblasts) is its own cluster",
+            float(tab["Myofibroblast"].max() / tab["Myofibroblast"].sum()) >= lim["uns03_purity"]
+            and float(tab["Myofibroblast"].max() / tab.loc[tab["Myofibroblast"].idxmax()].sum()) >= lim["uns03_purity"],
+            f"largest cluster share {tab['Myofibroblast'].max() / tab['Myofibroblast'].sum():.1%}")
+    res.tables["uns03_clusters"] = tab.reset_index()
+    res.metrics.update({"ari": a, "purity": purity})
+    return res
+
+
+def uns04_flags(ctx: Context) -> Result:
+    """VV-UNS-04: the planted artefact is flagged as one donor's cluster; stability is reported and
+    the stable resolutions reach ARI ≥ 0.9 across seeds."""
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    q = _quality(run)
+    c = cells_of(run).merge(truth, on=["dataset", "row"])
+    art = c["artefact"] == 1
+    acl = int(c.loc[art, "cluster"].mode()[0])
+    share = float((c.loc[art, "cluster"] == acl).mean())
+    flagged = {(f["cluster"], f["key"]) for f in q["flags"]}
+    res.add("the planted artefact is (nearly all) one cluster", share >= lim["uns04_artefact"],
+            f"{share:.1%} of its {int(art.sum())} nuclei in cluster {acl}")
+    res.add("that cluster is flagged as dominated by one donor", (acl, "donor") in flagged,
+            f"flags {sorted(flagged)}")
+    others = {cl for cl, k in flagged if k == "donor"} - {acl}
+    res.add("no planted type is flagged", not others, f"other flagged clusters: {sorted(others) or 'none'}")
+    stable = [r for r in q["resolutions"] if r["resolution"] == q["chosen"]][0]
+    res.add(f"the chosen resolution is stable across seeds (ARI ≥ {lim['uns04_seeds']}) and with donors left out",
+            stable["ari_seeds"] >= lim["uns04_seeds"] and stable["ari_leave_donors_out"] >= lim["uns04_seeds"],
+            f"seeds {stable['ari_seeds']:.3f}, donors left out {stable['ari_leave_donors_out']:.3f}")
+    res.add("stability is reported for every resolution",
+            all(r["ari_seeds"] is not None and r["ari_leave_donors_out"] is not None for r in q["resolutions"]),
+            "; ".join(f"{r['resolution']:g}: k={r['clusters']}, seeds {r['ari_seeds']:.3f}, "
+                      f"donors {r['ari_leave_donors_out']:.3f}" for r in q["resolutions"]))
+    res.metrics.update({"resolutions": q["resolutions"], "artefact_share": share})
+    return res
+
+
+def uns05_trajectories(ctx: Context) -> Result:
+    """VV-UNS-05: pseudotime and branches between marker-rule states recover the planted lineages."""
+    from scipy.stats import spearmanr
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    t, info = trajectory_of(run, "pt")
+    m = t.merge(truth, on=["dataset", "row"])
+    ok = m["s"].notna()
+    rho = float(spearmanr(m.loc[ok, "pseudotime"], m.loc[ok, "s"]).statistic)
+    res.add(f"PT (branching, Slingshot): Spearman with the true position ≥ {lim['uns05_rho']}",
+            rho >= lim["uns05_rho"], f"{rho:.3f} over {int(ok.sum())} nuclei, {info['lineages']} lineages")
+    lin = info["lineage_of_end"]
+    res.add("each declared end has its own lineage",
+            None not in lin.values() and len(set(lin.values())) == len(lin), f"{lin}")
+    past = ok & (m["s"] > T.BRANCH + lim["uns05_margin"]) & (m["branch"] >= 0)
+    want = np.where(m.loc[past, "branch"] == 1, lin.get("PT failed"), lin.get("PT repaired"))
+    acc = float((m.loc[past, "lineage"].to_numpy() == want).mean())
+    res.add(f"branch assignment past the branch point ≥ {lim['uns05_branch']:.0%} correct", acc >= lim["uns05_branch"],
+            f"{acc:.1%} of {int(past.sum())} nuclei with s > {T.BRANCH + lim['uns05_margin']:g}")
+    te, ie = trajectory_of(run, "ec")
+    me = te.merge(truth, on=["dataset", "row"])
+    ok = me["a"].notna()
+    rho_e = float(spearmanr(me.loc[ok, "pseudotime"], me.loc[ok, "a"]).statistic)
+    res.add(f"endothelium (linear, diffusion pseudotime): Spearman ≥ {lim['uns05_rho']}", rho_e >= lim["uns05_rho"],
+            f"{rho_e:.3f} over {int(ok.sum())} nuclei")
+    res.notes.append("Trajectories run in diffusion-map space of their scope (its own variable genes, PCA and "
+                     "Harmony). States are marker rules within the PT and endothelial labels. R Slingshot "
+                     "fixtures (verification) are to come.")
+    res.metrics.update({"pt_rho": rho, "pt_branch": acc, "ec_rho": rho_e})
+    return res
+
+
+def _experiment(ctx, cat, summary, run):
+    from ...experiments.run import Experiments
+    from ...experiments.spec import ExperimentSpec
+    if "e4-exp" not in ctx.memo:
+        a = {"analysis": run["ref"], "run": run["run_id"]}
+        spec = ExperimentSpec(
+            name="vv-uns06", release="r1", source={"objects": "ingested"},
+            select={"cohorts": sorted(T.COHORTS), "datasets": summary["datasets"]},
+            design={"outcomes": [{"progression": {**a, "trajectory": "pt"}},
+                                 {"progression": {**a, "trajectory": "ec"}},
+                                 {"clusters": a}],
+                    "contrasts": [["AKI", "REF"], ["CKD", "REF"]]}, seed=0)
+        ex = Experiments(cat)
+        ctx.memo["e4-exp"] = ex.run(ex.plan(spec))
+    return ctx.memo["e4-exp"]
+
+
+def uns06_cohorts(ctx: Context) -> Result:
+    """VV-UNS-06: cohorts compared along trajectories with the donor as the unit: the per-donor
+    progression follows the planted donor positions, the planted shifts are detected, tests on
+    donor summaries hold their level under permuted cohorts, and a test pooling cells does not."""
+    from pathlib import Path
+
+    from scipy.stats import mannwhitneyu, spearmanr
+
+    from ...stats import linear
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    rec = _experiment(ctx, cat, summary, run)
+    f = Path(rec["folder"])
+    donors = pd.read_csv(folder / "truth" / "s5_donors.csv")
+    units = pd.read_csv(f / "datasets.csv")
+    unit_of = dict(zip(units["id"], units["unit"].astype(str), strict=False))
+    donors["unit"] = donors["dataset"].map(unit_of)
+    pg = pd.read_csv(f / "base" / "progression.csv")
+    pg["unit"] = pg["unit"].astype(str)
+    # 1. the per-donor summaries follow the planted donor positions
+    rows = []
+    for o, measure, col in ((0, "mean pseudotime", "mean_s"), (0, "share PT failed", "failed"),
+                            (1, "mean pseudotime", "mean_a")):
+        y = pg[(pg["outcome"] == o) & (pg["measure"] == measure)].merge(donors, on="unit")
+        rho = float(spearmanr(y["value"], y[col]).statistic)
+        rows.append({"outcome": o, "measure": measure, "truth": col, "donors": len(y), "rho": rho})
+    tab = pd.DataFrame(rows)
+    res.tables["uns06_donor_truth"] = tab
+    worst = tab.loc[tab["measure"] == "mean pseudotime", "rho"].min()
+    res.add(f"per-donor mean pseudotime follows the planted donor positions (Spearman ≥ {lim['uns06_donor_rho']})",
+            worst >= lim["uns06_donor_rho"], "; ".join(f"{r.measure} ({r.truth}): {r.rho:.3f} over {r.donors}"
+                                                       for r in tab.itertuples()))
+    fr = float(tab.loc[tab["measure"] == "share PT failed", "rho"].iloc[0])
+    res.add(f"the per-donor share of failed repair follows the planted share (Spearman ≥ {lim['uns06_share_rho']})",
+            fr >= lim["uns06_share_rho"], f"{fr:.3f}")
+    # 2. the planted shifts are detected
+    r = pd.read_csv(f / "stats" / "results.csv")
+    r = r[r["kind"] == "progression"]
+    hit = r[(r["contrast"] == "AKI vs REF") & (r["outcome"] == 0) & r["feature"].str.startswith("mean pseudotime")]
+    hit_e = r[(r["contrast"] == "AKI vs REF") & (r["outcome"] == 1) & r["feature"].str.startswith("mean pseudotime")]
+    ok = len(hit) == 1 and len(hit_e) == 1 and hit["p"].iloc[0] < 0.05 and hit_e["p"].iloc[0] < 0.05 \
+        and hit["estimate"].iloc[0] > 0 and hit_e["estimate"].iloc[0] > 0
+    res.add("the planted AKI shift along both lineages is detected (AKI vs REF, p < 0.05, positive)", ok,
+            f"PT: {hit[['estimate', 'p']].to_dict('records')}; EC: {hit_e[['estimate', 'p']].to_dict('records')}")
+    fail = r[(r["contrast"] == "CKD vs REF") & (r["outcome"] == 0) & r["feature"].str.startswith("share PT failed")]
+    res.add("the planted CKD excess of failed repair is detected (p < 0.05, positive)",
+            len(fail) == 1 and fail["p"].iloc[0] < 0.05 and fail["estimate"].iloc[0] > 0,
+            f"{fail[['estimate', 'p']].to_dict('records')}")
+    # 3. calibration: cohorts permuted among donors; the donor-level test vs a test pooling cells
+    cells = pd.read_csv(f / "base" / "progression_cells.csv")
+    cells = cells[cells["outcome"] == 0].assign(unit=lambda d: d["unit"].astype(str))
+    y = pg[(pg["outcome"] == 0) & (pg["measure"] == "mean pseudotime")].set_index("unit")["value"]
+    ref_aki = donors[donors["cohort"].isin(["REF", "AKI"])]
+    ids = ref_aki["unit"].to_numpy()
+    n_a = int((ref_aki["cohort"] == "AKI").sum())
+    rng = np.random.default_rng(ctx.spec.seed)
+    reps = lim["uns06_reps"]
+    rej_d = rej_c = 0
+    by_unit = {u: g["pseudotime"].to_numpy() for u, g in cells.groupby("unit")}
+    for _ in range(reps):
+        lab = np.zeros(len(ids), bool)
+        lab[rng.choice(len(ids), n_a, replace=False)] = True
+        X = np.column_stack([np.ones(len(ids)), lab.astype(float)])
+        fit = linear.ols(y.reindex(ids).to_numpy(), X)
+        rej_d += fit.contrast(np.array([0.0, 1.0]))["p"][0] < 0.05
+        a = np.concatenate([by_unit[u] for u in ids[lab]])
+        b = np.concatenate([by_unit[u] for u in ids[~lab]])
+        rej_c += mannwhitneyu(a, b).pvalue < 0.05
+    lo, hi = lim["uns06_band"]
+    res.add(f"under permuted cohorts the donor-level test holds its level ({lo:.1%}–{hi:.1%})",
+            lo <= rej_d / reps <= hi, f"{rej_d / reps:.1%} of {reps} permutations rejected at 5 %")
+    res.add("a test pooling cells is shown to be anticonservative (as VV-STAT-02)",
+            rej_c / reps >= lim["uns06_pooled"],
+            f"{rej_c / reps:.1%} rejected (cells as if independent; {sum(len(by_unit[u]) for u in ids)} cells, {len(ids)} donors)")
+    # 4. clusters: counts are the run's cells per donor and cluster; the run is recorded
+    cl = pd.read_csv(f / "base" / "clusters.csv")
+    c = cells_of(run)
+    c["unit"] = c["dataset"].map(unit_of)
+    want = c.groupby(["unit", "cluster"]).size()
+    got = cl.assign(cluster=cl["cell_type"].str.replace("cluster ", "").astype(int),
+                    unit=cl["unit"].astype(str)).set_index(["unit", "cluster"])["count"]
+    same = bool((got.reindex(want.index).fillna(-1) == want).all() and got.sum() == want.sum())
+    res.add("cluster counts per donor equal an independent count of the run's cells, and the run is recorded",
+            same and rec["variants"]["base"].get("analysis_runs", {}).get("2", "").endswith(run["run_id"]),
+            f"{int(want.sum())} cells; analysis runs {rec['variants']['base'].get('analysis_runs')}")
+    res.metrics.update({"donor_rho": rows, "null_donor": rej_d / reps, "null_cells": rej_c / reps})
+    return res
+
+
+CHECKS = {"uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
+          "uns04_flags": uns04_flags, "uns05_trajectories": uns05_trajectories}
