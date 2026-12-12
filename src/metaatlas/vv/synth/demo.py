@@ -96,16 +96,25 @@ def build(folder, spec=None) -> dict:
         niche_run = _niche_integration(cat)
         analysis = _analysis(cat, s5)
     return {"store": str(store), "experiment": run["run_id"], "integration": integ["run_id"],
-            "niche_integration": niche_run["run_id"], "analysis": analysis["run_id"]}
+            "niche_integration": niche_run["run_id"], "analysis": analysis and analysis["run_id"]}
 
 
-def _analysis(cat, s5) -> dict:
-    """The unsupervised analysis of S5's datasets: its states and trajectories (E4)."""
+def _analysis(cat, s5) -> dict | None:
+    """The unsupervised analysis of S5's datasets: its states and trajectories (E4). None, with a
+    warning, where the `unsupervised` extra or vtea-core is not installed (the rest of the demo
+    does not need them, and harmonypy has no Windows build)."""
+    import warnings
+
     from ...unsupervised import Analyses, AnalysisSpec
+    from ...unsupervised.methods import MissingExtra
     from . import trajectories as T
     spec = {**ANALYSIS, "select": {**ANALYSIS["select"], "datasets": s5["datasets"]},
             "states": T.ANALYSIS_STATES, "trajectories": T.ANALYSIS_TRAJECTORIES}
-    return Analyses(cat).run(AnalysisSpec.model_validate(spec))
+    try:
+        return Analyses(cat).run(AnalysisSpec.model_validate(spec))
+    except MissingExtra as e:
+        warnings.warn(f"demo built without its unsupervised analysis: {e}", stacklevel=2)
+        return None
 
 
 def _niche_integration(cat) -> dict:

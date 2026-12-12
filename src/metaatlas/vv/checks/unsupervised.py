@@ -472,7 +472,7 @@ def uns11_views(ctx: Context) -> Result:
     svc = LocalService(cat)
     name, rid = run["analysis"], run["run_id"]
     eps = ("analyses", "analysis_run", "analysis_embedding", "analysis_trajectory")
-    src = inspect.getsource(contract.cases)
+    src = inspect.getsource(contract._analysis_cases)
     ok = all(e in ENDPOINTS and f'("{e}"' in src for e in eps)
     res.add("the endpoints are declared and have contract cases (in-process against REST, run by VV-GUI-04)", ok,
             ", ".join(ENDPOINTS[e].path for e in eps if e in ENDPOINTS), "declared, with cases")

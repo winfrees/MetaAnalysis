@@ -30,8 +30,7 @@ def cases(service) -> list[tuple[str, dict, str]]:
     nn = nich["integration"], nich["run_id"]
     nds = service.integration_niches(*nn)["datasets"]
     if2d, nvis = (next(r["dataset"] for r in nds if r["modality"] == m) for m in ("if2d", "visium"))
-    an = service.analyses()[0]
-    ar = {"name": an["analysis"], "run": an["run_id"]}
+    ans = service.analyses()  # none where the demo was built without the unsupervised extras
     pipes = service.pipelines()
     ref_a, ref_b = (f"{p['name']}@{p['version']}" for p in pipes[:2])
     small = {**EXPERIMENT, "name": "contract-exp", "design": {**EXPERIMENT["design"], "outcomes": [{"composition": {}}],
@@ -123,6 +122,17 @@ def cases(service) -> list[tuple[str, dict, str]]:
         ("integration_niches", {"name": nn[0], "run": nn[1], "modality": "visium:corrected"}, "equal"),
         ("integration_niches", {"name": nn[0], "run": nn[1], "modality": "nope"}, "error"),
         ("integration_niches", {"name": integ["integration"], "run": integ["run_id"]}, "error"),
+    ] + (_analysis_cases(ans[0]) if ans else [
+        ("analyses", {}, "equal"),
+        ("analysis_run", {"name": "no-such-analysis", "run": "r"}, "error"),
+        ("analysis_embedding", {"name": "no-such-analysis", "run": "r"}, "error"),
+        ("analysis_trajectory", {"name": "no-such-analysis", "run": "r", "trajectory": "pt"}, "error"),
+    ])
+
+
+def _analysis_cases(an) -> list:
+    ar = {"name": an["analysis"], "run": an["run_id"]}
+    return [
         ("analyses", {}, "equal"),
         ("analyses", {"name": an["analysis"]}, "equal"),
         ("analysis_run", ar, "equal"),

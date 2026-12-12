@@ -479,6 +479,8 @@ def test_spatial_stats_tab(demo, qtbot):
 @pytest.mark.req("VV-UNS-11")
 def test_analysis_endpoints(demo):
     runs = demo.analyses()
+    if not runs:
+        pytest.skip("demo built without the unsupervised extras / vtea-core")
     assert runs and runs[0]["analysis"] == "kidney-states"
     name, run = runs[0]["analysis"], runs[0]["run_id"]
     for e in ("analyses", "analysis_run", "analysis_embedding", "analysis_trajectory"):
@@ -507,6 +509,8 @@ def test_analysis_endpoints(demo):
 
 def test_analyses_section(demo, qtbot):
     pytest.importorskip("PySide6")
+    if not demo.analyses():
+        pytest.skip("demo built without the unsupervised extras / vtea-core")
     from metaatlas.gui.sections import AnalysesSection, AppContext
     went = []
     sec = AnalysesSection(AppContext(demo, release="r1", navigate=lambda k, **kw: went.append((k, kw))))
