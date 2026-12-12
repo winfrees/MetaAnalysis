@@ -75,6 +75,8 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-VIZ-11 | Views | Spatial statistics over spots are exact, calibrated, and find planted structure | validation | A | E2 | G2, G4 | checked |
 | VV-VIZ-08 | Views | Deconvolution references are built as specified, and versioned | verification | A | E2 | G2, G4 | checked |
 | VV-VIZ-09 | Views | Deconvolution runs as a pipeline step | verification | A | E2 | G2, G4 | checked |
+| VV-VIZ-10 | Views | snRNA-seq and scRNA-seq references | validation | A | E2 | G2 | checked |
+| VV-VIZ-12 | Views | Region summary | verification | B | E2 | G2 | checked |
 | VV-VIZ-06 | Views | Every new view keeps its web path | verification | B | E2 | G2 | checked |
 | VV-VIZ-07 | Views | Large data stay usable | verification | B | E2 | G2 | checked |
 | VV-NBH-01 | Neighbourhoods | Window compositions are exact | verification | A | E3 | G5 | checked |
@@ -84,6 +86,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-NBH-05 | Neighbourhoods | Niche abundance agrees across modalities | validation | A | E3 | G5 | checked |
 | VV-NBH-13 | Neighbourhoods | Visium spots are neighbourhoods, and their deconvolution bias can be corrected | validation | A | E3 | G5 | checked |
 | VV-NBH-07 | Neighbourhoods | Niche-level expression | validation | A | E3 | G5 | checked |
+| VV-NBH-12 | Neighbourhoods | Gene programmes in niches | validation | A | E3 | G5 | checked |
 | VV-NBH-10 | Neighbourhoods | Adjacent sections are registered and compared spot by spot | validation | A | E3 | G5 | checked |
 | VV-NBH-14 | Neighbourhoods | User-defined distance limits for adjacent sections | verification | A | E3 | G5 | checked |
 | VV-NBH-09 | Neighbourhoods | The Neighbourhoods views keep their web path | verification | B | E3 | G2 | checked |
@@ -102,10 +105,10 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | Goal | Requirements |
 |---|---|
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
-| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-VIZ-06, VV-VIZ-07, VV-NBH-09, VV-UX-01 |
+| G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-VIZ-10, VV-VIZ-12, VV-VIZ-06, VV-VIZ-07, VV-NBH-09, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
 | G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-NBH-06, VV-PERF-02 |
-| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-07, VV-NBH-10, VV-NBH-14, VV-NBH-11 |
+| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-07, VV-NBH-12, VV-NBH-10, VV-NBH-14, VV-NBH-11 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-NBH-08, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
 
@@ -1212,6 +1215,42 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 *kind: verification; risk class A; gate E2; goals G2, G4*
 
+## VV-VIZ-10: snRNA-seq and scRNA-seq references
+
+**Requirement.** On spots whose cell types differ in nuclear against whole-cell RNA (known per type), deconvolution against an snRNA-seq reference shall show the planted bias, a scRNA-seq reference shall remove it within sampling error, and the comparison of the two shall recover the per-type difference (E2.10).
+
+**Feature.** references (ReferenceRegistry.build, select datasets); pipelines.deconvolve.nnls; deconvolution.reference_agreement
+
+**Method.** Test: tier S3b written with visium.NUCLEAR (matched snRNA-seq sets whose cells hold a known share of their RNA: PT 0.4 … Podocyte 1.0) beside its matched scRNA-seq sets; a reference built from each; every Visium section deconvolved against both (nnls); the expected snRNA-seq error computed spot by spot from the truth (true proportions / nuclear share, renormalised).
+
+**Acceptance criteria.**
+
+- both references cover the same leaf types, from their own datasets only
+- the snRNA-seq reference shows the planted bias
+- the scRNA-seq reference removes it
+- the two-reference comparison recovers each type's relative nuclear share
+- per spot, the scRNA-seq reference is closer to the truth
+
+*kind: validation; risk class A; gate E2; goals G2*
+
+## VV-VIZ-12: Region summary
+
+**Requirement.** A gene (pooled log1p CP10k) or a deconvolved type's proportion shall be shown per annotated region (UBERON) and donor, one value per donor and region, labelled with the region's term and the donor's cohort; datasets without the gene or the result are left out and named, never counted as 0.
+
+**Feature.** views.region_summary; service POST /region-summary; plotspec.region_summary; GenesVM.region_summary
+
+**Method.** Test: tier S3b's Visium sections, against an independent reading of the .h5 matrices (h5py) and of the perfect deconvolution tables; a selection with snRNA-seq datasets that have no counts.
+
+**Acceptance criteria.**
+
+- a gene's value per region and donor is pooled log1p CP10k (independent: h5py)
+- each row carries its UBERON label and the donor's cohort
+- a deconvolved type's value is its mean proportion over the spots
+- datasets without the gene are named, never 0; a gene measured nowhere is refused
+- a valid plot specification, with contract cases
+
+*kind: verification; risk class B; gate E2; goals G2*
+
 ## VV-VIZ-06: Every new view keeps its web path
 
 **Requirement.** Each new view shall come through a declared endpoint with contract cases, as a valid plot specification, with the endpoint listed in its section's web-readiness note.
@@ -1361,6 +1400,29 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - type I error under the null within its band
 - niche protein profiles equal an independent calculation
 - the experiment records the integration run whose niches it used
+
+*kind: validation; risk class A; gate E3; goals G5*
+
+## VV-NBH-12: Gene programmes in niches
+
+**Requirement.** Niches shall be defined from composition and gene-programme scores where a modality measures RNA: two niches of one composition that differ in a programme are found apart in Visium, merged into one composition-equivalent group in imaging and reported as such; a programme with too few of its genes measured is NA; programmes are versioned records (E3.3).
+
+**Feature.** integrate.programmes (Programme, ProgrammeRegistry, scores); integrate.niches (define with programmes, adjust_for_composition, the programme split, equivalent_groups, assign); integrate.run (niches: programmes)
+
+**Method.** Test: the niche tier and tier S3b written with visium.PROGRAMME (half the healthy-cortex patches an 'injured cortex' of the same composition whose PT cells express 20 programme genes ×4); a curated programme of those genes; niches defined jointly on the spots (with programme scores) and the 2D imaging windows, k as the planted compositions (4); against the spots' true niches (balanced accuracy over the split pair).
+
+**Acceptance criteria.**
+
+- a spot's score equals an independent calculation; too few genes measured gives NA
+- programmes are versioned records
+- with the programme, the composition niche holding both is split in two in Visium
+- without it, they are not
+- the other niches are found as before
+- in imaging, the two are one composition-equivalent group, reported as such
+- no other niche is grouped; Visium spots are never grouped
+- in Visium, transfer keeps them apart
+- abundance reports the group
+- the definition records its programmes
 
 *kind: validation; risk class A; gate E3; goals G5*
 

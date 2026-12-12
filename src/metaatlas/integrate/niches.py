@@ -19,8 +19,8 @@ were close:
 (k-means alone, before the mixture refinement below). The stability rule chose the planted
 k = 4 under CLR and 3 under Hellinger. VV-NBH-03 and 04 are judged against a multinomial
 classifier that knows the true compositions, the best any method can do on these windows. Windows with fewer than `min_cells` cells are left out of the
-definition. Gene-programme scores (E3.3's second part)
-come with Visium and Xenium RNA, later.
+definition. Gene-programme scores (E3.3's second part) split composition niches
+in two where a programme's scores are bimodal within them (see `define`).
 
 **Clustering.** k-means (k-means++ starts, `n_init` restarts, fixed seed) in the transformed
 space, then refined (`refine="em"`, the default) as a **multinomial mixture**: each niche is a
@@ -173,6 +173,12 @@ class NicheDefinition:
     settings: dict = field(default_factory=dict)
     stability: dict = field(default_factory=dict)
     weights: list[float] = field(default_factory=list)   # the mixture's niche weights (refine="em")
+    # gene programmes (E3.3): their refs, each niche's mean and sd of every (centred) score, and each
+    # modality's mean score; empty for a composition-only definition
+    programmes: list[str] = field(default_factory=list)
+    programme_means: list[list[float]] = field(default_factory=list)
+    programme_sd: list[list[float]] = field(default_factory=list)
+    programme_modality_means: dict[str, list[float]] = field(default_factory=dict)
     version: int | None = None
 
     @property
@@ -182,7 +188,14 @@ class NicheDefinition:
     def content(self) -> dict:
         d = asdict(self)
         d.pop("version")
+        if not d["programmes"]:          # added in E3.3: composition-only definitions keep their digest
+            for k in ("programmes", "programme_means", "programme_sd", "programme_modality_means"):
+                d.pop(k)
         return d
+
+    @property
+    def programme_names(self) -> list[str]:
+        return [r.partition("@")[0] for r in self.programmes]
 
     def digest(self) -> str:
         return hashlib.sha256(json.dumps(self.content(), sort_keys=True, default=float).encode()).hexdigest()
@@ -198,13 +211,58 @@ class NicheDefinition:
         return NicheDefinition(**{**asdict(self), "names": list(names), "version": None})
 
 
+def programme_matrix(w: pd.DataFrame, names) -> np.ndarray:
+    """windows × programmes: the `p:<name>` scores, NaN where a window has none."""
+    return np.column_stack([pd.to_numeric(w[f"p:{n}"], errors="coerce").to_numpy(float) if f"p:{n}" in w.columns
+                            else np.full(len(w), np.nan) for n in names]) if names else np.zeros((len(w), 0))
+
+
+def _design(counts):
+    """Intercept and the proportions (the last type left out: they sum to 1)."""
+    C = np.asarray(counts, float)
+    n = np.clip(C.sum(1, keepdims=True), 1e-12, None)
+    return np.hstack([np.ones((len(C), 1)), (C / n)[:, :-1]])
+
+
+def adjust_for_composition(G, counts, beta=None):
+    """Programme scores less what the window's composition predicts (a least-squares fit of each
+    score on the type proportions, over the windows with scores), so a programme tells niches
+    apart by the state of their cells, not by how many cells of a type they hold. Returns the
+    adjusted scores and the coefficients (types + 1 × programmes)."""
+    G = np.asarray(G, float)
+    X = _design(counts)
+    has = np.isfinite(G).all(1)
+    if beta is None:
+        beta = np.linalg.lstsq(X[has], G[has], rcond=None)[0] if has.sum() > X.shape[1] else \
+            np.vstack([np.nanmean(G, 0)[None], np.zeros((X.shape[1] - 1, G.shape[1]))])
+    return G - X @ np.asarray(beta), np.asarray(beta)
+
+
 def define(windows_by_modality: dict, types, name="niches", k=(3, 4, 5, 6), min_cells=5, seed=0, joint=True,
            resamples=10, min_stability=0.8, unassigned_alpha=1e-3,
-           transform_name="clr", refine="em") -> tuple[NicheDefinition, pd.DataFrame]:
+           transform_name="clr", refine="em", programmes=None,
+           programme_weight=1.0, adjust=True, split_min_share=0.15,
+           split_separation=1.5) -> tuple[NicheDefinition, pd.DataFrame]:
     """Define niche types from windows ({modality: windows frame}). Returns the definition and
-    the training windows with their niche."""
+    the training windows with their niche.
+
+    `programmes` (E3.3): refs (name@version) of gene programmes whose scores the windows carry
+    as `p:<name>` (RNA modalities only; others have none). They do not change the composition
+    clustering. Each modality's scores are first regressed on the window's type proportions
+    (`adjust`; the coefficients are kept) so that what remains is the cells' state, not their
+    number. Then each composition niche is split in two where its windows' scores are two
+    populations (`_split_by_programmes`: BIC, `split_min_share`, `split_separation`). The parts
+    keep the niche's composition, so a window without RNA gets the pair's composition-equivalent
+    group ("A | B"). In `assign`, the scores enter the posterior as a Gaussian per niche, with
+    their log-likelihood × `programme_weight`.
+
+    A joint mixture of composition and scores was tried first and failed on VV-NBH-12. At weight 1,
+    EM merged the two niches even when started from the true labels; heavier weights broke the
+    composition niches. The hierarchical split keeps the composition niches exact."""
     types = list(types)
-    parts, feats, means = [], [], {}
+    prefs = list(programmes or [])
+    pnames = [r.partition("@")[0] for r in prefs]
+    parts, feats, gfeats, means, pmeans, adj = [], [], [], {}, {}, {}
     for mod, w in sorted(windows_by_modality.items()):
         w = w[w["cells"] >= min_cells]
         if w.empty:
@@ -213,10 +271,25 @@ def define(windows_by_modality: dict, types, name="niches", k=(3, 4, 5, 6), min_
         mu = f.mean(0) if joint else np.zeros(len(types))
         means[mod] = mu.tolist()
         feats.append(f - mu)
+        G = programme_matrix(w, pnames)
+        if pnames and np.isfinite(G).all(1).any():
+            if adjust:        # per modality: the residual is centred, so it replaces the modality mean
+                G, beta = adjust_for_composition(G, counts_of(w, types))
+                adj[mod] = beta.tolist()
+                pmeans[mod] = [0.0] * len(pnames)
+            else:
+                gm = np.nanmean(G, 0) if joint else np.zeros(len(pnames))
+                pmeans[mod] = gm.tolist()
+                G = G - gm
+        gfeats.append(G)
         parts.append(w.assign(modality=mod))
     if not feats:
         raise ValueError("no window with enough cells to define niches")
     X = np.vstack(feats)
+    G = np.vstack(gfeats) if pnames else np.zeros((len(X), 0))
+    has_g = np.isfinite(G).all(1) & (G.shape[1] > 0)
+    if pnames and not has_g.any():
+        raise ValueError("no window has every programme's score (p:<name> columns)")
     train = pd.concat(parts, ignore_index=True)
     ks = [k] if isinstance(k, int) else list(k)
     stab = {int(kk): stability(X, kk, seed, resamples) for kk in ks if kk < len(X)} if len(ks) > 1 else {}
@@ -241,19 +314,120 @@ def define(windows_by_modality: dict, types, name="niches", k=(3, 4, 5, 6), min_
         comp, weights = comp[order], np.asarray(weights)[order]
     else:
         comp = np.array([props[lab == j].mean(0) for j in range(chosen)])
+        weights = np.bincount(lab, minlength=chosen) / len(lab)
+    names = [f"niche {j + 1}" for j in range(chosen)]
+    gmu, gsd, splits, labels = [], [], [], [names[j] for j in lab]
+    if pnames:
+        comp, weights, c, names, gmu, gsd, splits, labels = _split_by_programmes(
+            G, has_g, lab, np.asarray(comp), np.asarray(weights, float), c, names, pnames, seed,
+            split_min_share, split_separation)
     share = []
-    for j in range(chosen):
-        m = train.loc[lab == j, "modality"].value_counts(normalize=True)
+    tl = np.asarray(labels, dtype=object)
+    for n in names:
+        m = train.loc[tl == n, "modality"].value_counts(normalize=True)
         share.append({str(kk): float(v) for kk, v in m.items()})
     definition = NicheDefinition(
-        name=name, types=types, centroids=c.tolist(), p_unassigned=unassigned_alpha, modality_means=means,
-        names=[f"niche {j + 1}" for j in range(chosen)],
-        mean_composition=comp.tolist(), modality_share=share,
+        name=name, types=types, centroids=np.asarray(c).tolist(), p_unassigned=unassigned_alpha, modality_means=means,
+        names=names, mean_composition=np.asarray(comp).tolist(), modality_share=share,
         settings={"k": ks, "min_cells": min_cells, "seed": seed, "joint": joint, "pseudocount": PSEUDOCOUNT,
                   "transform": transform_name, "method": "kmeans", "refine": refine, "resamples": resamples,
-                  "min_stability": min_stability},
-        stability={str(kk): v for kk, v in stab.items()}, weights=[float(x) for x in weights])
-    return definition, train.assign(niche=[definition.names[j] for j in lab])
+                  "min_stability": min_stability,
+                  **({"programme_weight": programme_weight, "programme_adjust": adj,
+                      "split_min_share": split_min_share, "split_separation": split_separation,
+                      "splits": splits} if pnames else {})},
+        stability={str(kk): v for kk, v in stab.items()}, weights=[float(x) for x in weights] if refine == "em" else [],
+        programmes=prefs, programme_means=np.asarray(gmu).tolist() if pnames else [],
+        programme_sd=np.asarray(gsd).tolist() if pnames else [], programme_modality_means=pmeans)
+    return definition, train.assign(niche=labels)
+
+
+def _em2(Z, R, iters=300, tol=1e-8):
+    for _ in range(iters):
+        w = np.clip(R.mean(0), 1e-12, None)
+        mu = (R.T @ Z) / np.clip(R.sum(0), 1e-12, None)[:, None]
+        var = (R[:, :, None] * (Z[:, None, :] - mu[None]) ** 2).sum(0) / np.clip(R.sum(0), 1e-12, None)[:, None]
+        var = np.maximum(var, SD_FLOOR ** 2)
+        L = np.log(w)[None] + (-0.5 * (Z[:, None, :] - mu[None]) ** 2 / var[None]
+                               - 0.5 * np.log(2 * np.pi * var[None])).sum(-1)
+        m = L.max(1, keepdims=True)
+        new = np.exp(L - m)
+        new /= new.sum(1, keepdims=True)
+        done = np.abs(new - R).max() < tol
+        R = new
+        if done:
+            break
+    ll = float((m.ravel() + np.log(np.exp(L - m).sum(1))).sum())
+    return mu, np.sqrt(var), R.mean(0), R, ll
+
+
+def _two_gaussians(Z, seed, min_share=0.0):
+    """Two Gaussians, each with its own (diagonal) variance, fitted by EM. Started from 2-means and from
+    splits of each programme's scores at the 30th, 50th and 70th centiles; the best fit whose
+    smaller part holds at least `min_share` wins (a lone outlier is otherwise a 'population').
+    Returns means, sd, weights, responsibilities and the log-likelihood; and the one-Gaussian
+    log-likelihood."""
+    _, lab, _ = kmeans(Z, 2, seed=seed)
+    starts = [lab] + [(Z[:, d] > np.quantile(Z[:, d], q)).astype(int)
+                      for d in range(Z.shape[1]) for q in (0.3, 0.5, 0.7)]
+    fits = [_em2(Z, np.eye(2)[s]) for s in starts if 0 < s.sum() < len(s)]
+    ok = [f for f in fits if f[2].min() >= min_share] or fits
+    mu, sd, w, R, ll2 = max(ok, key=lambda f: f[4])
+    v1 = np.maximum(Z.var(0), SD_FLOOR ** 2)
+    ll1 = float((-0.5 * (Z - Z.mean(0)) ** 2 / v1 - 0.5 * np.log(2 * np.pi * v1)).sum())
+    return mu, sd, w, R, ll2, ll1
+
+
+def _split_by_programmes(G, has_g, lab, comp, weights, c, names, pnames, seed, min_share, min_separation):
+    """E3.3: each composition niche is split in two when its windows' (composition-adjusted)
+    programme scores are two populations: two Gaussians (own variances) beat one by BIC, the smaller holds at
+    least `min_share`, and their means are at least `min_separation` (rms) sds apart. The two parts
+    keep the niche's composition (so imaging, without RNA, sees one composition-equivalent
+    group); the higher is named "<niche> (<programme> high)"."""
+    k = len(names)
+    out_comp, out_w, out_c, out_names, gmu, splits = [], [], [], [], [], []
+    labels = np.array([names[j] for j in lab], dtype=object)
+    resid = []                                   # unsplit niches' deviations, for their pooled sd
+    own = {}                                     # a split part's own sd
+    for j in range(k):
+        mine = (lab == j) & has_g
+        Z = G[mine]
+        split = None
+        if len(Z) >= 20:
+            mu, sd, w, R, ll2, ll1 = _two_gaussians(Z, seed + j, min_share)
+            gain = 2 * (ll2 - ll1) - (2 * Z.shape[1] + 1) * np.log(len(Z))
+            sep = np.abs(mu[0] - mu[1]) / np.sqrt((sd ** 2).mean(0))
+            if gain > 0 and w.min() >= min_share and sep.max() >= min_separation:
+                split = (mu, R, w, sep, sd)
+        if split is None:
+            out_comp.append(comp[j])
+            out_w.append(weights[j])
+            out_c.append(c[j])
+            out_names.append(names[j])
+            gmu.append(G[mine].mean(0) if mine.any() else np.zeros(G.shape[1]))
+            resid.append(G[mine] - gmu[-1])
+            continue
+        mu, R, w, sep, sd = split
+        p = int(np.argmax(sep))
+        hi = int(np.argmax(mu[:, p]))
+        lo = 1 - hi
+        high = f"{names[j]} ({pnames[p]} high)"
+        for part, nm in ((lo, names[j]), (hi, high)):
+            out_comp.append(comp[j])
+            out_w.append(weights[j] * w[part])
+            out_c.append(c[j])
+            out_names.append(nm)
+            gmu.append(mu[part])
+            own[len(out_names) - 1] = sd[part]
+        idx = np.flatnonzero(mine)
+        top = R.argmax(1)
+        labels[idx[top == hi]] = high
+        labels[(lab == j) & ~has_g] = f"{names[j]} | {high}"     # no scores: the composition-equivalent group
+        splits.append({"niche": names[j], "high": high, "programme": pnames[p], "separation": float(sep[p]),
+                       "share_high": float(w[hi]), "windows": int(len(Z))})
+    r = np.vstack(resid) if resid else np.zeros((0, G.shape[1]))
+    sd = np.sqrt(np.maximum((r ** 2).mean(0), SD_FLOOR ** 2)) if len(r) else np.ones(G.shape[1])
+    gsd = [np.asarray(own.get(i, sd), float).tolist() for i in range(len(out_names))]
+    return (np.array(out_comp), np.array(out_w), np.array(out_c), out_names, np.array(gmu), gsd, splits, list(labels))
 
 
 SMOOTH = 1e-3     # added to a niche's composition, so a type never seen there is unlikely, not impossible
@@ -264,9 +438,28 @@ def _log_composition(comp):
     return np.log(p / p.sum(1, keepdims=True))
 
 
-def posterior(counts, comp, weights) -> np.ndarray:
-    """windows × niches: each window's posterior probability of each niche under the mixture."""
+SD_FLOOR = 1e-3   # a programme's sd within a niche never below this (scores are log1p CP10k)
+
+
+def _gauss_loglik(G, mu, sd) -> np.ndarray:
+    """windows × niches: the programme scores' Gaussian log-likelihood (0 for a window without
+    them, so it is judged on its composition alone)."""
+    G = np.asarray(G, float)
+    if G.size == 0 or np.asarray(mu).size == 0:
+        return 0.0
+    mu, sd = np.asarray(mu, float), np.maximum(np.asarray(sd, float), SD_FLOOR)
+    has = np.isfinite(G).all(1)
+    Z = (np.nan_to_num(G)[:, None, :] - mu[None]) / sd[None]
+    L = (-0.5 * Z ** 2 - np.log(sd)[None] - 0.5 * np.log(2 * np.pi)).sum(-1)
+    return np.where(has[:, None], L, 0.0)
+
+
+def posterior(counts, comp, weights, G=None, gmu=None, gsd=None, gweight=1.0) -> np.ndarray:
+    """windows × niches: each window's posterior probability of each niche under the mixture
+    (with programme scores `G` where a window has them, E3.3, their log-likelihood × `gweight`)."""
     L = np.asarray(counts, float) @ _log_composition(comp).T + np.log(np.clip(weights, 1e-12, None))
+    if G is not None and gmu is not None and np.asarray(gmu).size:
+        L = L + gweight * _gauss_loglik(G, gmu, gsd)
     L -= L.max(1, keepdims=True)
     R = np.exp(L)
     return R / R.sum(1, keepdims=True)
@@ -292,6 +485,23 @@ def mixture(counts, labels, k, iters=500, tol=1e-8):
     return P, w, R.argmax(1)
 
 
+def equivalent_groups(definition: NicheDefinition) -> list[list[int]]:
+    """Niches that composition alone cannot tell apart: the two parts of each niche split by a
+    programme (E3.3), which share its composition. Other niches are singletons."""
+    names = list(definition.names)
+    groups, seen = [], set()
+    for sp in definition.settings.get("splits", []):
+        if sp["niche"] in names and sp["high"] in names:
+            g = sorted([names.index(sp["niche"]), names.index(sp["high"])])
+            groups.append(g)
+            seen.update(g)
+    return sorted(groups + [[j] for j in range(len(names)) if j not in seen])
+
+
+def group_name(definition: NicheDefinition, members) -> str:
+    return " | ".join(definition.names[j] for j in members)
+
+
 def assign(definition: NicheDefinition, w: pd.DataFrame, modality=None, rule=None) -> pd.DataFrame:
     """Each window's niche (or "(unassigned)"), distance and confidence: by the mixture
     (rule "likelihood", the default when the definition has one) or the nearest centroid."""
@@ -312,25 +522,61 @@ def assign(definition: NicheDefinition, w: pd.DataFrame, modality=None, rule=Non
     d2 = d[np.arange(len(d)), o[:, 1]] if c.shape[0] > 1 else np.full(len(d), np.inf)
     near = o[:, 0]
     counts = counts_of(w, definition.types)
+    labels = [definition.names[j] for j in near]
+    comp = np.asarray(definition.mean_composition)[near]
+    grouped = np.zeros(len(w), bool)
     if rule == "likelihood":
-        R = posterior(counts, definition.mean_composition, definition.weights)
+        G, has_g = None, np.zeros(len(w), bool)
+        if definition.programmes:          # E3.3: programme scores where the window has them
+            G = programme_matrix(w, definition.programme_names)
+            has_g = np.isfinite(G).all(1)
+            if has_g.any():
+                adj = definition.settings.get("programme_adjust") or {}
+                if adj:                 # the definition's own fit for this modality, else a fit here
+                    G, _ = adjust_for_composition(G, counts, adj.get(modality))
+                else:
+                    gm = definition.programme_modality_means.get(modality) \
+                        if definition.settings.get("joint", True) else None
+                    G = G - (np.asarray(gm) if gm is not None else np.nanmean(G[has_g], 0))
+        R = posterior(counts, definition.mean_composition, definition.weights, G,
+                      definition.programme_means, definition.programme_sd,
+                      definition.settings.get("programme_weight", 1.0))
         near = R.argmax(1)
+        conf = R[np.arange(len(R)), near]
+        labels = [definition.names[j] for j in near]
+        comp = np.asarray(definition.mean_composition)[near]
+        # without programme scores, niches that differ only in their programmes cannot be told
+        # apart: they are merged into a composition-equivalent group, and reported as such
+        if definition.programmes and (~has_g).any():
+            groups = equivalent_groups(definition)
+            Rg = np.column_stack([R[:, g].sum(1) for g in groups])
+            Wt = np.asarray(definition.weights)
+            gcomp = np.array([(np.asarray(definition.mean_composition)[g] * Wt[g, None]).sum(0) / Wt[g].sum()
+                              for g in groups])
+            for i in np.flatnonzero(~has_g):
+                b = int(Rg[i].argmax())
+                if len(groups[b]) > 1:
+                    labels[i] = group_name(definition, groups[b])
+                    comp[i] = gcomp[b]
+                    conf[i] = Rg[i, b]
+                    grouped[i] = True
     # does each window's composition fit its niche? A G-test of its counts against the niche's mean
     # composition (smoothed)
     from scipy.stats import chi2
-    comp = np.asarray(definition.mean_composition)[near] + SMOOTH
+    comp = comp + SMOOTH
     comp = comp / comp.sum(1, keepdims=True)
     n = counts.sum(1, keepdims=True)
     with np.errstate(divide="ignore", invalid="ignore"):
         g = 2 * np.where(counts > 0, counts * np.log(counts / (n * comp)), 0.0).sum(1)
     p = chi2.sf(g, len(definition.types) - 1)
     out = w.copy()
-    out["niche"] = [definition.names[j] if p[i] >= definition.p_unassigned else "(unassigned)"
-                    for i, j in enumerate(near)]
+    out["niche"] = [labels[i] if p[i] >= definition.p_unassigned else "(unassigned)" for i in range(len(w))]
     out["fit_p"] = p
     out["distance"] = d[np.arange(len(d)), near]
+    if definition.programmes:
+        out["equivalent_group"] = grouped
     if rule == "likelihood":
-        out["confidence"] = R[np.arange(len(R)), near]
+        out["confidence"] = conf
     else:
         with np.errstate(divide="ignore", invalid="ignore"):
             out["confidence"] = np.where(np.isfinite(d2) & (d2 > 0), 1 - d1 / d2, 1.0)
@@ -399,6 +645,8 @@ def abundance(assigned: pd.DataFrame, definition: NicheDefinition, by=("donor", 
     never 0 (D17)."""
     by = list(by)
     names = list(definition.names)
+    if not assigned.empty:          # composition-equivalent groups (E3.3) are counted as found
+        names += sorted(set(assigned["niche"].astype(str)) - set(names) - {UNASSIGNED})
     types = list(definition.types)
     cols = by + ["definition", "niche", "windows", "total", "proportion", "unassigned", "cells"] + \
         [f"comp:{t}" for t in types]

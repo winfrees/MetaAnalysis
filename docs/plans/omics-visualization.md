@@ -97,9 +97,18 @@ ENIGMA packages (see the status note in deconvolution.md).
 
 E3's Visium parts are built too (see the E3 plan).
 
-**Next:**
-1. VV-VIZ-10: snRNA-seq against scRNA-seq references, on spots with a planted nuclear bias.
-2. The region summary view.
+**VV-VIZ-10 is built** (2026-12-12): tier S3b can write matched snRNA-seq sets with a planted
+per-type nuclear share of RNA (`visium.NUCLEAR`). `deconvolution.reference_agreement` compares
+two references' results per type. On sections, the snRNA-seq bias is as expected from the
+shares, the scRNA-seq reference removes it, and the comparison recovers the shares within 10%;
+see [`../deconvolution.md`](../deconvolution.md#verification).
+
+**The region summary view is built** (2026-12-12; VV-VIZ-12). A gene or a deconvolved
+proportion is shown per UBERON region and donor (`views.region_summary`, `POST /region-summary`,
+Genes → By region); see [`../visium.md`](../visium.md#region-summary).
+
+**E2 is complete** apart from what needs real data or installed methods: running the RCTD,
+cell2location and ENIGMA wrappers against their packages.
 
 ## 0. Answer that shapes this plan (2026-11-29)
 

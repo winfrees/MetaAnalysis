@@ -25,6 +25,13 @@ cell type", e.g. a background column). A column that maps to nothing is listed a
 and left out of the proportions at integration, never folded into another type. Coarser
 levels are sums over the hierarchy (VV-INT-04).
 
+**Comparing two references** (`reference_agreement`, E2.10): the same spots deconvolved
+against two references (e.g. the atlas's snRNA-seq and its scRNA-seq), per type: the mean
+proportion under each, the ratio of their totals, and the correlation over spots. Under an
+snRNA-seq reference, a type whose nuclei hold a smaller share of its RNA is over-estimated, so
+the ratio (snRNA-seq over scRNA-seq) estimates the inverse of that share relative to the other
+types (VV-VIZ-10).
+
 A result is never overwritten in place: importing the same method and reference again
 replaces it only with `replace=True`, and the old provenance is kept in `history`.
 """
@@ -236,3 +243,29 @@ def spot_nodes(store: DeconvolutionStore, dataset, k, hierarchy, mapping=None) -
         out[m[c]] += x[ok, j] / s[ok]
     out.insert(0, "barcode", p["barcode"].to_numpy()[ok])
     return out, rep
+
+
+def reference_agreement(a: pd.DataFrame, b: pd.DataFrame, labels=("a", "b")) -> pd.DataFrame:
+    """Per type, two deconvolutions of the same spots (proportion frames: barcode + types): the
+    mean proportion under each, `ratio` (b's total over a's), `log2_ratio`, `relative_share`
+    (1 / ratio over its geometric mean: with a = scRNA-seq and b = snRNA-seq, each type's nuclear
+    share of RNA relative to the others), and the Pearson correlation over spots. Spots in both
+    only; types in both only."""
+    la, lb = labels
+    types = [c for c in a.columns if c != "barcode" and c in b.columns]
+    m = a.merge(b, on="barcode", suffixes=("@a", "@b"))
+    rows = []
+    for t in types:
+        x, y = m[f"{t}@a"].to_numpy(float), m[f"{t}@b"].to_numpy(float)
+        ratio = y.sum() / x.sum() if x.sum() > 0 else np.nan
+        r = float(np.corrcoef(x, y)[0, 1]) if len(x) > 2 and x.std() > 0 and y.std() > 0 else np.nan
+        rows.append({"type": t, f"mean_{la}": float(x.mean()), f"mean_{lb}": float(y.mean()), "ratio": float(ratio),
+                     "correlation": r})
+    out = pd.DataFrame(rows)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out["log2_ratio"] = np.log2(out["ratio"])
+        inv = 1 / out["ratio"]
+        ok = np.isfinite(inv) & (inv > 0)
+        out["relative_share"] = inv / np.exp(np.log(inv[ok]).mean()) if ok.any() else np.nan
+    out["spots"] = len(m)
+    return out

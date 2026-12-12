@@ -85,6 +85,7 @@ class Niches(BaseModel):
     pairs: list[tuple[str, str]] | None = None     # concordance pairs (default: concordance.pairs)
     # spot modalities (those with `deconvolution:`): their spots are the windows (E3.2)
     spots: dict[str, Any] = {}                     # SpotSpec settings: cells, smooth, smooth_um
+    programmes: list[str] = []                     # gene programmes (name@version) scored on RNA windows (E3.3)
     # E3.5: correct each spot modality's deconvolution bias, reported beside the uncorrected
     # (`<modality>:corrected`). A modality: factors measured by M6 concordance against this
     # cell-resolved modality; or the factors themselves ({type: factor}, e.g. from a larger study)

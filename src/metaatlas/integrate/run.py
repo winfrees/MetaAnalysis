@@ -463,14 +463,41 @@ class Integrations:
                 "status": pt["status"].value_counts().to_dict() if len(pt) else {},
                 "transforms": pt["transform"].value_counts().to_dict() if len(pt) else {}}
 
-    def _windows_of(self, spec, t, ds, mod, depth, wspec, sspec, factors=None):
-        """One dataset's windows: its spots for a spot modality (E3.2), else windows of its cells."""
+    def _windows_of(self, spec, t, ds, mod, depth, wspec, sspec, factors=None, programmes=()):
+        """One dataset's windows: its spots for a spot modality (E3.2), else windows of its cells.
+        With `programmes` (E3.3), spots carry their scores as `p:<name>` (NA without counts)."""
         from . import niches as N
         from . import spots as SP
         if mod in spec.deconvolution:
-            return SP.spot_windows(self._deconv(), self.store, ds, spec.deconvolution[mod], t["hierarchy"], depth,
-                                   sspec, factors)
+            w, rep = SP.spot_windows(self._deconv(), self.store, ds, spec.deconvolution[mod], t["hierarchy"], depth,
+                                     sspec, factors)
+            if programmes and len(w):
+                w = self._programme_scores(w, ds, programmes)
+            return w, rep
         return N.dataset_windows(self.store.read(ds), wspec, (t["hierarchy"], t["mappings"]), depth), None
+
+    def _programme_scores(self, w, ds, refs):
+        from ..expression import ExpressionStore
+        from .programmes import ProgrammeRegistry, dataset_scores
+        es = ExpressionStore.of(self.catalog)
+        reg = ProgrammeRegistry.of(self.catalog)
+        progs = [reg.get(r) for r in refs]
+        w = w.copy()
+        if not es.has(ds):
+            for p in progs:
+                w[f"p:{p.name}"] = np.nan
+            return w
+        o = self.store.read(ds)
+        row_of = pd.Series(np.arange(len(o)), index=o["spots: barcode"].astype(str).to_numpy())
+        row_of = row_of[~row_of.index.duplicated()]
+        rows = row_of.reindex(w["barcode"].astype(str)).to_numpy()
+        ok = ~pd.isna(rows)
+        sc = dataset_scores(es, ds, progs, rows[ok].astype(int))
+        for p in progs:
+            col = np.full(len(w), np.nan)
+            col[ok] = sc[p.name].to_numpy()
+            w[f"p:{p.name}"] = col
+        return w
 
     def windows(self, spec: IntegrationSpec, modalities=None, window=None, spots=None, depth=None) -> dict:
         """{modality: windows of every used dataset} (with dataset and donor columns), to define
@@ -487,7 +514,8 @@ class Integrations:
         for ds, (donor, mod) in sorted(t["frames"].items()):
             if modalities and mod not in modalities:
                 continue
-            w, _ = self._windows_of(spec, t, ds, mod, depth, wspec, sspec)
+            w, _ = self._windows_of(spec, t, ds, mod, depth, wspec, sspec,
+                                    programmes=(ns.programmes if ns else ()))
             if len(w):
                 out.setdefault(mod, []).append(w.assign(dataset=ds, donor=donor))
         return {m: pd.concat(v, ignore_index=True) for m, v in out.items()}
@@ -535,7 +563,7 @@ class Integrations:
             if mod in spot_mods:
                 variants = [(mod, None)] + ([(f"{mod}:corrected", factors[mod])] if mod in factors else [])
                 for label, fac in variants:
-                    w, rep = self._windows_of(spec, t, ds, mod, depth, wspec, sspec, fac)
+                    w, rep = self._windows_of(spec, t, ds, mod, depth, wspec, sspec, fac, programmes=d.programmes)
                     spot_reports.append({**rep, "modality": label})
                     if not w.empty:     # corrected spots are centred like the uncorrected ones
                         a = N.assign(d, w, mod, rule=ns.rule)
@@ -550,8 +578,8 @@ class Integrations:
             columns=["dataset", "donor", "modality", "window", "niche", "cells"])
         mods = mods + [f"{m}:corrected" for m in factors]
         keep = [c for c in ("dataset", "donor", "modality", "window", "barcode", "slab", "x", "y", "thickness_um",
-                            "covered", "cells", "niche", "confidence", "fit_p", "rule", "definition")
-                if c in aw.columns]
+                            "covered", "cells", "niche", "confidence", "fit_p", "equivalent_group", "rule",
+                            "definition") if c in aw.columns] + [c for c in aw.columns if str(c).startswith("p:")]
         aw[keep].to_csv(folder / "niche_windows.csv", index=False)
         ab = N.abundance(aw, d)
         ab.to_csv(folder / "niches.csv", index=False)

@@ -51,7 +51,7 @@ recorded in §0.
   bootstrap stability, joint definition across modalities, transfer with confidence and a
   G-test for unassigned windows, and a versioned `NicheRegistry`;
 - VV-NBH-03, 04 and 08.
-- Gene-programme features, and Xenium windows, come with the expression parts of E2.
+- Gene-programme features came later (E3.3's second part, below); Xenium windows are still open.
 
 **Step 3 is built** (2026-12-10):
 - the niche definition is refined as a multinomial mixture, and transfer uses its posterior
@@ -115,8 +115,26 @@ and niche protein profiles (imaging) are experiment outcomes (`expression` / `fe
 - **Fixed along the way:** a cell type, or niche, absent from one of a donor's sections
   wrongly set the donor's pseudobulk missing.
 
-**Next:**
-1. Gene programmes in the niche features (E3.3, VV-NBH-12).
+**Gene programmes are built** (E3.3's second part, VV-NBH-12, 2026-12-12):
+- **Programmes:** versioned records (`integrate.programmes`); a spot's score is log1p of the
+  mean CP10k of the genes; NA when less than half the weight is measured.
+- **In the definition:** the planned joint clustering (composition and scores together) failed
+  the validation, and a hierarchical split replaced it:
+  - **What failed:** at programme weight 1, the mixture merged healthy and injured cortex even
+    when started from the true labels. At heavier weights, other niches broke.
+  - **The split:** the composition niches are kept as they were. Each is split in two where its
+    composition-adjusted scores form two populations (BIC, the smaller ≥ 15%, the means ≥ 1.5 sd
+    apart).
+  - **Imaging:** both halves keep the niche's composition, so imaging gets the pair's
+    composition-equivalent group ("A | B"), flagged in `equivalent_group`.
+  - **Not a setting:** the programme weight is not a clustering weight, as §2B planned, because
+    the split makes it unnecessary.
+- **What the validation found:** on 203 pure Visium spots, healthy against injured cortex was
+  told apart with a balanced accuracy of 89% (the best threshold on the true labels: 95%).
+  Composition alone merges them. All 427 imaging windows of the pair got the group label, and no
+  other niche was grouped or split.
+- **Still open:** Xenium windows with programme scores (they need E1.13); programmes `found`
+  from the atlas snRNA-seq.
 
 ## 0. Answers that shape this plan (2026-11-29)
 

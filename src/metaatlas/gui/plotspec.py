@@ -215,6 +215,16 @@ def strip(rows, value="mean", group="group", color=None, title="Donor values") -
     return spec(rows, title, select={"field": "unit", "kind": "donor"}, mark={"type": "point", "filled": True}, encoding=enc)
 
 
+def region_summary(rows, label="value", title="By region") -> dict:
+    """One point per donor and region (UBERON), coloured by group."""
+    enc = {"x": n("region_label", "region"), "y": q("value", label),
+           "color": n("group", "group", scale={"range": GROUP_COLORS}),
+           "tooltip": [{"field": "donor"}, {"field": "region"}, {"field": "group"}, {"field": "datasets"},
+                       {"field": "units"}, {"field": "value"}]}
+    return spec(rows, title, select={"field": "donor", "kind": "donor"}, mark={"type": "point", "filled": True},
+                encoding=enc)
+
+
 def concordance(rows, a, b, node, title=None) -> dict:
     """Donor proportions in two modalities, with the identity line (integration)."""
     rows = rows_of(rows)

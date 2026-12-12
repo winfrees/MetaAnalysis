@@ -594,6 +594,8 @@ class GenesSection(Section):
         self.suggest.activated.connect(self._add_suggestion)
         self.type_ = QLineEdit()
         self.type_.setPlaceholderText("heat map per donor: one type (empty: all types)")
+        self.deconv = QLineEdit()
+        self.deconv.setPlaceholderText("by region: method@reference:Type (empty: the first gene)")
         self.contrast_a, self.contrast_b = QComboBox(), QComboBox()
         self.plot = PlotView(size=(7.0, 4.6))
         self.notes = QLabel()
@@ -610,6 +612,9 @@ class GenesSection(Section):
               hbox(button("Violin", "The first gene per type and cohort: cells as boxes, one dot per donor, and the "
                                     "pseudobulk test of the two cohorts", self._violin),
                    QLabel("compare"), self.contrast_a, QLabel("with"), self.contrast_b, stretch=False),
+              hbox(button("By region", "The first gene (pooled CP10k), or a deconvolved type's proportion, per "
+                                       "annotated region (UBERON) and donor", self._regions),
+                   self.deconv, stretch=False),
               self.plot, self.notes, self.tests, margins=0)
         split = QSplitter(Qt.Horizontal)
         split.addWidget(left)
@@ -669,6 +674,22 @@ class GenesSection(Section):
             return
         a, b = self.contrast_a.currentText(), self.contrast_b.currentText()
         self.vm.violin(genes[0], (a, b) if a and b and a != b else None)
+
+    def _regions(self):
+        self._sync()
+        d = self.deconv.text().strip()
+        if d:
+            result, _, type_ = d.rpartition(":")
+            if not result or not type_:
+                self.status_line.fail("give method@reference:Type")
+                return
+            self.vm.region_summary(result=result, type_=type_)
+            return
+        genes = self._gene_list()
+        if not genes:
+            self.status_line.fail("give a gene, or method@reference:Type")
+            return
+        self.vm.region_summary(gene=genes[0])
 
     def _changed(self, what):
         self.report(self.vm)

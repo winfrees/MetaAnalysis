@@ -440,6 +440,16 @@ class GenesVM(ViewModel):
         self.changed("result")
         return self.result
 
+    def region_summary(self, gene=None, result=None, type_=None):
+        """A gene, or a deconvolved type's proportion (`result` method@reference), per region and donor."""
+        self.kind = "region summary"
+        b = {k: v for k, v in self.body(gene=gene, result=result, type=type_).items() if k not in ("integration", "depth")}
+        if type_:
+            b.pop("types", None)
+        self.result = self._try(self.service.region_summary, b)
+        self.changed("result")
+        return self.result
+
 
 # ---- Pipelines -----------------------------------------------------------------------------
 

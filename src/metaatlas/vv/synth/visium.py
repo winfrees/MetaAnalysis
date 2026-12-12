@@ -38,6 +38,11 @@ cells, with the same gene model (each cell's counts NB around its type's mean ×
 `Immune` for a share of immune cells), so S3's mappings apply; no planted effect. Written only
 when anndata is installed.
 
+**A matched snRNA-seq reference** (VV-VIZ-10; only with `add(..., nuclear=NUCLEAR)`): the same
+donors also get `<specimen>-<region>-snrnaseq-matched`, an snRNA-seq dataset of other cells of
+the same section. Each cell's mean counts are its type's whole-cell means × the type's nuclear
+share (`NUCLEAR`). The planted bias is that share; truth is in `truth/visium_nuclear.json`.
+
 Truth: `truth/visium.json` (the parameters), `truth/visium.csv` (per dataset),
 `truth/visium/<dataset>.spots.csv` (per spot: barcode, array and pixel positions, the
 position in the tissue in µm, cells per type, majority niche, purity, library factor),
@@ -71,6 +76,8 @@ BIAS = {"Podocyte": 0.5, "Macrophage": 1.3}      # the noisy deconvolution's per
 NOISE_CONCENTRATION = 50.0
 REF_DONORS, REF_CELLS, QUICK_REF_CELLS = 6, 1500, 600
 REF_CAPTURE = 1.0
+# VV-VIZ-10: each type's nuclear RNA as a share of its whole-cell RNA (written with `nuclear=`)
+NUCLEAR = {"PT": 0.4, "Podocyte": 1.0, "Endothelial": 0.8, "Macrophage": 0.6, "T cell": 1.0, "Fibroblast": 0.9}
 
 
 def genes(quick=False):
@@ -106,9 +113,21 @@ def _image(cells, field, scalef):
     return img
 
 
-def add(folder, seed=None, quick=None) -> dict:
+# E3.3 (VV-NBH-12), only with add(programme=PROGRAMME): half the healthy-cortex patches become a
+# niche of the same composition whose PT cells express an injury programme
+PROGRAMME = {"from": "healthy cortex", "niche": "injured cortex", "share": 0.5, "cell_type": "PT",
+             "n_genes": 20, "base": 1.0, "fold": 4.0, "name": "pt-injury"}
+
+
+def programme_genes(gl, programme=PROGRAMME) -> list[str]:
+    """The planted programme's genes: the first non-marker genes of the gene list."""
+    return [g for g in gl if g not in MARKERS][:programme["n_genes"]]
+
+
+def add(folder, seed=None, quick=None, programme=None, nuclear=None) -> dict:
     """Write tier S3b into an S1 folder: Space Ranger outputs, file rows, deconvolution tables
-    and truth."""
+    and truth. With `programme` (e.g. `PROGRAMME`), a niche that differs from another only in a
+    gene programme (E3.3): written to `truth/visium_programme.json`."""
     from scipy.spatial import cKDTree
 
     folder = Path(folder)
@@ -123,6 +142,10 @@ def add(folder, seed=None, quick=None) -> dict:
     gl = genes(quick)
     mu = _means(rng, gl)
     hj = gl.index(PLANTED["gene"])
+    pg = [gl.index(g) for g in programme_genes(gl, programme)] if programme else []
+    if programme:
+        mu[TYPES.index(programme["cell_type"]), pg] = programme["base"]
+        prng = np.random.default_rng([seed, 10, 3])
     ds_truth = pd.read_csv(truth / "datasets.csv")
     vis = ds_truth[ds_truth["modality"] == "visium"].sort_values("dataset")
     nd = truth / "niche_donors.csv"
@@ -130,6 +153,7 @@ def add(folder, seed=None, quick=None) -> dict:
                                                                       values="donor_proportion")
              if nd.exists() else None)
     names = list(sn.NICHES)
+    cluster_names = names + ([programme["niche"]] if programme else [])
     (truth / "visium").mkdir(parents=True, exist_ok=True)
     (man / "data" / "visium-deconvolution").mkdir(parents=True, exist_ok=True)
     spots_xy = lattice(-MARGIN_UM, field + MARGIN_UM, -MARGIN_UM, field + MARGIN_UM)
@@ -144,6 +168,12 @@ def add(folder, seed=None, quick=None) -> dict:
             planted = sn.cohort_proportions(cohort)
             props = dict(zip(names, rng.dirichlet([planted[n] * sn.CONCENTRATION for n in names]), strict=True))
         cells = sn.layout(rng, field, props)
+        if programme:      # patches of its own over the field; in those marked, `from` becomes the new niche
+            seeds = prng.uniform(0, field, (max(4, prng.poisson((field / sn.SEED_SPACING_UM) ** 2)), 2))
+            marked = prng.random(len(seeds)) < programme["share"]
+            _, near = cKDTree(seeds).query(cells[["x", "y"]].to_numpy())
+            hit = (cells["niche"] == programme["from"]).to_numpy() & marked[near]
+            cells.loc[hit, "niche"] = programme["niche"]
         sections.append((r, cells))
         cells.to_csv(truth / "visium" / f"{did}.cells.csv", index=False, lineterminator="\n", float_format="%.4f")
         tree = cKDTree(cells[["x", "y"]].to_numpy())
@@ -173,6 +203,9 @@ def add(folder, seed=None, quick=None) -> dict:
         if cohort == PLANTED["cohort"]:
             hit = (cells["type"].to_numpy() == PLANTED["cell_type"]) & (cniche == PLANTED["niche"])
             cell_mu[hit, hj] *= PLANTED["fold"]
+        if programme:
+            hit = (cells["type"].to_numpy() == programme["cell_type"]) & (cniche == programme["niche"])
+            cell_mu[np.ix_(hit, pg)] *= programme["fold"]
         spot_mu = np.zeros((n_spots, len(gl)))
         for s, idx in enumerate(found):
             if len(idx):
@@ -202,7 +235,7 @@ def add(folder, seed=None, quick=None) -> dict:
         cl = root / "analysis" / "clustering" / "gene_expression_graphclust"
         cl.mkdir(parents=True, exist_ok=True)
         pd.DataFrame({"Barcode": barcodes[under],
-                      "Cluster": [names.index(m) + 1 for m in np.array(maj, dtype=object)[under]]}).to_csv(
+                      "Cluster": [cluster_names.index(m) + 1 for m in np.array(maj, dtype=object)[under]]}).to_csv(
             cl / "clusters.csv", index=False, lineterminator="\n")
         # truth per spot, and the deconvolution tables
         t = pos.assign(x_um=spots_xy[:, 0], y_um=spots_xy[:, 1], cells=comp.sum(1), niche=maj, pure=pure,
@@ -224,7 +257,7 @@ def add(folder, seed=None, quick=None) -> dict:
         files.append((did, f"data/visium/{did}", "omics", "visium"))
         rows.append({"dataset": did, "donor": donor, "cohort": cohort, "layout": layout, "spots": n_spots,
                      "in_tissue": int(under.sum()), "cells": int(len(cells)), "field_um": field})
-    ref = _reference(man, truth, sections, gl, mu, seed, quick)
+    ref = _reference(man, truth, sections, gl, mu, seed, quick, nuclear)
     files += ref["files"]
     with open(man / "files.csv", "a", newline="", encoding="utf-8") as f:
         csv.writer(f, lineterminator="\n").writerows(files)
@@ -237,10 +270,13 @@ def add(folder, seed=None, quick=None) -> dict:
                "niche_proportions": "niche tier" if known is not None else "drawn",
                "reference": {k: v for k, v in ref.items() if k != "files"}}
     (truth / "visium.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
+    if programme:
+        (truth / "visium_programme.json").write_text(json.dumps({**programme, "genes": programme_genes(gl, programme)},
+                                                                indent=1) + "\n", encoding="utf-8")
     return summary
 
 
-def _reference(man, truth, sections, gl, mu, seed, quick) -> dict:
+def _reference(man, truth, sections, gl, mu, seed, quick, nuclear=None) -> dict:
     """The matched scRNA-seq reference datasets (see the module's description)."""
     try:
         import anndata
@@ -258,35 +294,47 @@ def _reference(man, truth, sections, gl, mu, seed, quick) -> dict:
             chosen.append((r, cells))
     dsv = pd.read_csv(man / "datasets.csv", dtype=str, keep_default_na=False)
     new_rows, files, out = [], [], []
+    nrng = np.random.default_rng([seed, 12, 1])     # its own stream: the scRNA-seq sets are unchanged
+
+    def write(did, types, share, r, g=rng):
+        ti = np.array([TYPES.index(t) for t in types])
+        lib = g.lognormal(0.0, LIBRARY_SD, len(types))
+        X = _nb(g, mu[ti] * share[ti, None] * REF_CAPTURE * lib[:, None]).astype(np.float32)
+        labels = []
+        for t in types:
+            subs = SUBTYPES[t]
+            lab = subs[g.choice(len(subs), p=[w for _, w in subs])][0]
+            if t in ("Macrophage", "T cell") and g.random() < IMMUNE_COARSE:
+                lab = "Immune"
+            labels.append(lab)
+        obs = pd.DataFrame({"cell_type": pd.Categorical(labels), "true_type": types, "total_counts": X.sum(1),
+                            "n_genes_by_counts": (X > 0).sum(1).astype(np.int64)},
+                           index=[f"{did}-{i + 1}" for i in range(len(types))])
+        a = anndata.AnnData(X=sp.csr_matrix(X), obs=obs, var=pd.DataFrame(index=gl))
+        name = f"data/{did}.h5ad"
+        a.write_h5ad(man / name)
+        files.append((did, name, "table", "anndata"))
+        out.append({"dataset": did, "donor": r.donor, "cells": len(types),
+                    **{f"n:{t}": int((types == t).sum()) for t in TYPES}})
     for r, cells in chosen:
         base = dsv[dsv["id"] == r.dataset].iloc[0].to_dict()
         did = r.dataset[: -len("-visium")] + "-scrnaseq"
         new_rows.append({**base, "id": did, "modality": "scrnaseq", "qc": "passed"})
         pick = rng.choice(len(cells), size=min(n_cells, len(cells)), replace=False)
-        types = cells["type"].to_numpy()[pick]
-        ti = np.array([TYPES.index(t) for t in types])
-        lib = rng.lognormal(0.0, LIBRARY_SD, len(pick))
-        X = _nb(rng, mu[ti] * REF_CAPTURE * lib[:, None]).astype(np.float32)
-        labels = []
-        for t in types:
-            subs = SUBTYPES[t]
-            lab = subs[rng.choice(len(subs), p=[w for _, w in subs])][0]
-            if t in ("Macrophage", "T cell") and rng.random() < IMMUNE_COARSE:
-                lab = "Immune"
-            labels.append(lab)
-        obs = pd.DataFrame({"cell_type": pd.Categorical(labels), "true_type": types, "total_counts": X.sum(1),
-                            "n_genes_by_counts": (X > 0).sum(1).astype(np.int64)},
-                           index=[f"{did}-{i + 1}" for i in range(len(pick))])
-        a = anndata.AnnData(X=sp.csr_matrix(X), obs=obs, var=pd.DataFrame(index=gl))
-        name = f"data/{did}.h5ad"
-        a.write_h5ad(man / name)
-        files.append((did, name, "table", "anndata"))
-        out.append({"dataset": did, "donor": r.donor, "cells": len(pick),
-                    **{f"n:{t}": int((types == t).sum()) for t in TYPES}})
+        write(did, cells["type"].to_numpy()[pick], np.ones(len(TYPES)), r)
+        if nuclear:                         # other cells of the section, as nuclei
+            sid = r.dataset[: -len("-visium")] + "-snrnaseq-matched"
+            new_rows.append({**base, "id": sid, "modality": "snrnaseq", "qc": "passed"})
+            pick = nrng.choice(len(cells), size=min(n_cells, len(cells)), replace=False)
+            write(sid, cells["type"].to_numpy()[pick], np.array([nuclear[t] for t in TYPES]), r, nrng)
     if new_rows:
         pd.concat([dsv, pd.DataFrame(new_rows)], ignore_index=True)[list(dsv.columns)].to_csv(
             man / "datasets.csv", index=False, lineterminator="\n")
     pd.DataFrame(out).to_csv(truth / "visium_reference.csv", index=False, lineterminator="\n")
+    if nuclear:
+        (truth / "visium_nuclear.json").write_text(json.dumps(
+            {"nuclear": nuclear, "datasets": [o["dataset"] for o in out if o["dataset"].endswith("-matched")]},
+            indent=1) + "\n", encoding="utf-8")
     return {"datasets": [o["dataset"] for o in out], "files": files, "cells_per_dataset": n_cells,
             "capture": REF_CAPTURE}
 

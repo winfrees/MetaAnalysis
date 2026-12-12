@@ -120,6 +120,24 @@ A reference is written to `store/references/<name>@<version>/`:
 types; `missing_leaves` in `reference.json` lists them. Run a method with each reference, and
 compare the results with the concordance view (VV-VIZ-05).
 
+**Telling the nuclear bias apart from noise.** Nuclei hold only part of a cell's RNA, and that
+part differs by type. Against an snRNA-seq reference, a type whose nuclei hold a small share
+of its RNA has a small signature, so it is **over-estimated**: its proportion is about the true
+one divided by its nuclear share, renormalised. `deconvolution.reference_agreement` compares two
+results for the same spots, per type. With the scRNA-seq result first and the snRNA-seq result
+second, `relative_share` estimates each type's nuclear share relative to the other types:
+
+```python
+from metaatlas.deconvolution import DeconvolutionStore, reference_agreement
+st = DeconvolutionStore.of(catalog)
+a = st.proportions(ds, "rctd@atlas-scrna@1")
+b = st.proportions(ds, "rctd@atlas-snrna@1")
+reference_agreement(a, b, labels=("sc", "sn"))    # type, mean_sc, mean_sn, ratio, log2_ratio, relative_share, correlation
+```
+
+Per spot, the sampling noise of a few cells is as large as the bias. Compare pooled results
+(per section or per donor, as the integration's donor table does) to read the bias.
+
 ## 2. Write a deconvolution pipeline
 
 ```yaml
@@ -346,3 +364,15 @@ Visium dataset of S3b. It checks:
 - that failures store nothing: a non-zero exit, a stray barcode, a missing reference and a
   missing program;
 - that abundance tables are stored as abundances.
+
+**VV-VIZ-10** ("snRNA-seq and scRNA-seq references") writes S3b with `visium.NUCLEAR`. The
+matched snRNA-seq sets hold, per type, a known share of the whole-cell RNA (PT 0.4, Podocyte
+1.0). One reference is built from each set, and every Visium section is deconvolved against
+both (`nnls`). Pooled over each section's spots, over 13 sections:
+
+| Measure | Result |
+|---|---|
+| snRNA-seq: PT's mean error | +0.161 (expected from the shares +0.157); every type within 0.005 of the expected |
+| scRNA-seq: largest mean error | 0.009 (3 SE up to 0.03) |
+| Relative nuclear share recovered from the two | within 10% for every type (PT 0.57 against 0.54 planted) |
+| Per spot, PT's mean error | scRNA-seq −0.02, snRNA-seq +0.07 |

@@ -47,6 +47,12 @@ LIMITS = {
     "viz11_marker_z": 1.5,       # … its marker gene's mean Moran z over such sections (null 0)
     "viz11_marker": 0.40,        # … and the share of them significant at 5 % (null 0.05); small sections limit power
     "nbh07_band": (0.0, 0.075),  # type I error of niche pseudobulk tests (QL tests with few donors are conservative)
+    "viz10_bias": 0.03,          # |snRNA-seq mean error − the error expected from the nuclear shares|, per type
+    "viz10_min_bias": 0.05,      # PT's planted over-estimate under the snRNA-seq reference, at least
+    "viz10_sc": 0.02,            # scRNA-seq mean error per type: within 3 SE, or this
+    "viz10_share": 0.15,         # relative nuclear share recovered by the two-reference comparison
+    "nbh12_split": 0.80,         # balanced accuracy over the pure spots of a niche pair split by a programme
+    "nbh12_group": 0.90,         # imaging windows of the pair given the composition-equivalent group
     # VV-NBH-10: adjacent sections (E3.11)
     "nbh10_reg_um": 9.17,        # mean registration residual beyond the planted warp: a spot radius / 3 (the plan's
                                  # radius / 4 was missed, 7.0 µm: the synthetic tissue has uniform density, so only its
@@ -760,6 +766,35 @@ REQUIREMENTS += [
        "store nothing",
        "an abundance table is stored as abundances"),
       "verification", "A", "E2", ("G2", "G4"), "viz09_pipeline", needs=("h5py", "anndata")),
+    R("VV-VIZ-10", "Views", "snRNA-seq and scRNA-seq references",
+      "On spots whose cell types differ in nuclear against whole-cell RNA (known per type), deconvolution against "
+      "an snRNA-seq reference shall show the planted bias, a scRNA-seq reference shall remove it within sampling "
+      "error, and the comparison of the two shall recover the per-type difference (E2.10).",
+      "references (ReferenceRegistry.build, select datasets); pipelines.deconvolve.nnls; "
+      "deconvolution.reference_agreement",
+      "Test: tier S3b written with visium.NUCLEAR (matched snRNA-seq sets whose cells hold a known share of their "
+      "RNA: PT 0.4 … Podocyte 1.0) beside its matched scRNA-seq sets; a reference built from each; every Visium "
+      "section deconvolved against both (nnls); the expected snRNA-seq error computed spot by spot from the truth "
+      "(true proportions / nuclear share, renormalised).",
+      ("both references cover the same leaf types, from their own datasets only",
+       "the snRNA-seq reference shows the planted bias",
+       "the scRNA-seq reference removes it",
+       "the two-reference comparison recovers each type's relative nuclear share",
+       "per spot, the scRNA-seq reference is closer to the truth"),
+      "validation", "A", "E2", ("G2",), "viz10_nuclear", needs=("h5py", "anndata")),
+    R("VV-VIZ-12", "Views", "Region summary",
+      "A gene (pooled log1p CP10k) or a deconvolved type's proportion shall be shown per annotated region (UBERON) "
+      "and donor, one value per donor and region, labelled with the region's term and the donor's cohort; datasets "
+      "without the gene or the result are left out and named, never counted as 0.",
+      "views.region_summary; service POST /region-summary; plotspec.region_summary; GenesVM.region_summary",
+      "Test: tier S3b's Visium sections, against an independent reading of the .h5 matrices (h5py) and of the "
+      "perfect deconvolution tables; a selection with snRNA-seq datasets that have no counts.",
+      ("a gene's value per region and donor is pooled log1p CP10k (independent: h5py)",
+       "each row carries its UBERON label and the donor's cohort",
+       "a deconvolved type's value is its mean proportion over the spots",
+       "datasets without the gene are named, never 0; a gene measured nowhere is refused",
+       "a valid plot specification, with contract cases"),
+      "verification", "B", "E2", ("G2",), "viz12_regions", needs=("h5py",)),
     R("VV-VIZ-06", "Views", "Every new view keeps its web path",
       "Each new view shall come through a declared endpoint with contract cases, as a valid plot specification, "
       "with the endpoint listed in its section's web-readiness note.",
@@ -865,6 +900,28 @@ REQUIREMENTS += [
        "niche protein profiles equal an independent calculation",
        "the experiment records the integration run whose niches it used"),
       "validation", "A", "E3", ("G5",), "nbh07_niche_expression", needs=("h5py",)),
+    R("VV-NBH-12", "Neighbourhoods", "Gene programmes in niches",
+      "Niches shall be defined from composition and gene-programme scores where a modality measures RNA: two niches "
+      "of one composition that differ in a programme are found apart in Visium, merged into one "
+      "composition-equivalent group in imaging and reported as such; a programme with too few of its genes measured "
+      "is NA; programmes are versioned records (E3.3).",
+      "integrate.programmes (Programme, ProgrammeRegistry, scores); integrate.niches (define with programmes, "
+      "adjust_for_composition, the programme split, equivalent_groups, assign); integrate.run (niches: programmes)",
+      "Test: the niche tier and tier S3b written with visium.PROGRAMME (half the healthy-cortex patches an "
+      "'injured cortex' of the same composition whose PT cells express 20 programme genes ×4); a curated programme "
+      "of those genes; niches defined jointly on the spots (with programme scores) and the 2D imaging windows, k as "
+      "the planted compositions (4); against the spots' true niches (balanced accuracy over the split pair).",
+      ("a spot's score equals an independent calculation; too few genes measured gives NA",
+       "programmes are versioned records",
+       "with the programme, the composition niche holding both is split in two in Visium",
+       "without it, they are not",
+       "the other niches are found as before",
+       "in imaging, the two are one composition-equivalent group, reported as such",
+       "no other niche is grouped; Visium spots are never grouped",
+       "in Visium, transfer keeps them apart",
+       "abundance reports the group",
+       "the definition records its programmes"),
+      "validation", "A", "E3", ("G5",), "nbh12_programmes", needs=("h5py",)),
     R("VV-NBH-10", "Neighbourhoods", "Adjacent sections are registered and compared spot by spot",
       "A Visium section shall be compared spot by spot with the cells of an adjacent section of the same specimen: "
       "registered from the H&E and the cells' density when no transform is given (or through the given one), each "

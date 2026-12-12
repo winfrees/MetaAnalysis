@@ -669,6 +669,48 @@ class LocalService:
         spec = plotspec.violin(v, gene, tests)
         return jsonable({"gene": gene, **v, "tests": tests, "notes": notes, "spec": spec})
 
+    @endpoint("POST", "/region-summary", "genes")
+    def region_summary(self, body: dict) -> dict:
+        """A gene (log1p CP10k, pooled) or a deconvolved type's mean proportion (`result` method@reference and `type`) per annotated region (UBERON) and donor, over a selection (`release`, `cohorts`, `modality`, `where`, `datasets`); datasets without the gene or the result are named in the notes, never counted as 0."""
+        from .. import views
+        from ..catalog.query import QueryError
+        from ..deconvolution import DeconvolutionStore
+        from ..gui import plotspec
+        gene, type_, result = body.get("gene"), body.get("type"), body.get("result")
+        if not gene and not type_:
+            raise ServiceError("give a gene, or a deconvolution result and type")
+        rel = self._release(body.get("release"))
+        try:
+            view = self.catalog.datasets(where=body.get("where"), cohorts=body.get("cohorts") or None, release=rel)
+        except QueryError as e:
+            raise ServiceError(f"where: {e}") from e
+        if len(view) and body.get("modality"):
+            view = view[view["modality"].isin(body["modality"])]
+        if len(view) and body.get("datasets"):
+            view = view[view["id"].isin(body["datasets"])]
+        if not len(view):
+            raise ServiceError("no datasets in this selection", 404)
+        groups = None
+        if body.get("cohorts"):
+            want = list(body["cohorts"])
+            groups = {r["donor"]: next((c for c in want if c in r["cohorts"]), None) for _, r in view.iterrows()}
+        labels = {u: self._onto.label("UBERON", u) for u in view["region.uberon"].dropna().unique()}
+        try:
+            rows, notes = views.region_summary(view, self._expression() if gene else None, gene or None,
+                                               DeconvolutionStore.of(self.catalog) if type_ else None, result,
+                                               type_ or None, groups, labels)
+        except ValueError as e:
+            raise ServiceError(str(e)) from e
+        if rows.empty:
+            raise ServiceError("no dataset of this selection " + (f"measures {gene!r}" if gene else
+                                                                   f"has {result!r} with type {type_!r}"), 404)
+        label = f"{gene}, log1p CP10k (pooled)" if gene else f"{type_} proportion ({result})"
+        summary = (rows.groupby(["region", "region_label"], sort=True)["value"]
+                   .agg(donors="count", mean="mean", sd="std").reset_index())
+        return jsonable({"gene": gene, "result": result, "type": type_, "rows": rows, "regions": summary,
+                         "notes": notes, "spec": plotspec.region_summary(jsonable(rows), label,
+                                                                         f"{gene or type_} by region")})
+
     def _results_for(self, dataset):
         """Experiment runs that used a dataset."""
         out = []

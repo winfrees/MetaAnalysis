@@ -11,6 +11,8 @@ service (`metaatlas.service.local`) and so by the desktop and a future web clien
   (library = the cell's total gene counts in its dataset), and whether it was detected. A
   dataset that does not measure the gene gives missing values, never 0 (decision D17).
 - `dotplot`, `heatmap`, `violin`, `qc_distributions`: the aggregates of the views.
+- `region_summary`: a gene (pooled CP10k) or a deconvolved type's proportion per annotated
+  region (UBERON) and donor, one value per donor and region.
 
 Cells show the spread. **Donors are the replicates**: the violin carries one mean per donor,
 and its test is the pseudobulk model (E1.6), never a test on cells.
@@ -223,3 +225,63 @@ def qc_distributions(frame: pd.DataFrame, bins=40) -> list[dict]:
                     "histogram": [{"from": float(a), "to": float(b), "cells": int(n)}
                                   for a, b, n in zip(edges[:-1], edges[1:], counts, strict=True)]})
     return out
+
+
+def region_summary(view: pd.DataFrame, es=None, gene=None, dst=None, result=None, type_=None, groups=None,
+                   labels=None) -> tuple[pd.DataFrame, list[str]]:
+    """Per region (the datasets' UBERON term) and donor, one value:
+    - a `gene`: log1p of its counts over the library, × 10⁴, pooled over every spot or cell of the
+      donor's datasets in that region (pseudobulk, so a dataset with more spots weighs more);
+    - a deconvolved `type_` of `result` (method@reference): its mean proportion over the spots of
+      those datasets.
+    Datasets that do not measure the gene, or lack the result or the type, are left out and named
+    in the notes, never counted as 0. `groups`: donor → group (cohort); `labels`: UBERON → name.
+    Returns the rows (region, region_label, donor, group, datasets, units, value) and notes."""
+    if (gene is None) == (type_ is None):
+        raise ValueError("give a gene, or a deconvolution result and type")
+    if type_ is not None and not result:
+        raise ValueError("a type needs its deconvolution result (method@reference)")
+    acc, notes, missing = {}, [], []
+    for _, r in view.sort_values("id").iterrows():
+        ds, uberon = r["id"], r.get("region.uberon")
+        if not isinstance(uberon, str) or not uberon:
+            missing.append(f"{ds} (no region term)")
+            continue
+        if gene is not None:
+            if es is None or not es.has(ds):
+                missing.append(f"{ds} (no counts)")
+                continue
+            if gene not in es.measured(ds):
+                missing.append(ds)
+                continue
+            lib = np.asarray(es.library_sizes(ds), float)
+            c = es.genes(ds, [gene])[gene].to_numpy(float)
+            num, den, units = float(np.nansum(c)), float(lib.sum()), len(lib)
+        else:
+            if dst is None or dst.meta(ds, result) is None:
+                missing.append(ds)
+                continue
+            p = dst.proportions(ds, result)
+            if type_ not in p.columns:
+                missing.append(f"{ds} (no type {type_!r})")
+                continue
+            num, den, units = float(p[type_].sum()), float(len(p)), len(p)
+        k = (uberon, r["donor"])
+        a = acc.setdefault(k, {"num": 0.0, "den": 0.0, "datasets": 0, "units": 0})
+        a["num"] += num
+        a["den"] += den
+        a["datasets"] += 1
+        a["units"] += units
+    rows = []
+    for (uberon, donor), a in sorted(acc.items()):
+        if a["den"] <= 0:
+            continue
+        v = np.log1p(a["num"] / a["den"] * 1e4) if gene is not None else a["num"] / a["den"]
+        rows.append({"region": uberon, "region_label": (labels or {}).get(uberon) or uberon, "donor": donor,
+                     "group": (groups or {}).get(donor), "datasets": a["datasets"], "units": a["units"],
+                     "value": float(v)})
+    if missing:
+        what = f"do not measure {gene}" if gene is not None else f"have no {result} ({type_})"
+        notes.append(f"{len(missing)} dataset(s) {what}, left out: {', '.join(missing[:10])}"
+                     + (" …" if len(missing) > 10 else ""))
+    return pd.DataFrame(rows, columns=["region", "region_label", "donor", "group", "datasets", "units", "value"]), notes

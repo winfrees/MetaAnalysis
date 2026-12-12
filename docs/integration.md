@@ -326,8 +326,61 @@ Every result row cites the definition, and `run.json` records it per outcome. Th
 - **Power** is limited by the same thing. The windows lose no power against the cells' true
   niches.
 
-Gene-programme features, niche pseudobulk and niche protein profiles (E3.7's feature outcomes)
-come with the expression parts.
+Niche pseudobulk and niche protein profiles (E3.7's feature outcomes) are `by: niche`
+expression and feature outcomes; see [experiments.md](experiments.md).
+
+### Gene programmes in niches (E3.3)
+
+A **programme** is a gene set with weights, kept as a versioned record
+(`<store>/programmes/<name>/v<N>.json`):
+
+```python
+from metaatlas.integrate.programmes import Programme, ProgrammeRegistry
+p = ProgrammeRegistry.of(catalog).register(Programme.read("pt-injury.yaml"))   # "pt-injury@1"
+```
+
+```yaml
+# pt-injury.yaml
+name: pt-injury
+genes: [HAVCR1, LCN2, VCAM1]   # or gene: weight
+source: curated                # curated, found or imported
+min_fraction: 0.5              # the share of the weight a dataset must measure
+```
+
+**Using programmes in an integration.** Add them to the integration's niches with
+`niches: {programmes: [pt-injury@1]}`. Each Visium spot then carries a `p:<name>` score: log1p of
+the weighted mean CP10k of the genes. The score is NA where less than `min_fraction` of the
+weight is measured, never 0.
+
+**How they enter the definition** (`define(..., programmes=[...])`):
+1. The composition niches are found exactly as without programmes.
+2. Each modality's scores are regressed on the windows' type proportions. The coefficients are
+   kept, and the residual is the cells' state rather than their number.
+3. Each composition niche is split in two if its residual scores are two populations:
+   - two Gaussians beat one by BIC;
+   - the smaller part holds ≥ 15% (`split_min_share`);
+   - the means are ≥ 1.5 sd apart (`split_separation`).
+
+   The high part is named "<niche> (<programme> high)", and `settings["splits"]` records each
+   split.
+4. **Transfer** (`assign`): windows with scores use them, with a Gaussian per niche in the
+   posterior. Windows without scores, such as imaging or a panel without the genes, cannot tell
+   the two halves apart. They get the pair's **composition-equivalent group** ("A | B"), with
+   `equivalent_group` set. Abundance counts the group as a row of its own.
+
+A joint clustering of composition and scores was tried first. It merged the two niches at equal
+weight, and broke the others at higher weights.
+
+**Validation (VV-NBH-12):** half the healthy-cortex patches of tier S3b are an "injured cortex"
+with the same composition, whose PT cells express 20 genes ×4.
+
+| Measure | Result |
+|---|---|
+| Splits found (k = 4 composition niches) | 1: the healthy + injured niche (separation 1.9 sd, high part 28%) |
+| Balanced accuracy, pure spots of the pair | 89% (oracle threshold 95%) |
+| Composition alone | both in one niche |
+| Imaging windows of the pair given the group | 100% of 427 |
+| Other niches | unchanged, none grouped |
 
 ## Visium spots as neighbourhoods (E3.2, E3.5)
 

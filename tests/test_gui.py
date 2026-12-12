@@ -322,7 +322,7 @@ def test_single_cell_endpoints(demo):
     assert {d["metric"] for d in q["distributions"]} >= {"total_counts", "doublet_score"} and q["qc"] is None
     for name in ("dataset_embedding", "dataset_bin"):
         assert ENDPOINTS[name].section == "datasets"
-    for name in ("genes", "dotplot", "heatmap", "violin"):
+    for name in ("genes", "dotplot", "heatmap", "violin", "region_summary"):
         assert ENDPOINTS[name].section == "genes"
 
 
@@ -335,6 +335,14 @@ def test_genes_viewmodel(demo):
     r = g.violin("LRP2", ("AKI", "REF"))
     assert r["tests"] and g.error is None
     g.violin("NOT-A-GENE")
+    assert g.error
+    r = g.region_summary(gene="LRP2")
+    assert g.error is None and r["rows"] and all(x["region"].startswith("UBERON:") for x in r["rows"])
+    assert all(x["group"] in ("REF", "AKI") for x in r["rows"])
+    g.modality = ["visium"]
+    r = g.region_summary(result="synthetic@noisy", type_="Podocyte")
+    assert g.error is None and all(0 <= x["value"] <= 1 for x in r["rows"])
+    g.region_summary(type_="PT")
     assert g.error
 
 
@@ -361,6 +369,8 @@ def test_single_cell_tabs_and_genes_section(demo, qtbot):
     assert gs.plot.spec and gs.vm.kind == "dotplot"
     gs._violin()
     assert gs.vm.kind == "violin" and gs.plot.spec
+    gs._regions()
+    assert gs.vm.kind == "region summary" and gs.plot.spec and gs.vm.error is None
 
 
 # ---- neighbourhoods (E3.8) ---------------------------------------------------------------------

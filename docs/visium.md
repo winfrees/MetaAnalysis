@@ -216,6 +216,23 @@ The quick truth's sections are small (about 45 spots), which limits power for si
 The planted HAVCR1 effect in AKI has too few AKI donors in the quick truth to be a criterion;
 its estimate is reported.
 
+## Region summary
+
+**Genes → By region** shows a gene, or a deconvolved type's proportion, per annotated region
+(the dataset's region, its UBERON term) and donor: one point per donor and region, coloured by
+cohort. To show a proportion, type `method@reference:Type` in the field beside the button,
+such as `rctd@atlas-snrna@1:PT`.
+- **A gene:** log1p of its counts over the library × 10⁴, pooled over every spot (or cell) of
+  the donor's datasets in that region. It works for any modality with counts.
+- **A proportion:** the type's mean over those spots.
+- **Missing data:** a dataset that does not measure the gene, or lacks the result, is left out
+  and named under the plot, never counted as 0.
+
+The endpoint is `POST /region-summary`. Its body is the Genes selection plus `gene`, or
+`result` and `type`. The answer has one row per region and donor, and a per-region summary
+(donors, mean, sd). VV-VIZ-12 checks the values against an independent reading of the `.h5`
+matrices and the deconvolution tables.
+
 ## In IBIF napari (E2.8)
 
 **Open in IBIF napari** adds two layers:
