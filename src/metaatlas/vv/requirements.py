@@ -59,11 +59,14 @@ LIMITS = {
     "uns02_ilisi": 0.25,         # site iLISI after Harmony within this of the batch-free control's
     "uns02_kbet": 0.10,          # kBET rejection rate after Harmony within this of the control's
     "uns02_labels": 0.05,        # cLISI and silhouette of the planted populations within this of the control's
-    "uns03_ari": 0.85,           # chosen clusters against the planted populations (snRNA-seq)
+    "uns03_ari": 0.85,           # chosen clusters against the planted populations (snRNA-seq, Xenium 5K)
+    "uns03_ari_sparse": 0.75,    # … Xenium v1, Xenium across panels, imaging
     "uns03_purity": 0.80,        # every cluster at least this much one planted population
     "uns04_artefact": 0.90,      # the planted artefact's nuclei in one cluster
     "uns04_seeds": 0.90,         # ARI across Leiden seeds and with donors left out, at the chosen resolution
     "uns05_rho": 0.90,           # Spearman of pseudotime with the planted position (RNA)
+    "uns05_rho_sparse": 0.80,    # … Xenium
+    "uns05_rho_imaging": 0.80,   # … imaging
     "uns05_branch": 0.90,        # branch assignment past the branch point
     "uns05_margin": 0.10,        # … for nuclei at least this far past it
     "uns06_donor_rho": 0.90,     # per-donor mean pseudotime against the planted donor positions
@@ -1049,11 +1052,15 @@ REQUIREMENTS += [
       "validation", "A", "E4", ("G5",), "uns02_integration", needs=("harmonypy", "leidenalg", "vtea_core")),
     R("VV-UNS-03", "Unsupervised", "Clusters recover the planted types and states",
       "The chosen clustering shall recover the planted populations, including a sub-type the hierarchy lacks "
-      "(E4.3). Xenium and imaging (ARI ≥ 0.75) follow with their tiers.",
-      "unsupervised.run (Leiden per resolution, the chosen resolution)",
+      "(E4.3), in every technology's feature space (E4.1).",
+      "unsupervised.run (Leiden per resolution, the chosen resolution; k-means from vtea-core); "
+      "unsupervised.features (RNA, Xenium per cell area, imaging markers by HGNC target)",
       "Test: S5; the chosen clusters against the planted types, with the myofibroblasts (labelled Fibroblast) and "
-      "the artefact as their own populations.",
-      ("ARI ≥ 0.85 (snRNA-seq)", "every cluster mostly one population", "the myofibroblasts are their own cluster"),
+      "the artefact as their own populations; S5's Xenium sections (v1, 5K, both on shared genes) and 3D "
+      "cytometry (site panels, one marker on one site's panel only).",
+      ("ARI ≥ 0.85 (snRNA-seq, Xenium 5K)", "every cluster mostly one population",
+       "the myofibroblasts are their own cluster", "ARI ≥ 0.75 (Xenium v1, Xenium across panels, imaging with "
+       "Leiden and with k-means)", "a marker on some panels only is left out and listed"),
       "validation", "A", "E4", ("G5",), "uns03_clusters", needs=("harmonypy", "leidenalg", "vtea_core")),
     R("VV-UNS-04", "Unsupervised", "Artefact and unstable clusters are flagged",
       "A cluster dominated by one donor or dataset shall be flagged, and every resolution's stability across seeds "
@@ -1066,13 +1073,15 @@ REQUIREMENTS += [
       "validation", "A", "E4", ("G4",), "uns04_flags", needs=("harmonypy", "leidenalg", "vtea_core")),
     R("VV-UNS-05", "Unsupervised", "Trajectories recover pseudotime and branches",
       "A trajectory between user-defined states shall order the cells by the planted position and assign cells "
-      "past a branch point to the right branch (E4.4, E4.6). Imaging (ρ ≥ 0.8) and R Slingshot fixtures follow.",
+      "past a branch point to the right branch (E4.4, E4.6), in snRNA-seq, Xenium and imaging. R Slingshot "
+      "fixtures follow.",
       "unsupervised.states (marker rules within labels); unsupervised.run (_trajectory: diffusion map, k-means, "
       "Slingshot from vtea-core, or diffusion pseudotime)",
       "Test: S5's branching PT lineage (healthy → injured → repaired or failed; Slingshot) and linear endothelial "
       "lineage (resting → activated; diffusion pseudotime), between states written as marker rules.",
       ("PT: Spearman ≥ 0.9 with the planted position", "each declared end has its own lineage",
-       "branch assignment ≥ 90 % correct past the branch point", "endothelium: Spearman ≥ 0.9"),
+       "branch assignment ≥ 90 % correct past the branch point", "endothelium: Spearman ≥ 0.9",
+       "Xenium and imaging: Spearman ≥ 0.8 (both lineages), branch assignment ≥ 90 %"),
       "validation", "A", "E4", ("G5",), "uns05_trajectories", needs=("harmonypy", "leidenalg", "vtea_core")),
     R("VV-UNS-06", "Unsupervised", "Cohort tests along trajectories are calibrated and powered",
       "Cohorts shall be compared along trajectories and over clusters with the donor as the unit: progression "

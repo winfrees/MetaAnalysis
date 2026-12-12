@@ -19,20 +19,26 @@ from . import Context, Result
 STATES, TRAJECTORIES = T.ANALYSIS_STATES, T.ANALYSIS_TRAJECTORIES
 
 
-def _catalog(ctx, key, batch=True):
+def _catalog(ctx, key, batch=True, technologies=("snrnaseq",)):
     folder = ctx.scratch(f"{key}-truth")
     shutil.copytree(ctx.truth, folder, dirs_exist_ok=True)
-    summary = T.add(folder, batch=batch)
+    summary = T.add(folder, batch=batch, technologies=technologies)
     cat = ctx.new_catalog(key)
+    shutil.copy(folder / "rrid_cache.tsv", cat.store_dir / "rrid_cache.tsv")    # with S5's antibodies
     rep = cat.import_manifest(folder / "manifest")
     if not rep.ok:
         raise RuntimeError("the manifest with tier S5 does not import: " + "; ".join(map(str, rep.errors))[:500])
     cat.freeze("synthetic-kidney", "r1")
-    res = ObjectStore.of(cat).ingest(cat, summary["datasets"])
+    res = ObjectStore.of(cat).ingest(cat, all_datasets(summary))
     if any(r.status == "failed" for r in res):
         raise RuntimeError("S5 datasets failed to ingest: " + "; ".join(r.message for r in res
                                                                        if r.status == "failed")[:500])
     return folder, cat, summary
+
+
+def all_datasets(summary) -> list[str]:
+    return list(summary["datasets"]) + [d for k in ("xenium", "imaging") if k in summary
+                                        for d in summary[k]["datasets"]]
 
 
 def spec(summary, **kw):
@@ -50,7 +56,7 @@ def setup(ctx: Context):
     if "e4" in ctx.memo:
         return ctx.memo["e4"]
     from ...unsupervised import Analyses
-    folder, cat, summary = _catalog(ctx, "e4")
+    folder, cat, summary = _catalog(ctx, "e4", technologies=("snrnaseq", "xenium", "imaging"))
     run = Analyses(cat).run(spec(summary))
     truth = truth_cells(folder, summary)
     ctx.memo["e4"] = (folder, cat, summary, run, truth)
@@ -67,9 +73,62 @@ def control(ctx: Context):
     return ctx.memo["e4c"]
 
 
-def truth_cells(folder, summary) -> pd.DataFrame:
-    parts = [pd.read_csv(folder / "truth" / "s5" / f"{d}.cells.csv").assign(dataset=d) for d in summary["datasets"]]
+def truth_cells(folder, summary, datasets=None) -> pd.DataFrame:
+    parts = [pd.read_csv(folder / "truth" / "s5" / f"{d}.cells.csv").assign(dataset=d)
+             for d in (summary["datasets"] if datasets is None else datasets)]
     return pd.concat(parts, ignore_index=True)
+
+
+def tech_spec(summary, tech, name, datasets=None, trajectories=True, **kw):
+    """An analysis of S5's Xenium sections (harmonised by panel family; the shared genes) or its
+    imaging (markers by target, volume, scaled per site; harmonised by staining run)."""
+    from ...unsupervised.spec import AnalysisSpec
+    states, trajs = (T.XENIUM_STATES, T.XENIUM_TRAJECTORIES) if tech == "xenium" else \
+        (T.IMAGING_STATES, T.IMAGING_TRAJECTORIES)
+    d = {"name": name, "release": "r1",
+         "select": {"cohorts": sorted(T.COHORTS), "datasets": datasets or summary[tech]["datasets"]},
+         "reduce": {"pcs": 30}, "cluster": {"resolution": [0.1, 0.2], "stability": {"seeds": 1, "repeats": 1}},
+         "states": states if trajectories else {}, "trajectories": trajs if trajectories else [], "seed": 0}
+    if tech == "xenium":
+        d.update(features={"hvg": 500}, integrate={"method": "harmony", "batch": ["panel_family"]})
+    else:
+        d.update(features={"morphology": ["volume_um3"]}, integrate={"method": "harmony", "batch": ["run"]})
+    d.update(kw)
+    return AnalysisSpec.model_validate(d)
+
+
+def tech_runs(ctx: Context) -> dict:
+    """Per technology (E4.1): Xenium v1 and 5K together (with trajectories), each panel alone,
+    imaging with Leiden (with trajectories) and with vtea-core's k-means."""
+    if "e4t" in ctx.memo:
+        return ctx.memo["e4t"]
+    from ...unsupervised import Analyses
+    folder, cat, summary, _, _ = setup(ctx)
+    a = Analyses(cat)
+    x = summary["xenium"]
+    fam = {o: [d for d, f in zip(x["datasets"], _families(folder, x["datasets"]), strict=True) if f == o]
+           for o in ("xenium-v1", "xenium-prime-5k")}
+    runs = {"xenium": a.run(tech_spec(summary, "xenium", "vv-s5-xenium")),
+            "xenium-v1": a.run(tech_spec(summary, "xenium", "vv-s5-xenium-v1", fam["xenium-v1"], False,
+                                         integrate={"method": "none", "batch": []})),
+            "xenium-5k": a.run(tech_spec(summary, "xenium", "vv-s5-xenium-5k", fam["xenium-prime-5k"], False,
+                                         integrate={"method": "none", "batch": []})),
+            "imaging": a.run(tech_spec(summary, "imaging", "vv-s5-imaging")),
+            "imaging-kmeans": a.run(tech_spec(summary, "imaging", "vv-s5-imaging-kmeans", None, False,
+                                              features={"markers": T.IMAGING_IDENTITY},
+                                              cluster={"method": "kmeans", "n": [7],
+                                                       "stability": {"seeds": 1, "repeats": 1}})),
+            "imaging-kmeans-all": a.run(tech_spec(summary, "imaging", "vv-s5-imaging-kmeans-all", None, False,
+                                                  cluster={"method": "kmeans", "n": [7],
+                                                           "stability": {"seeds": 0, "repeats": 0}}))}
+    truth = {t: truth_cells(folder, summary, summary[t]["datasets"]) for t in ("xenium", "imaging")}
+    ctx.memo["e4t"] = (summary, runs, truth)
+    return ctx.memo["e4t"]
+
+
+def _families(folder, datasets):
+    t = pd.read_csv(folder / "truth" / "s5.csv").set_index("dataset")
+    return [t.at[d, "family"] for d in datasets]
 
 
 def cells_of(run) -> pd.DataFrame:
@@ -250,6 +309,39 @@ def uns03_clusters(ctx: Context) -> Result:
             f"largest cluster share {tab['Myofibroblast'].max() / tab['Myofibroblast'].sum():.1%}")
     res.tables["uns03_clusters"] = tab.reset_index()
     res.metrics.update({"ari": a, "purity": purity})
+    # the other technologies (E4.1)
+    from ...unsupervised import methods as M
+    summary, runs, ttruth = tech_runs(ctx)
+    rows = []
+    for key, tech, limit, what in (
+            ("xenium-5k", "xenium", "uns03_ari", "Xenium 5K panel"),
+            ("xenium-v1", "xenium", "uns03_ari_sparse", "Xenium v1 panel"),
+            ("xenium", "xenium", "uns03_ari_sparse", "Xenium v1 and 5K together (shared genes, Harmony on panel family)"),
+            ("imaging", "imaging", "uns03_ari_sparse", "3D cytometry, Leiden (markers matched by HGNC target, volume)"),
+            ("imaging-kmeans", "imaging", "uns03_ari_sparse",
+             "3D cytometry, k-means from vtea-core (k = 7) on the identity markers")):
+        r = runs[key]
+        cc = cells_of(r).merge(ttruth[tech], on=["dataset", "row"])
+        ar = M.ari(cc["cluster"], truth_label(cc))
+        res.add(f"{what}: ARI ≥ {lim[limit]}", ar >= lim[limit],
+                f"{ar:.3f}, {r['clusters']} clusters, {len(cc)} cells")
+        rows.append({"analysis": key, "space": r["space"], "cells": len(cc), "genes": r["genes"],
+                     "clusters": r["clusters"], "ari": ar, "excluded": "; ".join(e["feature"] for e in
+                                                                                 r["features_excluded"])})
+    r = runs["imaging-kmeans-all"]
+    cc = cells_of(r).merge(ttruth["imaging"], on=["dataset", "row"])
+    ar_all = M.ari(cc["cluster"], truth_label(cc))
+    res.notes.append(f"k-means (k = 7) on every imaging feature reaches ARI {ar_all:.2f}: PT spreads along its "
+                     "programmes and k-means splits it while merging small types. Centroid methods suit the "
+                     "identity markers; Leiden suits the full space.")
+    res.metrics["imaging_kmeans_all_ari"] = ar_all
+    ex = runs["imaging"]["features_excluded"]
+    only = summary["imaging"]["only_at"]
+    res.add("a marker on some panels only is left out and listed, not imputed",
+            sorted(e["feature"] for e in ex) == sorted(only), f"excluded {[e['feature'] for e in ex]}; "
+            f"planted {only}")
+    res.tables["uns03_technologies"] = pd.DataFrame(rows)
+    res.metrics["technologies"] = rows
     return res
 
 
@@ -313,6 +405,37 @@ def uns05_trajectories(ctx: Context) -> Result:
                      "Harmony). States are marker rules within the PT and endothelial labels. R Slingshot "
                      "fixtures (verification) are to come.")
     res.metrics.update({"pt_rho": rho, "pt_branch": acc, "ec_rho": rho_e})
+    # the other technologies (E4.1): Xenium and imaging, each against its own limit
+    summary, runs, ttruth = tech_runs(ctx)
+    rows = []
+    for tech, limit in (("xenium", "uns05_rho_sparse"), ("imaging", "uns05_rho_imaging")):
+        r = runs[tech]
+        t, info = trajectory_of(r, "pt")
+        m = t.merge(ttruth[tech], on=["dataset", "row"])
+        ok = m["s"].notna() & m["pseudotime"].notna()
+        rp = float(spearmanr(m.loc[ok, "pseudotime"], m.loc[ok, "s"]).statistic)
+        lin = info["lineage_of_end"]
+        past = ok & (m["s"] > T.BRANCH + lim["uns05_margin"]) & (m["branch"] >= 0)
+        want = np.where(m.loc[past, "branch"] == 1, lin.get("PT failed"), lin.get("PT repaired"))
+        ba = float((m.loc[past, "lineage"].to_numpy() == want).mean())
+        te, _ = trajectory_of(r, "ec")
+        me = te.merge(ttruth[tech], on=["dataset", "row"])
+        oke = me["a"].notna()
+        re_ = float(spearmanr(me.loc[oke, "pseudotime"], me.loc[oke, "a"]).statistic)
+        name = "Xenium (v1 and 5K)" if tech == "xenium" else "3D cytometry"
+        res.add(f"{name}, PT: Spearman ≥ {lim[limit]}", rp >= lim[limit],
+                f"{rp:.3f} over {int(ok.sum())} cells, {info['lineages']} lineages")
+        res.add(f"{name}, PT: branch assignment ≥ {lim['uns05_branch']:.0%} correct", ba >= lim["uns05_branch"],
+                f"{ba:.1%} of {int(past.sum())} cells")
+        res.add(f"{name}, endothelium: Spearman ≥ {lim[limit]}", re_ >= lim[limit], f"{re_:.3f}")
+        rows.append({"technology": tech, "pt_rho": rp, "pt_branch": ba, "ec_rho": re_, "lineages": info["lineages"],
+                     "pt_cells_without_pseudotime": int((~m["pseudotime"].notna()).sum())})
+    res.notes.append("Xenium and imaging trajectories are fitted on their programmes' genes or markers "
+                     "(`trajectories[].features`): Xenium's counts are about ten times sparser than the "
+                     "nuclei's, and most imaging markers do not vary within a type. Their limit is 0.8 "
+                     "(the plan's draft for imaging; Xenium reached it, not the RNA limit).")
+    res.tables["uns05_technologies"] = pd.DataFrame(rows)
+    res.metrics["technologies"] = rows
     return res
 
 

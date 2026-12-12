@@ -1002,17 +1002,29 @@ class LocalService:
                          "specs": {"stability": plotspec.stability(stab, f"{name}: cluster stability"),
                                    "markers": plotspec.markers(jsonable(heat), f"{name}: markers per cluster")}})
 
-    def _analysis_expression(self, cells, gene):
-        """log1p CP10k of a gene for an analysis' cells, from the expression store (NaN where a
-        dataset does not measure it)."""
+    def _analysis_expression(self, cells, gene, record=None):
+        """log1p CP10k of a gene for an analysis' cells, from the expression store; for an imaging
+        analysis, arcsinh(mean intensity / the run's cofactor) of the marker, from the object
+        tables (NaN where a dataset does not measure it)."""
         es = self._expression()
         out = np.full(len(cells), np.nan)
+        imaging = (record or {}).get("space") == "imaging"
+        fs = (record or {}).get("feature_settings") or {}
         for d, idx in cells.groupby("dataset").indices.items():
+            rows = cells["row"].to_numpy()[idx]
+            if imaging:
+                cols = (fs.get("columns") or {}).get(gene, {}).get(d)
+                if not cols:
+                    continue
+                names = list(fs["columns"])
+                cof = float(fs["cofactor"][names.index(gene)])
+                x = self._objects(d)[cols].to_numpy(float).mean(1)
+                out[idx] = np.arcsinh(x[rows] / cof)
+                continue
             if not es.has(d) or gene not in es.measured(d):
                 continue
             x = es.genes(d, [gene])[gene].to_numpy(float)
             lib = es.library_sizes(d)
-            rows = cells["row"].to_numpy()[idx]
             out[idx] = np.log1p(x[rows] / np.maximum(lib[rows], 1) * 1e4)
         if np.isnan(out).all():
             raise ServiceError(f"no dataset of the analysis measures {gene!r}", 404)
@@ -1030,7 +1042,9 @@ class LocalService:
         e = np.load(f / "embedding.npz")[space]
         cells = pd.read_parquet(f / "cells.parquet")
         if color.startswith("gene:"):
-            v, kind, label = self._analysis_expression(cells, color[5:]), "quantitative", f"{color[5:]} (log1p CP10k)"
+            rec = json.loads((f / "run.json").read_text(encoding="utf-8"))
+            unit = "arcsinh" if rec.get("space") == "imaging" else "log1p CP10k"
+            v, kind, label = self._analysis_expression(cells, color[5:], rec), "quantitative", f"{color[5:]} ({unit})"
         elif color.startswith("state:"):
             st = pd.read_csv(f / "states.csv")
             if color[6:] not in st.columns:
@@ -1079,7 +1093,8 @@ class LocalService:
                "donors": donors, "lineages": lineages,
                "specs": {"progression": plotspec.progression(jsonable(donors), trajectory)}}
         if gene:
-            ok = ok.assign(value=self._analysis_expression(ok[["dataset", "row"]].reset_index(drop=True), gene))
+            rec = json.loads((f / "run.json").read_text(encoding="utf-8"))
+            ok = ok.assign(value=self._analysis_expression(ok[["dataset", "row"]].reset_index(drop=True), gene, rec))
             ok = ok[ok["value"].notna()]
             ok["bin"] = np.minimum((ok["pseudotime"].clip(0, 1) * int(bins)).astype(int), int(bins) - 1)
             per = (ok.groupby(["donor", "cohort", "bin"]).agg(value=("value", "mean"), cells=("row", "size"))

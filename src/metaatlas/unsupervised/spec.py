@@ -44,9 +44,21 @@ BATCH_COLUMNS = {"dataset": "id", "site": "batch.site", "run": "batch.run", "pan
 
 
 class Features(BaseModel):
+    """The feature space (E4.1, `features.py`): `space` auto picks it from the datasets' modality."""
     model_config = ConfigDict(extra="forbid")
+    space: Literal["auto", "rna", "xenium", "imaging"] = "auto"
     hvg: int = Field(2000, ge=10)
     genes: list[str] = []                 # a fixed gene list instead of the highly variable genes
+    # Xenium
+    normalise: Literal["auto", "cp10k", "area"] = "auto"     # auto: per cell area for Xenium, CP10k otherwise
+    min_counts: int = Field(0, ge=0)      # cells with fewer transcripts are left out
+    # imaging
+    markers: list[str] = []               # symbols; default: every marker with an HGNC target on every panel
+    stat: str = "mean"
+    objects: str | None = None            # e.g. "cells"; default: any
+    cofactor: float | dict[str, float] = 150.0    # arcsinh cofactor, or per marker ("*": the default)
+    morphology: list[Literal["volume_um3", "area_um2"]] = []
+    scale_by: str = "site"                # a batch key, or "none"
 
 
 class Reduce(BaseModel):
@@ -68,11 +80,14 @@ class Stability(BaseModel):
 
 
 class Cluster(BaseModel):
+    """Leiden over `resolution`; or k-means / Gaussian mixture over `n` clusters, or k-means with k
+    chosen by BIC between `n[0]` and `n[-1]` (`auto`), from vtea-core (for imaging)."""
     model_config = ConfigDict(extra="forbid")
-    method: Literal["leiden"] = "leiden"
+    method: Literal["leiden", "kmeans", "gmm", "auto"] = "leiden"
     resolution: list[float] = [0.2, 0.5, 1.0]
+    n: list[int] = []
     k: int = Field(15, ge=2, le=200)
-    choose: float | None = None           # the resolution to report; default: the most stable, then the lowest
+    choose: float | None = None           # the setting to report; default: the most stable, then the lowest
     stability: Stability = Stability()
 
     @field_validator("resolution")
@@ -81,6 +96,26 @@ class Cluster(BaseModel):
         if not v or any(x <= 0 for x in v):
             raise ValueError("give at least one resolution, each > 0")
         return sorted(set(v))
+
+    @model_validator(mode="after")
+    def _settings(self):
+        if self.method != "leiden":
+            if not self.n or any(k < 2 for k in self.n):
+                raise ValueError(f"cluster.method {self.method}: give n, cluster numbers ≥ 2")
+            self.n = sorted(set(self.n))
+            if self.method == "auto" and len(self.n) < 2:
+                raise ValueError("cluster.method auto: give n as [k_min, k_max]")
+        if self.choose is not None and self.choose not in self.settings():
+            raise ValueError(f"cluster.choose {self.choose} is not one of the settings {self.settings()}")
+        return self
+
+    def settings(self) -> list[float]:
+        """The clusterings made: resolutions (Leiden), cluster numbers, or one (auto)."""
+        if self.method == "leiden":
+            return list(self.resolution)
+        if self.method == "auto":
+            return [0.0]
+        return [float(k) for k in self.n]
 
 
 class Quality(BaseModel):
@@ -98,6 +133,7 @@ class Trajectory(BaseModel):
     ends: list[str] = []
     method: Literal["slingshot", "dpt"] = "slingshot"
     hvg: int = Field(500, ge=10)
+    features: list[str] = []                  # fit on these genes / markers instead of the variable ones
     pcs: int = Field(15, ge=2, le=100)
     dcs: int = Field(3, ge=1, le=20)          # diffusion components the curves are fitted in
     clusters: int = Field(8, ge=2, le=50)     # k-means clusters in that space, the nodes of the lineage tree

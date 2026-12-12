@@ -183,6 +183,51 @@ def stability(P, labels, donors, resolution, k=15, seeds=3, leave_out=0.2, repea
             "ari_leave_donors_out": float(np.mean(lodo)) if lodo else None}
 
 
+def _vtea_clustering():
+    try:
+        from vtea_core import clustering
+    except ImportError as e:
+        raise MissingExtra("k-means, Gaussian mixtures and BIC-k need vtea-core: pip install --no-deps "
+                           "\"vtea-core @ git+https://github.com/winfrees/vtea-python#subdirectory=packages/vtea-core\"") \
+            from e
+    return clustering
+
+
+def partition(P, method, setting, seed=0, edges=None, k=15) -> tuple[np.ndarray, dict]:
+    """One clustering of P: Leiden at resolution `setting` (on `edges`, or a kNN graph of P), or
+    vtea-core's k-means / Gaussian mixture with `setting` clusters, or k-means with k chosen by BIC
+    over `setting` = (k_min, k_max). Labels are renumbered by size; the dict holds extras (BIC)."""
+    if method == "leiden":
+        e = edges if edges is not None else graph_edges(knn(P, k))
+        return leiden(e, len(P), float(setting), seed), {}
+    c = _vtea_clustering()
+    P = np.asarray(P, float)
+    if method == "kmeans":
+        return _relabel(c.kmeans(P, int(setting), random_state=seed)), {}
+    if method == "gmm":
+        return _relabel(c.gaussian_mixture(P, int(setting), random_state=seed)), {}
+    lo, hi = setting
+    lab, bic = c.auto_k_kmeans(P, k_min=int(lo), k_max=int(hi), random_state=seed)
+    return _relabel(lab), {"bic": {int(a): float(b) for a, b in bic.items()}}
+
+
+def stability_of(P, labels, donors, fit, seeds=3, leave_out=0.2, repeats=3, seed=0) -> dict:
+    """As `stability`, for any clustering `fit(P, seed) -> labels`."""
+    by_seed = [ari(labels, fit(P, seed + 1 + s)) for s in range(seeds)]
+    donors = np.asarray(donors)
+    ud = np.array(sorted(set(donors.tolist())))
+    rng = np.random.default_rng(seed)
+    lodo = []
+    for _ in range(repeats if len(ud) > 2 else 0):
+        out = rng.choice(ud, size=max(1, int(round(leave_out * len(ud)))), replace=False)
+        keep = ~np.isin(donors, out)
+        if keep.sum() < 10:
+            continue
+        lodo.append(ari(np.asarray(labels)[keep], fit(P[keep], seed)))
+    return {"seeds": by_seed, "leave_donors_out": lodo, "ari_seeds": float(np.mean(by_seed)) if by_seed else None,
+            "ari_leave_donors_out": float(np.mean(lodo)) if lodo else None}
+
+
 def markers(X, labels, genes, top=10, min_fraction=0.25) -> pd.DataFrame:
     """Per cluster: genes by log2 fold of mean CP10k (in against out), detected in ≥ min_fraction of
     the cluster; mean log CP10k in and out, fraction detected in and out. X: log CP10k."""

@@ -4,7 +4,7 @@ metaatlas can find structure in the cells themselves. It reduces and integrates 
 datasets, clusters the cells, checks that the integration and the clusters are sound, and fits
 trajectories between **cell states** that you define. The plan is
 [plans/unsupervised-trajectories.md](plans/unsupervised-trajectories.md); this page covers what
-is built (E4 step 1: snRNA-seq and scRNA-seq counts).
+is built: snRNA-seq and scRNA-seq counts (E4 step 1), and Xenium and imaging cytometry (E4.1).
 
 Embeddings, clusters and pseudotime describe cells. Cohort comparisons along them stay at the
 donor level (E4.11, to come).
@@ -105,12 +105,66 @@ reason.
     Use Slingshot for branching lineages. For one unbranched lineage, diffusion pseudotime is
     the more stable choice.
 
+## Feature spaces per technology (E4.1)
+
+An analysis works in one technology's feature space. `features.space: auto` (the default) picks
+it from the selected datasets' modality. Imaging and sequencing datasets are not analysed
+together: each technology is analysed on its own, and they are related through the integrated
+deliverables (E4.8–E4.10, to come).
+
+| Space | Datasets | Features | Normalisation |
+|---|---|---|---|
+| `rna` | snRNA-seq, scRNA-seq (Visium spots with E4.7) | the genes every dataset measures; the most variable ones | log1p CP10k |
+| `xenium` | Xenium | panel genes; across v1 and 5K, the **shared genes** only; a small panel uses all its genes | `normalise: area` (the default): log1p(counts per 100 µm² of cell); or `cp10k`. `min_counts` leaves out cells with fewer transcripts |
+| `imaging` | 3D cytometry, multiplex IF, CODEX, IMC | marker intensities (`stat`, default `mean`), matched by **HGNC target**; optionally `morphology: [volume_um3]` or `area_um2` | arcsinh(x / `cofactor`), default 150 (or per marker); log for sizes. Then, per level of `scale_by` (default `site`; `none` to skip), centred on the median and divided by the spread to the 99th percentile |
+
+Notes on Xenium:
+- **Panel families:** v1 and 5K differ in probe efficiency gene by gene. Integrate with
+  `batch: [panel_family]`.
+- **Normalising by area:** this keeps a cell's total, which CP10k would remove. A cell that is
+  bigger because it is injured keeps that signal.
+
+Notes on imaging:
+- **Which markers:** the default is every marker with an HGNC target measured in every selected
+  dataset. A second channel for the same target (another clone) is averaged in. Different sites'
+  panels line up by target whatever the channel order or channel name (a channel named `KIM1`
+  with target HGNC:17866 is `HAVCR1`).
+- **Markers on some panels only:** they are left out and listed in `run.json`
+  (`features_excluded`), never imputed. To use them, narrow the selection to the datasets that
+  stain them.
+- **Pooling is assumed for now:** comparability records for markers (E4.17) will make it
+  explicit.
+- **Why a quantile scale:** a staining or site gain multiplies the signal but not the
+  background. Centring alone leaves it; scaling the median-to-99th-percentile spread removes it.
+- **Choosing `scale_by`:** scaling per site rather than per dataset keeps donor biology, since
+  each dataset is one donor. `run` (staining run) can be integrated with Harmony on top.
+- **Clustering:** imaging can also use vtea-core's `cluster.method`:
+  - `kmeans` or `gmm` with `n: [k, …]`;
+  - `auto`, k-means with k chosen by BIC over `n: [k_min, k_max]`.
+
+  Stability is computed the same way as for Leiden (other seeds, donors left out). Centroid
+  methods suit the identity markers (`features.markers`). On every feature, PT's spread along its
+  programmes makes k-means split PT while merging small types (ARI 0.66 on S5, against 1.0 for
+  Leiden). On S5, BIC chose too many clusters.
+
+**Trajectories** may name their own features (`trajectories[].features`): genes or markers, used
+instead of the scope's variable genes. This is useful when most features do not vary within a
+type (imaging), or counts are sparse (Xenium).
+
+**In the GUI:** `gene:<marker>` colours an imaging run by arcsinh(intensity / cofactor) from the
+object tables.
+
+**Not yet for imaging:** the `along_pseudotime` outcome reads counts, so it covers RNA and Xenium
+only. `progression` and `clusters` work for every space.
+
 ## Cell states
 
 A state is one of:
 - `labels`: the cells' labels;
 - `clusters`: clusters of the run, with `resolution` (the chosen one if left out);
-- `rule`: a marker rule over log CP10k, `"LRP2 > 4 and HAVCR1 < 3"`.
+- `rule`: a marker rule over the space's values, `"LRP2 > 4 and HAVCR1 < 3"`. These are log CP10k
+  (RNA), log counts per 100 µm² (Xenium), or scaled arcsinh intensities (imaging; 1 is a site's
+  99th percentile).
 
 Any of them can be restricted with `within: <state>`. States are written inline or registered as
 versioned records (`StateRegistry.of(catalog).register(CellState(...))`) and named
@@ -214,18 +268,27 @@ suite (1,500 in full). It plants:
 
 `add(batch=False)` writes the same nuclei without the batch effects, as a control.
 
+`add(technologies=("xenium", "imaging"))` measures the same donors' positions again (E4.1):
+- **Xenium:** a section per donor, alternately on a v1-sized panel (121 genes) and a 5K-sized one
+  (300 genes). Counts scale with cell area, and each panel family has its own probe efficiency
+  per gene.
+- **3D cytometry:** a dataset per donor, with 18 markers plus cell volume (PT cells swell with
+  injury). Each site has its own panel: channel order, reagents, a CD3 clone, KIM-1 under its
+  alias, and a gain per marker. Each staining run adds its own gain. SOX9 is on one site's panel
+  only.
+
 | Requirement | Result on the quick suite |
 |---|---|
 | VV-UNS-01 | PCA equals NumPy's SVD, Harmony equals harmonypy, Leiden equals leidenalg, and a rerun is identical |
 | VV-UNS-02 | Harmony brings the site mixing to the control's level and keeps the types apart. An integration that merges PT and endothelium is flagged |
-| VV-UNS-03 | Clusters recover the planted populations (ARI ≈ 0.98), myofibroblasts included |
+| VV-UNS-03 | Clusters recover the planted populations, myofibroblasts included: snRNA-seq ARI 1.00. Xenium ARI: 5K 1.00, v1 0.98, both panels on shared genes 0.98. 3D cytometry ARI: Leiden 1.00, k-means on the identity markers 1.00. SOX9 is left out and listed |
 | VV-UNS-04 | The artefact is one cluster, flagged as one donor's. The chosen resolution is stable across seeds and with donors left out |
-| VV-UNS-05 | PT pseudotime ρ ≈ 0.98 with the planted position, with branches about 99 % right past the branch point. Endothelial ρ ≈ 0.93 |
+| VV-UNS-05 | snRNA-seq: PT pseudotime ρ 0.98 with the planted position, branches 99.6 % right past the branch point, endothelial ρ 0.92. Xenium: PT ρ 0.91, branches 94 %, endothelial ρ 0.83. 3D cytometry: PT ρ 0.96, branches 99 %, endothelial ρ 0.91. The limit is 0.8 for Xenium and imaging |
 | VV-UNS-11 | The Analyses views come through declared endpoints with contract cases and valid plot specifications. They show the run unchanged: positions, clusters, LRP2 against an independent log1p CP10k, and progression and cohort lines exactly |
 | VV-UNS-06 | Per-donor progression follows the planted donor positions, and the planted AKI and CKD shifts are detected. The donor-level test holds its level under permuted cohorts; a test pooling cells does not. Along pseudotime, the planted SPP1 × AKI interaction is found (q ≈ 0.002), 7.6 % of the other gene tests reach p < 0.05, and the slope test holds its level under permutation (4.8 %) |
 
 **Still to come:**
 - R fixtures (Harmony, Slingshot);
-- Xenium and imaging tiers;
 - Visium domains (E4.7);
+- `along_pseudotime` with imaging intensities;
 - the GUI's remaining views: UMAP for display, the correspondence view and tissue maps of states.

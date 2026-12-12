@@ -29,6 +29,23 @@ types only, never the states. The truth is per nucleus in `truth/s5/<dataset>.ce
 state, s, branch, a, artefact, myofibroblast) and the parameters in `truth/s5.json`.
 
 Nuclei come from their own random stream, so the other tiers are unchanged.
+
+**Other technologies** (`technologies=`, E4.1): the same donors' positions along both lineages,
+measured again:
+- `xenium`: a section per donor (`<region>-xenium-s5`), alternately on a v1-sized panel (the
+  markers and the first genes of each programme, `XEN-S5-V1`, family `xenium-v1`) and a 5K-sized
+  one (every S5 gene, `XEN-S5-5K`, family `xenium-prime-5k`). Counts scale with the cell's area;
+  each panel family has its own gene-wise probe efficiency (the panel-family batch). The bundle's
+  graph-based clustering names the types.
+- `imaging`: a 3D cytometry dataset per donor (`<region>-3d-cytometry-s5`), IBIF napari's table,
+  with marker intensities (`IMAGING_MARKERS`: identity markers, the programmes' named genes) and
+  cell volume (PT cells swell with injury). Each site has its own panel: its own channel order,
+  its own reagents (the CD3 clone, KIM-1 named by its alias at one site) and a gain per marker;
+  one site also stains SOX9, so SOX9 is not on every panel. Each staining run has a smaller gain.
+  Intensities are log-normal around background + signal.
+
+Their truth is per cell in the same `truth/s5/<dataset>.cells.csv` format; the artefact
+population is in snRNA-seq only. Each technology has its own random stream.
 """
 from __future__ import annotations
 
@@ -140,9 +157,13 @@ def _nb(rng, mu):
     return rng.poisson(lam)
 
 
-def add(folder, seed=None, quick=None, batch=True) -> dict:
+def add(folder, seed=None, quick=None, batch=True, technologies=("snrnaseq",)) -> dict:
     """Write tier S5 into an S1 folder. Returns the summary (also `truth/s5.json`). `batch=False`:
-    the same nuclei without the site and dataset effects (the batch-free control of VV-UNS-02)."""
+    the same nuclei without the site and dataset effects (the batch-free control of VV-UNS-02).
+    `technologies`: snrnaseq (always), xenium, imaging."""
+    unknown = set(technologies) - {"snrnaseq", "xenium", "imaging"}
+    if unknown:
+        raise ValueError(f"unknown technologies {sorted(unknown)}")
     import anndata
     import scipy.sparse as sp
     folder = Path(folder)
@@ -226,11 +247,26 @@ def add(folder, seed=None, quick=None, batch=True) -> dict:
                       "a": np.where(is_ec & ~art, a, np.nan), "artefact": art.astype(int),
                       "myofibroblast": myo.astype(int)}).to_csv(
             truth / "s5" / f"{did}.cells.csv", index=False, lineterminator="\n", float_format="%.6g")
-        out.append({"dataset": did, "donor": donor, "cohort": cohort, "site": first["site"], "nuclei": n,
+        out.append({"dataset": did, "technology": "snrnaseq", "donor": donor, "cohort": cohort, "site": first["site"],
+                    "nuclei": n,
                     "artefact": int(art.sum()), "myofibroblast": int(myo.sum())})
         donor_rows.append({"donor": donor, "cohort": cohort, "dataset": did, "mean_s": m_s, "mean_a": m_a,
                            "failed": f_fail})
-    pd.concat([dsv, pd.DataFrame(new_rows)], ignore_index=True)[list(dsv.columns)].to_csv(
+    extra = {}
+    dr = pd.DataFrame(donor_rows).set_index("donor")
+    if "xenium" in technologies:
+        extra["xenium"] = _xenium(folder, seed, n_cells, dr, donors, tds, dsv, profile, sets, quick, batch)
+    if "imaging" in technologies:
+        extra["imaging"] = _imaging(folder, seed, n_cells, dr, donors, tds, dsv, batch)
+    for e in extra.values():
+        new_rows.extend(e.pop("rows"))
+        files.extend(e.pop("files"))
+        out.extend(e.pop("out"))
+    if "xenium" in technologies:
+        for c in ("panel", "source_release"):
+            if c not in dsv.columns:
+                dsv[c] = ""
+    pd.concat([dsv, pd.DataFrame(new_rows)], ignore_index=True)[list(dsv.columns)].fillna("").to_csv(
         man / "datasets.csv", index=False, lineterminator="\n")
     with open(man / "files.csv", "a", newline="", encoding="utf-8") as f:
         csv.writer(f, lineterminator="\n").writerows(files)
@@ -240,6 +276,271 @@ def add(folder, seed=None, quick=None, batch=True) -> dict:
                "genes": sets, "cohorts": COHORTS, "donor_sd": DONOR_SD, "concentration": CONCENTRATION,
                "branch": BRANCH, "interaction": INTERACTION, "states": STATES, "myofibroblast": MYOFIBROBLAST,
                "artefact": {"donor": artefact_donor, "share": ARTEFACT}, "site_sd": SITE_SD,
-               "dataset_sd": DATASET_SD, "batch": batch, "dispersion": DISPERSION, "library": LIBRARY}
+               "dataset_sd": DATASET_SD, "batch": batch, "dispersion": DISPERSION, "library": LIBRARY,
+               "technologies": list(dict.fromkeys(["snrnaseq", *technologies]))}
+    summary["datasets"] = [o["dataset"] for o in out if o.get("technology", "snrnaseq") == "snrnaseq"]
+    for k, e in extra.items():
+        summary[k] = e
     (truth / "s5.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
     return summary
+
+
+# ---- other technologies (E4.1) ---------------------------------------------------------------
+
+XENIUM_PANELS = {"XEN-S5-V1": {"family": "xenium-v1", "name": "Synthetic S5 Xenium v1 panel"},
+                 "XEN-S5-5K": {"family": "xenium-prime-5k", "name": "Synthetic S5 Xenium Prime 5K panel"}}
+XENIUM_V1_PER_BLOCK = 8         # genes per marker set and programme on the v1 panel
+XENIUM_V1_BACKGROUND = 20
+XENIUM_DENSITY = {"xenium-v1": 3.0, "xenium-prime-5k": 8.0}     # transcripts per µm² of cell
+XENIUM_FAMILY_SD = 0.3          # gene-wise probe efficiency per panel family
+XENIUM_AREA = (60.0, 0.25)      # median µm² and log-sd
+# imaging: per marker, the population it marks (a type, or a programme of the lineages)
+IMAGING_MARKERS = {
+    "HNF4A": "type:PT", "NPHS1": "type:Podocyte", "PECAM1": "type:Endothelial", "CD68": "type:Macrophage",
+    "CD3E": "type:T cell", "COL1A1": "type:Fibroblast", "ACTA2": "myofibroblast",
+    "LRP2": "pt:healthy", "CUBN": "pt:healthy", "HAVCR1": "pt:injury", "VCAM1": "pt:injury",
+    "PROM1": "pt:repair", "CCL2": "pt:failed", "TNC": "pt:failed",
+    "SELE": "ec:active", "ICAM1": "ec:active", "PLVAP": "ec:rest", "SOX9": "pt:repair",
+}
+IMAGING_IDENTITY = [m for m, w in IMAGING_MARKERS.items() if w.startswith("type:") or w == "myofibroblast"]
+IMAGING_ONLY_AT = {"SOX9": 0}           # marker -> index of the one site that stains it
+IMAGING_ALIAS = {"HAVCR1": ("KIM1", 1)}  # marker -> (the channel name used, at the site with this index)
+IMAGING_BACKGROUND, IMAGING_SIGNAL = 100.0, 1500.0
+IMAGING_OFF = 0.04              # a marker's signal outside its population, relative to inside
+IMAGING_CELL_SD = 0.25          # cell-level log-normal noise
+IMAGING_SITE_SD, IMAGING_RUN_SD = 0.25, 0.1
+IMAGING_VOLUME = (600.0, 0.2)   # median µm³ and log-sd
+IMAGING_SWELL = 0.8             # PT volume × (1 + this × injury level)
+IMAGING_RUNS = 2                # staining runs per site
+
+
+def _positions(rng, n, dr, p):
+    """Cells of one donor: types from proportions p, PT position s and branch, EC activation a,
+    myofibroblasts; from the donor's planted means (`dr`, a row of s5_donors.csv)."""
+    m_s, m_a, f_fail = float(dr["mean_s"]), float(dr["mean_a"]), float(dr["failed"])
+    types = np.array(TYPES, dtype=object)[rng.choice(len(TYPES), size=n, p=p / p.sum())]
+    s = rng.beta(m_s * CONCENTRATION, (1 - m_s) * CONCENTRATION, n)
+    branch = np.where(s > BRANCH, (rng.random(n) < f_fail).astype(int), -1)
+    a = rng.beta(m_a * CONCENTRATION, (1 - m_a) * CONCENTRATION, n)
+    myo = (types == "Fibroblast") & (rng.random(n) < MYOFIBROBLAST)
+    return types, s, branch, a, myo
+
+
+def _truth_table(names, types, s, branch, a, myo) -> pd.DataFrame:
+    is_pt, is_ec = types == "PT", types == "Endothelial"
+    state = np.where(is_pt, pt_state(s, np.maximum(branch, 0)), np.where(is_ec, ec_state(a), types))
+    state = np.where(myo, "Myofibroblast", state)
+    return pd.DataFrame({"cell": names, "row": np.arange(len(names)), "type": types, "state": state,
+                         "s": np.where(is_pt, s, np.nan), "branch": np.where(is_pt, branch, -9),
+                         "a": np.where(is_ec, a, np.nan), "artefact": 0, "myofibroblast": myo.astype(int)})
+
+
+def _base_row(dsv, tds, donor):
+    first = tds[tds["donor"] == donor].sort_values("dataset").iloc[0]
+    return first, dsv[dsv["id"] == first["dataset"]].iloc[0].to_dict()
+
+
+def xenium_genes(sets) -> dict[str, list[str]]:
+    """The two S5 panels: 5K has every S5 gene but the artefact's; v1 the first genes of each set."""
+    v1, k5 = [], []
+    for k, v in sets.items():
+        if k == "artefact":
+            continue
+        k5.extend(v)
+        v1.extend(v[: XENIUM_V1_BACKGROUND if k == "background" else XENIUM_V1_PER_BLOCK])
+    return {"XEN-S5-V1": v1, "XEN-S5-5K": k5}
+
+
+def _xenium(folder, seed, n_cells, dr, donors, tds, dsv, profile, sets, quick, batch) -> dict:
+    from . import xenium as X
+    man, truth = folder / "manifest", folder / "truth"
+    rng = np.random.default_rng([seed, 51])
+    gl = [g for v in sets.values() for g in v]
+    col = {g: j for j, g in enumerate(gl)}
+    idx = {k: np.array([col[g] for g in v]) for k, v in sets.items()}
+    panel_genes = xenium_genes(sets)
+    fam_fx = {f: rng.lognormal(0, XENIUM_FAMILY_SD, len(gl)) for f in ("xenium-v1", "xenium-prime-5k")}
+    sites = sorted(tds["site"].dropna().unique())
+    site_fx = {s_: rng.lognormal(0, SITE_SD, len(gl)) for s_ in sites}
+    (man / "data" / "panels").mkdir(parents=True, exist_ok=True)
+    for pid, genes_ in panel_genes.items():
+        (man / "data" / "panels" / f"{pid}.json").write_text(json.dumps(X._gene_panel_json(genes_)), encoding="utf-8")
+    pfile = man / "panels.csv"
+    new_file = not pfile.exists()
+    with open(pfile, "a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f, lineterminator="\n")
+        if new_file:
+            w.writerow(["id", "name", "family", "version", "vendor", "genes_file"])
+        for pid, p in XENIUM_PANELS.items():
+            w.writerow([pid, p["name"], p["family"], "1", "synthetic", f"data/panels/{pid}.json"])
+    rows, files, out = [], [], []
+    for k, donor in enumerate(sorted(donors.index)):
+        first, base_row = _base_row(dsv, tds, donor)
+        pid = "XEN-S5-V1" if k % 2 == 0 else "XEN-S5-5K"
+        fam = XENIUM_PANELS[pid]["family"]
+        did = f"{first['region']}-xenium-s5"
+        p = np.array([float(donors.at[donor, t]) for t in TYPES])
+        types, s, branch, a, myo = _positions(rng, n_cells, dr.loc[donor], p)
+        n = n_cells
+        mu = np.array([profile["Myofibroblast" if myo[i] else types[i]] for i in range(n)])
+        is_pt, is_ec = types == "PT", types == "Endothelial"
+        for key, fold in pt_programmes(s[is_pt], np.maximum(branch[is_pt], 0)).items():
+            mu[np.ix_(is_pt, idx[key])] *= fold[:, None]
+        mu[np.ix_(is_ec, idx["ec:active"])] *= (1 + (PROGRAMME_FOLD - 1) * a[is_ec])[:, None]
+        mu[np.ix_(is_ec, idx["ec:rest"])] *= (1 + (PROGRAMME_FOLD - 1) * (1 - a[is_ec]))[:, None]
+        if donors.at[donor, "cohort"] == INTERACTION["cohort"]:
+            mu[is_pt, col[INTERACTION["gene"]]] *= 1 + (INTERACTION["fold"] - 1) * s[is_pt]
+        cols = np.array([col[g] for g in panel_genes[pid]])
+        fx = fam_fx[fam] * (site_fx[first["site"]] * rng.lognormal(0, DATASET_SD, len(gl)) if batch else 1.0)
+        mu = mu[:, cols] * fx[cols]
+        mu /= mu.sum(1, keepdims=True)
+        area = rng.lognormal(np.log(XENIUM_AREA[0]), XENIUM_AREA[1], n)
+        counts = _nb(rng, mu * (area * XENIUM_DENSITY[fam])[:, None]).astype(np.int64)
+        names = [f"s5x{k:03d}{i:05d}-1" for i in range(n)]
+        cells = pd.DataFrame({"cell_id": names, "x": rng.uniform(0, 1000, n), "y": rng.uniform(0, 1000, n),
+                              "area": area, "nucleus_area": area * rng.uniform(0.3, 0.5, n)})
+        labels = types.astype(object)
+        X.write_bundle(man / "data" / "xenium" / did, cells, counts, panel_genes[pid],
+                       "xoa1" if fam == "xenium-v1" else "xoa2", labels, rng,
+                       experiment={"panel_name": XENIUM_PANELS[pid]["name"]})
+        rows.append({**base_row, "id": did, "modality": "xenium", "qc": "passed", "voxel_z_um": "",
+                     "voxel_y_um": X.PIXEL_SIZE, "voxel_x_um": X.PIXEL_SIZE, "batch.run": "xenium-s5",
+                     "panel": pid, "source_release": X.RELEASE})
+        files.append((did, f"data/xenium/{did}", "omics", "xenium"))
+        _truth_table(names, types, s, branch, a, myo).to_csv(
+            truth / "s5" / f"{did}.cells.csv", index=False, lineterminator="\n", float_format="%.6g")
+        out.append({"dataset": did, "technology": "xenium", "donor": donor, "cohort": donors.at[donor, "cohort"],
+                    "site": first["site"], "nuclei": n, "panel": pid, "family": fam, "artefact": 0,
+                    "myofibroblast": int(myo.sum())})
+    return {"rows": rows, "files": files, "out": out, "datasets": [o["dataset"] for o in out],
+            "panels": {pid: {**XENIUM_PANELS[pid], "genes": len(g)} for pid, g in panel_genes.items()},
+            "shared_genes": len(panel_genes["XEN-S5-V1"]), "density": XENIUM_DENSITY,
+            "family_sd": XENIUM_FAMILY_SD}
+
+
+def imaging_level(marker, types, s, branch, a, myo) -> np.ndarray:
+    """A marker's level per cell, 0–1 (before background, gains and noise)."""
+    what = IMAGING_MARKERS[marker]
+    off = np.full(len(types), IMAGING_OFF)
+    if what.startswith("type:"):
+        return np.where(types == what[5:], 1.0, off)
+    if what == "myofibroblast":
+        return np.where(myo, 1.0, off)
+    if what.startswith("pt:"):
+        fold = pt_programmes(s, np.maximum(branch, 0))[what]
+        return np.where(types == "PT", fold / PROGRAMME_FOLD, off)
+    up = a if what == "ec:active" else 1 - a
+    return np.where(types == "Endothelial", (1 + (PROGRAMME_FOLD - 1) * up) / PROGRAMME_FOLD, off)
+
+
+def _imaging(folder, seed, n_cells, dr, donors, tds, dsv, batch) -> dict:
+    from ...ontology import Ontologies
+    man, truth = folder / "manifest", folder / "truth"
+    rng = np.random.default_rng([seed, 52])
+    onto = Ontologies()
+    markers = list(IMAGING_MARKERS)
+    sites = sorted(tds["site"].dropna().unique())
+    gain = {s_: dict(zip(markers, rng.lognormal(0, IMAGING_SITE_SD, len(markers)), strict=True)) for s_ in sites}
+    run_gain = {(s_, r): dict(zip(markers, rng.lognormal(0, IMAGING_RUN_SD, len(markers)), strict=True))
+                for s_ in sites for r in range(IMAGING_RUNS)}
+    order = {s_: [markers[j] for j in rng.permutation(len(markers))] for s_ in sites}
+    # reagents: one antibody per marker, with a second CD3 clone at odd sites; RRIDs into the cache
+    reagents, rrids = [], []
+    for j, m in enumerate(markers + ["CD3E-2"]):
+        rid = f"aS5-{m}"
+        rr = f"RRID:AB_1095{j:04d}"
+        reagents.append((rid, "antibody", f"anti-{m.split('-')[0]} (S5)", f"S5C{j}", rr, ""))
+        rrids.append((rr, f"anti-{m.split('-')[0]} (S5)"))
+    with open(man / "reagents.csv", "a", newline="", encoding="utf-8") as f:
+        csv.writer(f, lineterminator="\n").writerows(reagents)
+    cache = folder / "rrid_cache.tsv"
+    with open(cache, "a", newline="", encoding="utf-8") as f:
+        f.writelines(f"{r}\t{n}\n" for r, n in rrids)
+    rows, files, out, channels = [], [], [], []
+    for donor in sorted(donors.index):
+        first, base_row = _base_row(dsv, tds, donor)
+        site = first["site"]
+        si = sites.index(site)
+        srun = int(rng.integers(IMAGING_RUNS))
+        did = f"{first['region']}-3d-cytometry-s5"
+        p = np.array([float(donors.at[donor, t]) for t in TYPES])
+        types, s, branch, a, myo = _positions(rng, n_cells, dr.loc[donor], p)
+        n = n_cells
+        panel = [m for m in order[site] if IMAGING_ONLY_AT.get(m, si) == si]
+        cols = {"label": np.arange(1, n + 1)}
+        inj = np.where(types == "PT", (pt_programmes(s, np.maximum(branch, 0))["pt:injury"] - 1) / (PROGRAMME_FOLD - 1), 0)
+        cols["volume (µm³)"] = rng.lognormal(np.log(IMAGING_VOLUME[0]), IMAGING_VOLUME[1], n) * (1 + IMAGING_SWELL * inj)
+        cols["centroid Z (µm)"] = rng.uniform(0, 20, n)
+        cols["centroid Y (µm)"] = rng.uniform(0, 500, n)
+        cols["centroid X (µm)"] = rng.uniform(0, 500, n)
+        channels.append((did, 0, "DAPI", "DAPI", ""))
+        cols["DAPI mean"] = rng.lognormal(np.log(1200), 0.15, n)
+        for c, m in enumerate(panel, start=1):
+            name = IMAGING_ALIAS[m][0] if m in IMAGING_ALIAS and IMAGING_ALIAS[m][1] == si else m
+            reagent = "aS5-CD3E-2" if m == "CD3E" and si % 2 else f"aS5-{m}"
+            channels.append((did, c, name, reagent, onto.gene_symbol(m)))
+            g = gain[site][m] * run_gain[(site, srun)][m] if batch else 1.0
+            level = imaging_level(m, types, s, branch, a, myo)
+            cols[f"{name} mean"] = (IMAGING_BACKGROUND + IMAGING_SIGNAL * level * g) * \
+                np.exp(rng.normal(0, IMAGING_CELL_SD, n))
+        cols["phenotype"] = types
+        tname = f"data/{did}.objects.csv"
+        pd.DataFrame(cols).to_csv(man / tname, index=False, lineterminator="\n", float_format="%.6g")
+        files.append((did, tname, "table", "ibif-table"))
+        rows.append({**base_row, "id": did, "modality": "3d-cytometry", "qc": "passed", "voxel_z_um": 1.0,
+                     "voxel_y_um": 0.5, "voxel_x_um": 0.5, "batch.run": f"stain-{site}-{srun + 1}"})
+        names = [str(i + 1) for i in range(n)]
+        _truth_table(names, types, s, branch, a, myo).assign(volume=cols["volume (µm³)"]).to_csv(
+            truth / "s5" / f"{did}.cells.csv", index=False, lineterminator="\n", float_format="%.6g")
+        out.append({"dataset": did, "technology": "imaging", "donor": donor, "cohort": donors.at[donor, "cohort"],
+                    "site": site, "nuclei": n, "staining_run": srun + 1, "artefact": 0,
+                    "myofibroblast": int(myo.sum())})
+    with open(man / "channels.csv", "a", newline="", encoding="utf-8") as f:
+        csv.writer(f, lineterminator="\n").writerows(channels)
+    return {"rows": rows, "files": files, "out": out, "datasets": [o["dataset"] for o in out],
+            "markers": IMAGING_MARKERS, "only_at": {m: sites[i] for m, i in IMAGING_ONLY_AT.items()},
+            "alias": {m: [n_, sites[i]] for m, (n_, i) in IMAGING_ALIAS.items()},
+            "site_gain": gain if batch else None, "site_sd": IMAGING_SITE_SD, "run_sd": IMAGING_RUN_SD,
+            "background": IMAGING_BACKGROUND, "signal": IMAGING_SIGNAL, "off": IMAGING_OFF,
+            "cell_sd": IMAGING_CELL_SD, "swell": IMAGING_SWELL}
+
+
+def _programme_genes(keys, panel="XEN-S5-V1") -> list[str]:
+    on = set(xenium_genes(genes())[panel])
+    return [g for k in keys for g in genes()[k] if g in on]
+
+
+# States and trajectories for the other technologies (E4.1). Thresholds are in each space's units:
+# Xenium log1p(counts per 100 µm²); imaging arcsinh intensities scaled per site (0 the median, 1 the
+# 99th percentile). Xenium's counts are sparse, so its trajectories are fitted on the programmes'
+# genes on both panels, and imaging's on the programme markers (with PT volume).
+XENIUM_STATES = {
+    "PT": {"labels": ["PT"]},
+    "PT healthy": {"rule": "LRP2 > 1", "within": "PT"},
+    "PT repaired": {"rule": "PROM1 > 1.2", "within": "PT"},
+    "PT failed": {"rule": "CCL2 > 1.5", "within": "PT"},
+    "EC": {"labels": ["Endothelial"]},
+    "EC resting": {"rule": "PLVAP > 1.5", "within": "EC"},
+    "EC activated": {"rule": "SELE > 2", "within": "EC"},
+}
+XENIUM_TRAJECTORIES = [
+    {"name": "pt", "scope": "PT", "start": "PT healthy", "ends": ["PT repaired", "PT failed"], "pcs": 5,
+     "clusters": 6, "features": _programme_genes(("pt:healthy", "pt:injury", "pt:repair", "pt:failed"))},
+    {"name": "ec", "scope": "EC", "start": "EC resting", "ends": ["EC activated"], "method": "dpt", "pcs": 5,
+     "dcs": 2, "features": _programme_genes(("ec:active", "ec:rest"))},
+]
+IMAGING_STATES = {
+    "PT": {"labels": ["PT"]},
+    "PT healthy": {"rule": "LRP2 > 0.6", "within": "PT"},
+    "PT repaired": {"rule": "PROM1 > 0.6", "within": "PT"},
+    "PT failed": {"rule": "CCL2 > 0.6", "within": "PT"},
+    "EC": {"labels": ["Endothelial"]},
+    "EC resting": {"rule": "PLVAP > 0.9", "within": "EC"},
+    "EC activated": {"rule": "SELE > 0.9", "within": "EC"},
+}
+IMAGING_TRAJECTORIES = [
+    {"name": "pt", "scope": "PT", "start": "PT healthy", "ends": ["PT repaired", "PT failed"], "pcs": 7,
+     "features": ["LRP2", "CUBN", "HAVCR1", "VCAM1", "PROM1", "CCL2", "TNC", "volume_um3"]},
+    {"name": "ec", "scope": "EC", "start": "EC resting", "ends": ["EC activated"], "method": "dpt", "pcs": 2,
+     "dcs": 2, "features": ["SELE", "ICAM1", "PLVAP"]},
+]

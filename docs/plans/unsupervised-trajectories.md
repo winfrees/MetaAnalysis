@@ -37,14 +37,16 @@ pseudobulk model) and parts of E2 (the Visium import and the embedding views), a
   - E4.3: Leiden over resolutions, stability and markers;
   - E4.4: iLISI, kBET, cLISI and silhouette, over-correction and dominated-cluster flags;
   - E4.6: Slingshot from vtea-core in diffusion space, and diffusion pseudotime;
-  - E4.13: tier S5, as snRNA-seq;
+  - E4.1: feature spaces for RNA, Xenium (per cell area; shared genes across panels) and imaging
+    (markers by HGNC target, arcsinh, a quantile scale per site; morphology); k-means, Gaussian
+    mixtures and BIC-k from vtea-core;
+  - E4.13: tier S5, as snRNA-seq, Xenium (v1 and 5K) and 3D cytometry (site panels);
   - E4.15: states from labels, clusters and marker rules, as versioned records;
   - E4.11: the progression, cluster and along-pseudotime outcomes;
   - E4.12, first views: the Analyses section (embedding, clusters and stability, lineages);
-  - VV-UNS-01 to 06 and 11 on snRNA-seq.
+  - VV-UNS-01 to 06 and 11 on snRNA-seq; VV-UNS-03 and 05 also on Xenium and imaging.
 - **Still to come:**
   - sketching and SLURM/GPU engines;
-  - imaging feature spaces;
   - scVI;
   - the remaining tasks.
 

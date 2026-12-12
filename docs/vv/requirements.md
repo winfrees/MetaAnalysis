@@ -1579,17 +1579,19 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 ## VV-UNS-03: Clusters recover the planted types and states
 
-**Requirement.** The chosen clustering shall recover the planted populations, including a sub-type the hierarchy lacks (E4.3). Xenium and imaging (ARI ≥ 0.75) follow with their tiers.
+**Requirement.** The chosen clustering shall recover the planted populations, including a sub-type the hierarchy lacks (E4.3), in every technology's feature space (E4.1).
 
-**Feature.** unsupervised.run (Leiden per resolution, the chosen resolution)
+**Feature.** unsupervised.run (Leiden per resolution, the chosen resolution; k-means from vtea-core); unsupervised.features (RNA, Xenium per cell area, imaging markers by HGNC target)
 
-**Method.** Test: S5; the chosen clusters against the planted types, with the myofibroblasts (labelled Fibroblast) and the artefact as their own populations.
+**Method.** Test: S5; the chosen clusters against the planted types, with the myofibroblasts (labelled Fibroblast) and the artefact as their own populations; S5's Xenium sections (v1, 5K, both on shared genes) and 3D cytometry (site panels, one marker on one site's panel only).
 
 **Acceptance criteria.**
 
-- ARI ≥ 0.85 (snRNA-seq)
+- ARI ≥ 0.85 (snRNA-seq, Xenium 5K)
 - every cluster mostly one population
 - the myofibroblasts are their own cluster
+- ARI ≥ 0.75 (Xenium v1, Xenium across panels, imaging with Leiden and with k-means)
+- a marker on some panels only is left out and listed
 
 *kind: validation; risk class A; gate E4; goals G5*
 
@@ -1613,7 +1615,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 ## VV-UNS-05: Trajectories recover pseudotime and branches
 
-**Requirement.** A trajectory between user-defined states shall order the cells by the planted position and assign cells past a branch point to the right branch (E4.4, E4.6). Imaging (ρ ≥ 0.8) and R Slingshot fixtures follow.
+**Requirement.** A trajectory between user-defined states shall order the cells by the planted position and assign cells past a branch point to the right branch (E4.4, E4.6), in snRNA-seq, Xenium and imaging. R Slingshot fixtures follow.
 
 **Feature.** unsupervised.states (marker rules within labels); unsupervised.run (_trajectory: diffusion map, k-means, Slingshot from vtea-core, or diffusion pseudotime)
 
@@ -1625,6 +1627,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - each declared end has its own lineage
 - branch assignment ≥ 90 % correct past the branch point
 - endothelium: Spearman ≥ 0.9
+- Xenium and imaging: Spearman ≥ 0.8 (both lineages), branch assignment ≥ 90 %
 
 *kind: validation; risk class A; gate E4; goals G5*
 

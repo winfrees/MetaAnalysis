@@ -110,13 +110,81 @@ class Analyses:
         from ..expression import ExpressionStore
         ex = ExperimentSpec(name=spec.name, release=spec.release, source={"objects": "ingested"},
                             select=spec.select, design={"outcomes": [{"composition": {}}]})
+        from ..objects import ObjectStore
+        from .features import space_of
         ds = select(self.catalog, ex).datasets.copy()
-        es = ExpressionStore.of(self.catalog)
-        for i, r in ds[ds["selected"]].iterrows():
-            if not es.has(r["id"]):
+        mods = self.catalog.datasets(release=spec.release).set_index("id")["modality"]
+        ds["modality"] = ds["id"].map(mods)
+        chosen = ds[ds["selected"]]
+        kind = space_of(chosen["modality"].dropna(), spec.features.space) if len(chosen) else "rna"
+        if kind == "imaging":
+            have, why = set(ObjectStore.of(self.catalog).datasets()), "no object table (metaatlas objects ingest)"
+        else:
+            es = ExpressionStore.of(self.catalog)
+            have, why = {d for d in chosen["id"] if es.has(d)}, "no counts in the expression store (metaatlas objects ingest)"
+        for i, r in chosen.iterrows():
+            if r["id"] not in have:
                 ds.loc[i, "selected"] = False
-                ds.loc[i, "reasons"] = "no counts in the expression store (metaatlas objects ingest)"
+                ds.loc[i, "reasons"] = why
         return ds
+
+    def _table(self, spec, view, d, r, n, labels) -> pd.DataFrame:
+        t = pd.DataFrame({"dataset": d, "row": np.arange(n), "donor": r["donor"], "cohort": r.get("group"),
+                          "label": labels[:n]})
+        for key in sorted(set(spec.integrate.batch) | set(spec.quality.keys)
+                          | ({spec.features.scale_by} - {"none"})):
+            colname = BATCH_COLUMNS.get(key, key)
+            t[key] = view.at[d, colname] if colname in view.columns else (d if colname == "id" else None)
+        return t
+
+    @staticmethod
+    def _labels(o):
+        return o["cell_type"].astype(object).where(o["cell_type"].notna(), None).to_numpy() \
+            if "cell_type" in o.columns else np.full(len(o), None, dtype=object)
+
+    def space(self, spec, ds):
+        """The feature space (features.py) and the cells' table."""
+        from . import features as F
+        chosen = ds[ds["selected"]].sort_values("id")
+        if chosen.empty:
+            raise ValueError("no dataset is selected (see the reasons in datasets())")
+        kind = F.space_of(chosen["modality"], spec.features.space)
+        if kind == "imaging":
+            return self._imaging(spec, chosen)
+        X, genes, cells = self._cells(spec, ds)
+        norm = spec.features.normalise
+        norm = ("area" if kind == "xenium" else "cp10k") if norm == "auto" else norm
+        keep = np.ones(len(cells), bool)
+        if spec.features.min_counts:
+            keep = np.asarray(X.sum(1)).ravel() >= spec.features.min_counts
+        settings = {"normalise": norm, "min_counts": spec.features.min_counts, "cells_left_out": int((~keep).sum())}
+        if norm == "area":
+            from ..objects import ObjectStore
+            ost = ObjectStore.of(self.catalog)
+            area = np.concatenate([ost.read(d)["area_um2"].to_numpy(float)[: int((cells["dataset"] == d).sum())]
+                                   for d in chosen["id"]])
+            L = F.log_per_area(X, area)
+            settings["unit"] = f"counts per {F.AREA_UNIT:g} µm²"
+        else:
+            L = M.log_cp10k(X)
+        if not keep.all():
+            L, cells = L[keep], cells[keep].reset_index(drop=True)
+        return F.Space(kind, list(genes), L.tocsr(), [], settings), cells
+
+    def _imaging(self, spec, chosen):
+        from ..objects import ObjectStore
+        from . import features as F
+        ost = ObjectStore.of(self.catalog)
+        view = self.catalog.datasets(release=spec.release).set_index("id")
+        tables, dicts, cells = [], {}, []
+        for _, r in chosen.iterrows():
+            d = r["id"]
+            o = ost.read(d)
+            tables.append(o)
+            dicts[d] = ost.read(d, dictionary=True)
+            cells.append(self._table(spec, view, d, r, len(o), self._labels(o)))
+        cells = pd.concat(cells, ignore_index=True)
+        return F.imaging_space(tables, dicts, cells, spec.features), cells
 
     def _cells(self, spec, ds):
         """Counts (cells × shared genes), the genes, and the cells' table."""
@@ -142,15 +210,7 @@ class Analyses:
             col = {n: j for j, (n, t) in enumerate(zip(f["name"], f["type"], strict=True)) if t == GENE_TYPE}
             m = es.matrix(d).tocsr()
             mats.append(m[:, [col[g] for g in shared]])
-            o = ostore.read(d)
-            lab = o["cell_type"].astype(object).where(o["cell_type"].notna(), None).to_numpy() \
-                if "cell_type" in o.columns else np.full(len(o), None, dtype=object)
-            t = pd.DataFrame({"dataset": d, "row": np.arange(m.shape[0]), "donor": r["donor"],
-                              "cohort": r.get("group"), "label": lab[: m.shape[0]]})
-            for key in sorted(set(spec.integrate.batch) | set(spec.quality.keys)):
-                colname = BATCH_COLUMNS.get(key, key)
-                t[key] = view.at[d, colname] if colname in view.columns else (d if colname == "id" else None)
-            cells.append(t)
+            cells.append(self._table(spec, view, d, r, m.shape[0], self._labels(ostore.read(d))))
         X = sp.vstack(mats).tocsr()
         return X, shared, pd.concat(cells, ignore_index=True)
 
@@ -173,31 +233,40 @@ class Analyses:
             timings[name] = round(time.perf_counter() - t0, 3)
             t0 = time.perf_counter()
         ds = self.datasets(spec)
-        X, genes, cells = self._cells(spec, ds)
+        space, cells = self.space(spec, ds)
+        genes = space.names
         lap("read")
-        L = M.log_cp10k(X)
         batch_all = cells["dataset"].astype(str)
-        if spec.features.genes:
+        if spec.features.genes and space.kind != "imaging":
             hv = np.array(sorted(genes.index(g) for g in spec.features.genes))
         else:
-            hv = M.hvg(L, batch_all, spec.features.hvg)
-        P, loadings, ve = M.pca(M.scale(L[:, hv]), spec.reduce.pcs)
+            hv = space.variable(None, batch_all, spec.features.hvg)
+        P, loadings, ve = M.pca(space.matrix(hv), spec.reduce.pcs)
         lap("reduce")
         bkeys = cells[spec.integrate.batch].astype(str) if spec.integrate.batch else pd.DataFrame(index=cells.index)
         H = M.harmony(P, bkeys, seed=spec.seed) if spec.integrate.method == "harmony" else P.copy()
         lap("integrate")
-        edges = M.graph_edges(M.knn(H, spec.cluster.k))
+        cl, st = spec.cluster, spec.cluster.stability
+        edges = M.graph_edges(M.knn(H, cl.k)) if cl.method == "leiden" else None
         clusters, quality_res = {}, []
-        for res in spec.cluster.resolution:
-            lab = M.leiden(edges, len(H), res, spec.seed)
-            stab = M.stability(H, lab, cells["donor"].to_numpy(), res, spec.cluster.k, spec.cluster.stability.seeds,
-                               spec.cluster.stability.leave_donors_out, spec.cluster.stability.repeats, spec.seed)
+        for res in cl.settings():
+            if cl.method == "leiden":
+                lab = M.leiden(edges, len(H), res, spec.seed)
+                extra = {}
+                stab = M.stability(H, lab, cells["donor"].to_numpy(), res, cl.k, st.seeds, st.leave_donors_out,
+                                   st.repeats, spec.seed)
+            else:
+                arg = (cl.n[0], cl.n[-1]) if cl.method == "auto" else res
+
+                def fit(Q, sd, arg=arg):
+                    return M.partition(Q, cl.method, arg, sd)[0]
+                lab, extra = M.partition(H, cl.method, arg, spec.seed)
+                stab = M.stability_of(H, lab, cells["donor"].to_numpy(), fit, st.seeds, st.leave_donors_out,
+                                      st.repeats, spec.seed)
             clusters[res] = lab
-            quality_res.append({"resolution": res, "clusters": int(lab.max() + 1), **stab})
+            quality_res.append({"resolution": res, "clusters": int(lab.max() + 1), **stab, **extra})
             cells[f"cluster@{res:g}"] = lab
         if spec.cluster.choose is not None:
-            if spec.cluster.choose not in clusters:
-                raise ValueError(f"cluster.choose {spec.cluster.choose} is not one of the resolutions")
             chosen = spec.cluster.choose
         else:
             def score(q):
@@ -207,7 +276,7 @@ class Analyses:
         lab = clusters[chosen]
         cells["cluster"] = lab
         lap("cluster")
-        mk = M.markers(L, lab, genes)
+        mk = space.markers(lab)
         qk = spec.quality.k
         quality = {"resolutions": quality_res, "chosen": chosen, "integration": {}, "flags": []}
         for key in spec.integrate.batch:
@@ -229,17 +298,11 @@ class Analyses:
         lap("quality")
         # states and trajectories
         states = self._states(spec)
-        hv_idx = {g: j for j, g in enumerate(genes)}
-
-        def expression(g):
-            if g not in hv_idx:
-                return np.full(len(cells), np.nan)
-            return np.asarray(L[:, hv_idx[g]].todense()).ravel()
-        member = {n: members(s, cells["label"].to_numpy(), expression, clusters, chosen, states)
+        member = {n: members(s, cells["label"].to_numpy(), space.feature, clusters, chosen, states)
                   for n, s in states.items()}
         trajs = {}
         for tr in spec.trajectories:
-            trajs[tr.name] = self._trajectory(tr, L, cells, member, spec.seed,
+            trajs[tr.name] = self._trajectory(tr, space, cells, member, spec.seed,
                                               spec.integrate.batch if spec.integrate.method == "harmony" else [])
         lap("trajectories")
         # write
@@ -272,13 +335,14 @@ class Analyses:
                   "spec_hash": spec.hash(), "release": spec.release, "seed": spec.seed,
                   "datasets": [{"id": d, "objects": (ostore.meta(d) or {}).get("sha256")} for d in used["id"]],
                   "excluded": ds[~ds["selected"]][["id", "reasons"]].to_dict("records"),
+                  "space": space.kind, "feature_settings": space.settings, "features_excluded": space.excluded,
                   "cells": int(len(cells)), "genes": len(genes), "hvg": int(len(hv)), "chosen_resolution": chosen,
                   "clusters": int(lab.max() + 1), "trajectories": tr_summary, "timings_s": timings,
                   "software": _versions(), "finished": _now()}
         (folder / "run.json").write_text(json.dumps(record, indent=1, default=float) + "\n", encoding="utf-8")
         return {**record, "folder": str(folder)}
 
-    def _trajectory(self, tr, L, cells, member, seed, batch=()):
+    def _trajectory(self, tr, space, cells, member, seed, batch=()):
         """Re-embed the scope's cells (their own variable genes, PCA, the same integration), take
         diffusion components, cluster them (k-means), and fit Slingshot from the cluster richest in
         the start state (or diffusion pseudotime from the start state's most extreme cell)."""
@@ -287,10 +351,15 @@ class Analyses:
         idx = np.flatnonzero(scope)
         if len(idx) < 3 * tr.clusters:
             raise ValueError(f"trajectory {tr.name!r}: only {len(idx)} cells in scope {tr.scope!r}")
-        Ls = L[idx]
         sc = cells.iloc[idx]
-        hv = M.hvg(Ls, sc["dataset"].astype(str), tr.hvg)
-        P, _, _ = M.pca(M.scale(Ls[:, hv]), min(tr.pcs, len(hv) - 1))
+        if tr.features:
+            missing = [g for g in tr.features if g not in space.names]
+            if missing:
+                raise ValueError(f"trajectory {tr.name!r}: features not in the analysis: {missing}")
+            hv = np.array(sorted(space.names.index(g) for g in tr.features))
+        else:
+            hv = space.variable(idx, sc["dataset"].astype(str), tr.hvg)
+        P, _, _ = M.pca(space.matrix(hv, idx), min(tr.pcs, len(hv) - 1))
         H = M.harmony(P, sc[list(batch)].astype(str), seed=seed) if batch else P
         dc, lam = M.diffusion_map(H, 15, max(tr.dcs, 3) + 2)
         Y = dc[:, : tr.dcs]

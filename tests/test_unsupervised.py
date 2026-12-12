@@ -140,3 +140,65 @@ def test_pseudotime_slopes_take_out_the_shared_curve():
     assert sl["c"] - sl["a"] == pytest.approx(2.0, abs=0.05)
     few = pseudotime_slopes(pd.DataFrame(rows).assign(cells=5), min_cells=10)
     assert few.empty
+
+
+# ---- feature spaces (E4.1) ----------------------------------------------------------------------
+
+def test_space_of_picks_the_technology():
+    from metaatlas.unsupervised.features import space_of
+    assert space_of(["snrnaseq", "visium"]) == "rna"
+    assert space_of(["xenium"]) == "xenium"
+    assert space_of(["3d-cytometry", "multiplex-if"]) == "imaging"
+    assert space_of(["xenium"], "rna") == "rna"
+    with pytest.raises(ValueError, match="imaging and sequencing"):
+        space_of(["snrnaseq", "multiplex-if"])
+
+
+def test_log_per_area_and_robust_scale():
+    from metaatlas.unsupervised.features import log_per_area, robust_scale
+    X = sp.csr_matrix(np.array([[2, 0], [3, 6]], float))
+    L = log_per_area(X, [50.0, 300.0]).toarray()
+    assert np.allclose(L, np.log1p(np.array([[4, 0], [1, 2]], float)))
+    # a gain per site on the bright cells only (background untouched) is removed by the quantile scale
+    rng = np.random.default_rng(0)
+    bright = rng.random(4000) < 0.3
+    y = np.arcsinh((100 + 1500 * bright) * np.exp(rng.normal(0, 0.2, 4000)) / 150)
+    g = np.repeat(["A", "B"], 2000)
+    y2 = np.where(g == "B", np.arcsinh((100 + 1500 * 1.6 * bright) * np.exp(rng.normal(0, 0.2, 4000)) / 150), y)
+    Z = robust_scale(y2[:, None], g)[:, 0]
+    a, b = Z[(g == "A") & bright].mean(), Z[(g == "B") & bright].mean()
+    raw = y2[(g == "B") & bright].mean() - y2[(g == "A") & bright].mean()
+    assert abs(a - b) < 0.05 < raw
+
+
+def test_imaging_columns_pool_by_target_and_list_the_rest():
+    from metaatlas.unsupervised.features import imaging_columns
+
+    def dic(rows):
+        return pd.DataFrame([{"column": c, "kind": "intensity", "objects": "cells", "marker": m, "stat": "mean",
+                              "target_hgnc": h} for c, m, h in rows])
+    d = {"a": dic([("cells: DAPI mean", "DAPI", None), ("cells: CD3E mean", "CD3E", "HGNC:1674"),
+                   ("cells: CD3E (2) mean", "CD3E", "HGNC:1674"), ("cells: SOX9 mean", "SOX9", "HGNC:11204")]),
+         "b": dic([("cells: CD3E mean", "CD3E", "HGNC:1674"), ("cells: DAPI mean", "DAPI", None)])}
+    cols, excluded = imaging_columns(d)
+    assert cols == {"CD3E": {"a": ["cells: CD3E mean", "cells: CD3E (2) mean"], "b": ["cells: CD3E mean"]}}
+    assert excluded == [{"feature": "SOX9", "reason": "not on every panel", "datasets": ["a"]}]
+    with pytest.raises(ValueError, match="SOX9"):
+        imaging_columns(d, markers=["SOX9"])
+
+
+def test_partition_methods_and_settings():
+    pytest.importorskip("vtea_core")
+    P, lab = _blobs(300, 3, seed=2)
+    for m in ("kmeans", "gmm"):
+        got, _ = M.partition(P, m, 3, seed=0)
+        assert M.ari(got, lab) > 0.99
+    got, extra = M.partition(P, "auto", (2, 6), seed=0)
+    assert set(extra["bic"]) == set(range(2, 7))
+    from metaatlas.unsupervised.spec import Cluster
+    assert Cluster(method="kmeans", n=[5, 3]).settings() == [3.0, 5.0]
+    assert Cluster(method="auto", n=[2, 8]).settings() == [0.0]
+    with pytest.raises(ValueError, match="give n"):
+        Cluster(method="gmm")
+    with pytest.raises(ValueError, match="not one of the settings"):
+        Cluster(resolution=[0.5], choose=1.0)
