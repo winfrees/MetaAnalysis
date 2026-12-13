@@ -59,3 +59,39 @@ def test_generated_truth_has_lf_line_endings(atlas):
     crlf = [p.name for p in atlas.rglob("*") if p.is_file() and p.suffix in (".csv", ".json", ".tsv")
             and b"\r\n" in p.read_bytes()]
     assert not crlf
+
+
+def test_shards_select_by_area_and_merge(tmp_path):
+    """--only / --skip take IDs or areas; merge takes each requirement from the shard that ran it
+    and leaves the rest NOT RUN, so a strict gate over the merge fails on a forgotten one."""
+    import json
+
+    import pytest
+
+    from metaatlas.vv.run import chosen, merge, strict_ok
+    assert chosen("VV-UNS-15", ["UNS"]) and not chosen("VV-UNS-15", ["UNS"], ["VV-UNS-15"])
+    assert chosen("VV-CAT-01", None, ["UNS"]) and not chosen("VV-UNSX-01", ["UNS"]) and chosen("VV-A-1")
+
+    def shard(name, statuses):
+        reqs = [{"id": i, "gated": True, "status": st if sel else "NOT RUN", "selected": sel, "seconds": 1.0,
+                 "tables": [f"tables/{i}.csv"] if sel else [], "notes": []}
+                for i, (st, sel) in statuses.items()]
+        (tmp_path / name / "tables").mkdir(parents=True)
+        for r in reqs:
+            for t in r["tables"]:
+                (tmp_path / name / t).write_text("x\n")
+        doc = {"milestone": "M6", "environment": {"database": "sqlite"}, "requirements": reqs}
+        (tmp_path / name / "results.json").write_text(json.dumps(doc))
+        return doc
+    a = shard("a", {"VV-A-1": ("PASS", True), "VV-B-1": (None, False), "VV-C-1": (None, False)})
+    shard("b", {"VV-A-1": (None, False), "VV-B-1": ("PASS", True), "VV-C-1": (None, False)})
+    assert strict_ok(a, selected_only=True) and not strict_ok(a)
+    doc = merge(tmp_path / "m", [tmp_path / "a", tmp_path / "b"])
+    st = {r["id"]: r["status"] for r in doc["requirements"]}
+    assert st == {"VV-A-1": "PASS", "VV-B-1": "PASS", "VV-C-1": "NOT RUN"} and not strict_ok(doc)
+    assert (tmp_path / "m" / "tables" / "VV-B-1.csv").exists()
+    shard("c", {"VV-A-1": (None, False), "VV-B-1": (None, False), "VV-C-1": ("PASS", True)})
+    assert strict_ok(merge(tmp_path / "m2", [tmp_path / p for p in "abc"]))
+    shard("d", {"VV-A-1": ("PASS", True), "VV-B-1": (None, False), "VV-C-1": (None, False)})
+    with pytest.raises(ValueError, match="more than one shard"):
+        merge(tmp_path / "m3", [tmp_path / "a", tmp_path / "d"])

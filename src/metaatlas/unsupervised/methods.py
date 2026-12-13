@@ -118,12 +118,17 @@ def harmony(P, batch: pd.DataFrame, seed=0, **kw) -> np.ndarray:
     return Z.T if Z.shape[0] != len(P) else Z
 
 
+# KD-tree queries in an embedding use every core (the same neighbours as one core; set
+# METAATLAS_WORKERS to cap them, e.g. under a scheduler's CPU allocation)
+WORKERS = int(__import__("os").environ.get("METAATLAS_WORKERS", "-1"))
+
+
 def knn(P, k=15) -> np.ndarray:
     """Each cell's k nearest other cells (cells × k indices)."""
     from scipy.spatial import cKDTree
     P = np.asarray(P, float)
     k = min(k, len(P) - 1)
-    _, idx = cKDTree(P).query(P, k + 1)
+    _, idx = cKDTree(P).query(P, k + 1, workers=WORKERS)
     return idx[:, 1:]
 
 
@@ -300,7 +305,7 @@ def kbet(P, batch, k=25, n=1000, alpha=0.05, seed=0) -> float:
     expected = np.bincount(code, minlength=len(levels)) / len(code) * k
     rng = np.random.default_rng(seed)
     pick = rng.choice(len(P), size=min(n, len(P)), replace=False)
-    _, idx = cKDTree(np.asarray(P, float)).query(np.asarray(P, float)[pick], k + 1)
+    _, idx = cKDTree(np.asarray(P, float)).query(np.asarray(P, float)[pick], k + 1, workers=WORKERS)
     obs = np.stack([np.bincount(code[i[1:]], minlength=len(levels)) for i in idx])
     stat = ((obs - expected) ** 2 / expected).sum(1)
     return float((chi2.sf(stat, len(levels) - 1) < alpha).mean())
@@ -372,7 +377,7 @@ def diffusion_map(P, k=15, n=10) -> tuple[np.ndarray, np.ndarray]:
     P = np.asarray(P, float)
     m = len(P)
     k = min(k, m - 1)
-    d, idx = cKDTree(P).query(P, k + 1)
+    d, idx = cKDTree(P).query(P, k + 1, workers=WORKERS)
     sig = np.maximum(d[:, -1], 1e-12)
     rows = np.repeat(np.arange(m), k + 1)
     cols = idx.ravel()

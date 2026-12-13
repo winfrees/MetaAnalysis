@@ -18,16 +18,35 @@ metaatlas-vv run vv/truth vv/results-pg --db postgresql+psycopg://postgres@local
 metaatlas-vv report vv/results               # report.html + report.md
 metaatlas-vv hash vv/truth                   # SHA-256 of the truth (identical on every OS)
 metaatlas-vv requirements --out docs/vv/requirements.md
+metaatlas-vv merge vv/results vv/shard-a vv/shard-b   # one report from shards
 ```
 
 | Option | What it does |
 |---|---|
 | `--quick` (`generate`, `all`) | 20 donors instead of 50 |
 | `--seed N` | Another synthetic atlas |
-| `--only VV-CAT-01 VV-CAT-05` | Run only some requirements |
+| `--only VV-CAT-01 VV-CAT-05`, `--only UNS` | Run only some requirements: IDs, or an area's code for all of its requirements |
+| `--skip VV-UNS-15`, `--skip UNS` | Leave some out, the same way |
 | `--limits limits.json` | Override acceptance limits, e.g. `{"cat05_queries": 1000}`; names in `LIMITS` in `requirements.py` |
 | `--db URL` | Run the catalogue checks on PostgreSQL. Each check gets its own temporary database, dropped afterwards. |
 | `--strict` | Exit with status 1 unless every requirement gated at the current milestone passed; NOT RUN counts as a failure |
+
+With `--only` or `--skip`, `--strict` gates over the selected requirements only. That is a shard
+of the suite. `metaatlas-vv merge vv/results SHARD ... --strict` makes one report from the
+shards' results folders and gates over every requirement, so one that no shard selected fails.
+
+**In CI** (`.github/workflows/vv.yml`), the suite runs in three shards, in parallel:
+- `core`: `--skip UNS`;
+- `analyses`: `--only UNS --skip VV-UNS-15`;
+- `transfer`: `--only VV-UNS-15`, the longest check.
+
+On pull requests and pushes, SQLite runs every shard and a merge job gates them. PostgreSQL runs
+`core` only, because the analyses compute the same numbers on either database. The catalogue,
+ingest, experiment, integration and GUI checks are the ones that exercise the database.
+Nightly and on demand, PostgreSQL runs every shard too.
+
+Analyses find neighbours in their embedding with KD-tree queries on every core. Set
+`METAATLAS_WORKERS` to cap the cores, e.g. under a scheduler's allocation.
 | `--milestone M1` | The gate to check (default: the current milestone) |
 
 The full suite takes about a minute on one CPU core.

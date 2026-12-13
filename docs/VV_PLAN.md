@@ -38,7 +38,7 @@ Contents
 | Checks | `src/metaatlas/vv/checks/` (one function per requirement, returns metrics + pass/fail per criterion) |
 | CLI | `metaatlas-vv generate / run / report / all / requirements`, with `--quick`, `--only`, `--limits`, `--strict`, `--backend`, `--seed` (same meaning as in `ibif-napari-vv`) |
 | Tests of the suite itself | `tests/test_vv.py` |
-| CI | `.github/workflows/vv.yml`: quick suite on every pull request; full suite nightly and before every release |
+| CI | `.github/workflows/vv.yml`: the suite in parallel shards (`--only` / `--skip`) merged into one strict gate; on pull requests SQLite runs every shard and PostgreSQL the core one (not the analyses); nightly, both run every shard ([vv/README.md](vv/README.md)) |
 | Results | `results/report.html`, `report.md`, `results.json`, `tables/*.csv`, `figures/*.png` |
 
 **Roles.** The developer writes the requirement and its check together with the feature.

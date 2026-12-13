@@ -1,8 +1,15 @@
 name: V&V
 
-# The full V&V suite, on SQLite and PostgreSQL, gated at the current milestone (--strict).
-# Runs on pull requests and pushes to main, nightly, and on demand. The statistical calibration
-# runs with fewer simulated studies here; calibration.yml runs the full numbers weekly.
+# The V&V suite, gated at the current milestone (--strict), in parallel shards:
+# - core: every check but the unsupervised analyses (VV-UNS-*);
+# - analyses: the unsupervised analyses but label transfer;
+# - transfer: label transfer (VV-UNS-15), the longest check.
+# SQLite runs every shard; a merge job gates over all of them, so a check that no shard selects
+# fails. PostgreSQL runs the core shard on pull requests and pushes: the analyses compute the same
+# numbers on either database, and the catalogue, ingest, experiments, integration and GUI checks
+# are what exercise it. Nightly and on demand, PostgreSQL runs every shard too.
+# The statistical calibration runs with fewer simulated studies here; calibration.yml runs the
+# full numbers weekly.
 on:
   push:
     branches: [main]
@@ -11,14 +18,39 @@ on:
     - cron: "17 3 * * *"
   workflow_dispatch:
 
+concurrency:
+  group: vv-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  vv:
-    name: V&V (${{ matrix.database }})
+  plan:
     runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      merges: ${{ steps.plan.outputs.merges }}
+    steps:
+      - id: plan
+        shell: python
+        run: |
+          import json, os
+          full = os.environ["GITHUB_EVENT_NAME"] in ("schedule", "workflow_dispatch")
+          shards = {"core": "--skip UNS", "analyses": "--only UNS --skip VV-UNS-15", "transfer": "--only VV-UNS-15"}
+          include = [{"database": "sqlite", "shard": s, "select": a} for s, a in shards.items()]
+          include += [{"database": "postgresql", "shard": s, "select": a} for s, a in shards.items()
+                      if full or s == "core"]
+          merges = ["sqlite", "postgresql"] if full else ["sqlite"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"shards={json.dumps({'include': include})}\n")
+              f.write(f"merges={json.dumps(merges)}\n")
+
+  vv:
+    name: V&V (${{ matrix.database }}, ${{ matrix.shard }})
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
     strategy:
       fail-fast: false
-      matrix:
-        database: [sqlite, postgresql]
+      matrix: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,8 +68,40 @@ jobs:
           sudo systemctl start postgresql.service
           sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'postgres'"
           echo "DB_ARG=--db postgresql+psycopg://postgres:postgres@localhost/postgres" >> "$GITHUB_ENV"
-      # fewer simulated studies than the weekly calibration (bands widen accordingly; see VV_PLAN)
-      - run: metaatlas-vv all vv --strict $DB_ARG --limits .github/vv-limits-pr.json
+      # fewer simulated studies than the weekly calibration (bands widen accordingly; see VV_PLAN);
+      # --strict gates over this shard's checks only
+      - run: metaatlas-vv all vv --strict $DB_ARG --limits .github/vv-limits-pr.json ${{ matrix.select }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vv-${{ matrix.database }}-${{ matrix.shard }}
+          path: |
+            vv/results/report.html
+            vv/results/report.md
+            vv/results/results.json
+            vv/results/tables/
+
+  merge:
+    name: V&V (${{ matrix.database }})
+    needs: [plan, vv]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: ${{ fromJSON(needs.plan.outputs.merges) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[report]"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vv-${{ matrix.database }}-*
+          path: shards
+      # one report; the gate covers every requirement, so one that no shard ran fails it
+      - run: metaatlas-vv merge vv/results shards/* --strict
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -30,11 +30,13 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from .methods import WORKERS
+
 ASSIGNED, LOW, NOVEL = "assigned", "low confidence", "novel"
 
 
 def _vote(tree, labels, classes, Q, k):
-    d, idx = tree.query(Q, k)
+    d, idx = tree.query(Q, k, workers=WORKERS)
     d, idx = d.reshape(len(Q), -1), idx.reshape(len(Q), -1)
     w = 1.0 / np.maximum(d, 1e-12)
     li = np.searchsorted(classes, labels[idx])
@@ -70,7 +72,7 @@ def transfer(H_ref, labels, H_query, k=15, min_confidence=0.5, query_support=Non
     P, d_ref = _vote(cKDTree(H_ref), labels, classes, H_query, k)
     kq = int(min(k, len(H_query) - 1))
     if kq >= 1:
-        dq, _ = cKDTree(H_query).query(H_query, kq + 1)
+        dq, _ = cKDTree(H_query).query(H_query, kq + 1, workers=WORKERS)
         d_q = dq.reshape(len(H_query), -1)[:, 1:].mean(1)
         lr = np.log(np.maximum(d_ref, 1e-12) / np.maximum(d_q, 1e-12))
         mad = 1.4826 * np.median(np.abs(lr - np.median(lr)))
