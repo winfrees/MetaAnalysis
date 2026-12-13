@@ -44,6 +44,14 @@ On pull requests and pushes, SQLite runs every shard and a merge job gates them.
 `core` only, because the analyses compute the same numbers on either database. The catalogue,
 ingest, experiment, integration and GUI checks are the ones that exercise the database.
 Nightly and on demand, PostgreSQL runs every shard too.
+A pull request that changes only documentation (`docs/`, Markdown, the GUI guide and its images)
+runs no shard; the merge jobs still report, so the checks pass.
+
+The whole suite also runs as one test, `tests/test_vv.py::test_quick_suite_passes` (marked
+`vv_suite`, about 13 minutes). CI's test jobs leave it out (`pytest -m "not vv_suite"`); the
+`V&V suite` jobs of `.github/workflows/ci.yml` run it on macOS and Windows on pushes to main,
+nightly and on demand, where the V&V workflow does not run. Locally, `pytest -m "not vv_suite"`
+skips it.
 
 Analyses find neighbours in their embedding with KD-tree queries on every core. Set
 `METAATLAS_WORKERS` to cap the cores, e.g. under a scheduler's allocation.

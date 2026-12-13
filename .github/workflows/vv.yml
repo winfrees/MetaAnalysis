@@ -10,6 +10,9 @@ name: V&V
 # are what exercise it. Nightly and on demand, PostgreSQL runs every shard too.
 # The statistical calibration runs with fewer simulated studies here; calibration.yml runs the
 # full numbers weekly.
+# A pull request that changes only documentation (docs/, Markdown, the GUI guide and its images)
+# runs no shard: no check reads those files. The merge jobs still report, so a required
+# "V&V (sqlite)" check passes.
 on:
   push:
     branches: [main]
@@ -28,12 +31,26 @@ jobs:
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
       merges: ${{ steps.plan.outputs.merges }}
+      docs_only: ${{ steps.plan.outputs.docs_only }}
     steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Changed files
+        if: github.event_name == 'pull_request'
+        run: git diff --name-only ${{ github.event.pull_request.base.sha }} HEAD | tee "$RUNNER_TEMP/changed.txt"
       - id: plan
         shell: python
         run: |
-          import json, os
+          import fnmatch, json, os
+          from pathlib import Path
           full = os.environ["GITHUB_EVENT_NAME"] in ("schedule", "workflow_dispatch")
+          changed = Path(os.environ["RUNNER_TEMP"], "changed.txt")
+          files = changed.read_text().split() if changed.exists() else []
+          docs = ("docs/*", "*.md", "src/metaatlas/gui/manual/*")
+          docs_only = bool(files) and all(any(fnmatch.fnmatch(f, d) for d in docs) for f in files)
+          print("documentation only:", docs_only)
           shards = {"core": "--skip UNS", "analyses": "--only UNS --skip VV-UNS-15", "transfer": "--only VV-UNS-15"}
           include = [{"database": "sqlite", "shard": s, "select": a} for s, a in shards.items()]
           include += [{"database": "postgresql", "shard": s, "select": a} for s, a in shards.items()
@@ -42,10 +59,12 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"shards={json.dumps({'include': include})}\n")
               f.write(f"merges={json.dumps(merges)}\n")
+              f.write(f"docs_only={'true' if docs_only else 'false'}\n")
 
   vv:
     name: V&V (${{ matrix.database }}, ${{ matrix.shard }})
     needs: plan
+    if: needs.plan.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
@@ -95,15 +114,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - if: needs.plan.outputs.docs_only == 'true'
+        run: echo "Documentation only - no V&V check reads the changed files."
       - run: pip install -e ".[report]"
+        if: needs.plan.outputs.docs_only != 'true'
       - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.docs_only != 'true'
         with:
           pattern: vv-${{ matrix.database }}-*
           path: shards
       # one report; the gate covers every requirement, so one that no shard ran fails it
       - run: metaatlas-vv merge vv/results shards/* --strict
+        if: needs.plan.outputs.docs_only != 'true'
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && needs.plan.outputs.docs_only != 'true'
         with:
           name: vv-report-${{ matrix.database }}
           path: |
