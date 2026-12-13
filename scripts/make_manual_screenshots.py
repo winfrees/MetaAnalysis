@@ -70,10 +70,86 @@ def main(out=None):
             path = out / "integration-results.png"
             panel.grab().save(str(path))
             written.append(path)
+        written += _views(panel, svc, app, out)
         panel.pages["runs"].timer.stop()
         svc.close()
     for p in written:
         print(p)
+    return written
+
+
+def _show_tab(widget):
+    """Bring the tab holding `widget` to the front (in every enclosing tab widget)."""
+    from qtpy.QtWidgets import QTabWidget
+    w = widget
+    while w is not None:
+        parent = w.parentWidget()
+        if isinstance(parent, QTabWidget) or (parent is not None and isinstance(parent.parentWidget(), QTabWidget)):
+            tabs = parent if isinstance(parent, QTabWidget) else parent.parentWidget()
+            tabs.setCurrentWidget(w)
+        w = parent
+
+
+def _views(panel, svc, app, out):
+    """The views the user manual (docs/manual) shows beyond one per section: the analysis's clusters
+    and lineages, Xenium and Visium in space, a single-cell embedding, spot statistics and niches."""
+    written = []
+
+    def shot(name):
+        app.processEvents()
+        path = out / f"{name}.png"
+        panel.grab().save(str(path))
+        written.append(path)
+    ds = svc.datasets()
+    if svc.analyses():
+        page = panel.show_section("analyses")
+        page._colour("pseudotime:pt")
+        shot("analyses-pseudotime")
+        page.tabs.setCurrentIndex(1)
+        shot("analyses-clusters")
+        page.tabs.setCurrentIndex(2)
+        page.traj.setCurrentText("pt")
+        page.lgene.setText("HAVCR1")
+        page._lineage()
+        shot("analyses-lineages")
+    page = panel.show_section("datasets")
+    xen = [d["id"] for d in ds if d["modality"] == "xenium"]
+    if xen:
+        page.vm.open(xen[0])
+        page.tabs.setCurrentIndex(page._space_index)
+        page._colour_gene("LRP2")
+        shot("datasets-xenium")
+        page.tabs.setCurrentIndex(page._qc_index)
+        shot("datasets-xenium-qc")
+    vis = [d["id"] for d in ds if d["modality"] == "visium"]
+    if vis:
+        page.vm.open(vis[0])
+        page.tabs.setCurrentIndex(page._space_index)
+        if page.deconv.count() > 1:
+            page.deconv.setCurrentIndex(page.deconv.count() - 1)
+            page.vm.colour_by(page.deconv.itemData(page.deconv.count() - 1))
+        shot("datasets-visium")
+        page.tabs.setCurrentIndex(page._ss_index)
+        page._spatial_stats()
+        if page.ss_result.count() > 1:
+            page.ss_result.setCurrentIndex(1)
+            page._spatial_stats()
+        shot("datasets-visium-stats")
+    sn = [d["id"] for d in ds if d["modality"] == "snrnaseq" and not d["id"].endswith("-s5")]
+    if sn:
+        page.vm.open(sn[0])
+        page.tabs.setCurrentIndex(page._emb_index)
+        shot("datasets-embedding")
+    page = panel.show_section("integration")
+    niche = [r for r in svc.integrations() if page._has_niches(r)]
+    if niche:
+        page._open_run(niche[0])
+        _show_tab(page.niche_tab)
+        page._set_combo(page.niche_mod, "visium")
+        donor = next((x["donor"] for x in page.vm.niche_data["datasets"] if x["modality"] == "visium"), None)
+        if donor:
+            page._niche_donor({"donor": donor}, {"field": "donor"})
+        shot("integration-niches")
     return written
 
 

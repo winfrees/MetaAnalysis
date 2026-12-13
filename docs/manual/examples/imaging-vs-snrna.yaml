@@ -1,0 +1,27 @@
+name: imaging-vs-snrna
+release: r1
+select:
+  cohorts:
+  - REF
+  - AKI
+  - CKD
+modalities:
+  imaging:
+  - 3d-cytometry
+  - multiplex-if
+  snrna:
+  - snrnaseq
+features:
+- name: 'objects: CD68 mean'
+  modality: imaging
+  types:
+  - Macrophage
+concordance:
+  pairs:
+  - - imaging
+    - snrna
+  known_biases:
+  - 'snRNA-seq: podocytes are lost in dissociation; macrophages are over-recovered'
+plugins:
+- name: pca
+hierarchy: hierarchy.yaml
