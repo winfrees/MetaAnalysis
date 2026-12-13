@@ -110,7 +110,7 @@ reason.
 An analysis works in one technology's feature space. `features.space: auto` (the default) picks
 it from the selected datasets' modality. Imaging and sequencing datasets are not analysed
 together: each technology is analysed on its own, and they are related through the integrated
-deliverables (E4.8–E4.10, to come).
+deliverables (E4.8, E4.9; E4.10 to come).
 
 | Space | Datasets | Features | Normalisation |
 |---|---|---|---|
@@ -311,6 +311,43 @@ type at 10 embedding dimensions and missed it at 30 and at 5.
 Transferred labels are in the reference's vocabulary. S5's snRNA-seq calls myofibroblasts
 fibroblasts, so its Xenium myofibroblasts are labelled fibroblasts too.
 
+## RNA–protein cluster correspondence (E4.9)
+
+An imaging analysis and an RNA analysis each have their own clusters. The correspondence says
+which protein cluster is which RNA cluster, from up to three independent links:
+
+```python
+from metaatlas.unsupervised.correspondence import correspond
+pairs, matches, info = correspond(catalog, imaging_run_folder, rna_run_folder,
+                                  mapping=None)   # {label: hierarchy node}, to compare labels coarser
+```
+
+| Link | Needs | Score per (protein cluster, RNA cluster) |
+|---|---|---|
+| **markers** | imaging channels whose HGNC target the RNA run measures (at least 2) | each cluster's mean of each target (the imaging space's scaled intensity; the RNA's log CP10k or counts per area), z-scored across its run's clusters; the Pearson correlation of the two profiles (−1 to 1) |
+| **labels** | labelled cells in both runs | the cosine similarity of the clusters' label compositions, after `mapping` (0 to 1) |
+| **cells** | post-Xenium IF: an object table with a `xenium cell` column, on the same region as a Xenium dataset in the RNA run | for the linked cells, the share of the protein cluster's cells in the RNA cluster, corrected for chance: (P(r \| p) − P(r)) / (1 − P(r)), floored at 0 |
+
+The same-cells link is the strongest: the same cells, not similar ones. Its score is 0 for
+random links, and a protein type split into several clusters scores each of them fully.
+
+**The match.** Each protein cluster's match is the RNA cluster with the best mean of its
+available scores (markers rescaled to 0–1). Its **confidence** is the margin over the second
+best. Where the links name different RNA clusters, the cluster is flagged (`disagree`).
+
+**Outputs** (`<store>/analyses/correspondence/<imaging run>--<RNA run>/`):
+- `pairs.csv`: every pair, each link's score and the combined score;
+- `matches.csv`: per protein cluster, the match, its score and confidence, each link's own best,
+  and the flag;
+- `summary.json`: both runs and analyses, the links used, the shared targets, the share of
+  labelled cells, and the linked objects per post-IF dataset with the counts per pair.
+
+**The post-Xenium IF table** (the provisional E1.12 format): an IBIF napari measurement table
+with one more column, `xenium cell`, holding the Xenium cell id (`cell_id` in the bundle's
+`cells` table) that each object was measured in. Ingest it as modality `multiplex-if` on the
+Xenium dataset's region. The object table then has `objects: xenium cell`, and the link is made
+per region.
+
 ## Cell states
 
 A state is one of:
@@ -431,6 +468,11 @@ suite (1,500 in full). It plants:
   injury). Each site has its own panel: channel order, reagents, a CD3 clone, KIM-1 under its
   alias, and a gain per marker. Each staining run adds its own gain. SOX9 is on one site's panel
   only.
+- **Post-Xenium IF** (`post-xenium-if`, with `xenium`; E4.9): every third Xenium section stained
+  again, measured in its Xenium cells. 13 markers (the identity markers and the programmes' named
+  genes); the registration keeps 92 % of the cells and links 5 % of the objects to a neighbouring
+  cell (the truth keeps both ids). Each type's first RNA marker gene is named for the protein its
+  identity marker targets, so markers can be compared by target.
 
 `add(technologies=("visium",))` adds a Visium section per donor (E4.7), Space Ranger outs over a
 1.3 mm field in the quick suite (2 mm in full). It plants:
@@ -454,6 +496,7 @@ is noisy.
 | VV-UNS-04 | The artefact is one cluster, flagged as one donor's. The chosen resolution is stable across seeds and with donors left out |
 | VV-UNS-05 | snRNA-seq: PT pseudotime ρ 0.98 with the planted position, branches 99.6 % right past the branch point, endothelial ρ 0.92. Xenium: PT ρ 0.91, branches 94 %, endothelial ρ 0.83. 3D cytometry: PT ρ 0.96, branches 99 %, endothelial ρ 0.91. The limit is 0.8 for Xenium and imaging |
 | VV-UNS-08 | Domains on S5's Visium sections: ARI 0.78 against the planted regions (91 % of spots right), each region its own domain, the same as the fit started from the truth. Smoothing raises ARI from 0.53 to 0.78 (noisy spots: 0.59 to 0.71); smoothing 0 is the plain mixture. Expected calibration error 0.055; 98 % of confident spots inside regions are right. Per-donor shares follow the planted ones (r 0.93–0.94). The experiment's counts are the probabilities' sums, and the injured domain's AKI excess is found (propeller q 5 × 10⁻⁵). The cortex → injury gradient follows the spots' planted PT pseudotime (r 0.85; noisy spots 0.84). Against a reference with PT's trajectory states, each spot's mean pseudotime follows the planted one (r 0.89), and the failed lineage's share over neighbourhoods follows it too (r 0.90) |
+| VV-UNS-07 | Post-Xenium IF (7 sections) and 3D cytometry, each against the Xenium and snRNA-seq runs: every protein cluster matched to an RNA cluster of its planted type (100 % of the protein cells in all four pairings). On the post-IF sections the same cells alone recover them (100 %, with 5 % of the objects linked to a neighbouring cell); shared markers alone (17 targets) and labels alone do too. With the links shuffled, the best same-cell score is 0.15; the weakest real cluster's best is 0.89 |
 | VV-UNS-15 | snRNA-seq and Xenium (v1 and 5K) in one embedding on 121 shared genes: 99.9 % of the labelled Xenium cells are right (v1 99.8 %, 5K 99.9 %), with 100.0 % labelled. Calibration error 0.0015; the reference's leave-one-donor-out accuracy 99.7 %. With podocytes left out of the reference, 99.1 % of the Xenium podocytes are flagged novel and no other cell is |
 | VV-UNS-11 | The Analyses views come through declared endpoints with contract cases and valid plot specifications. They show the run unchanged: positions, clusters, LRP2 against an independent log1p CP10k, and progression and cohort lines exactly |
 | VV-UNS-06 | Per-donor progression follows the planted donor positions, and the planted AKI and CKD shifts are detected. The donor-level test holds its level under permuted cohorts; a test pooling cells does not. Along pseudotime, the planted SPP1 × AKI interaction is found (q ≈ 0.002), 7.6 % of the other gene tests reach p < 0.05, and the slope test holds its level under permutation (4.8 %) |
@@ -463,4 +506,4 @@ is noisy.
 - `along_pseudotime` with imaging intensities;
 - the GUI's remaining views: UMAP for display, the correspondence view, tissue maps of domains, gradients and states, and transferred labels;
 - clusters of a joint analysis as a deconvolution reference's types (the rest of E4.8);
-- the other integrated deliverables (E4.9, E4.10).
+- the last integrated deliverable (E4.10: one trajectory seen by several technologies).

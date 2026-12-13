@@ -334,3 +334,40 @@ def test_label_transfer_confidence_support_and_cross_validation():
     with pytest.raises(ValueError, match="give a modality or datasets"):
         AnalysisSpec.model_validate({"name": "x", "release": "r1", "select": {},
                                      "transfer": {"reference": {}, "query": {"modality": ["xenium"]}}})
+
+
+def test_correspondence_links_and_combination():
+    """E4.9: markers by profile correlation, labels by composition, the same cells corrected
+    for chance; the combined match and a flag where the links disagree."""
+    from metaatlas.unsupervised import correspondence as C
+    genes = ["A", "B", "C"]
+    prot = pd.DataFrame([[5, 0, 0], [0, 4, 1], [0, 1, 6]], index=[10, 11, 12], columns=genes, dtype=float)
+    rna = pd.DataFrame([[0, 3, 0], [9, 1, 1], [1, 0, 8]], index=[0, 1, 2], columns=genes, dtype=float)
+    mk = C.marker_link(prot, rna)
+    assert mk.idxmax(axis=1).tolist() == [1, 0, 2]
+    with pytest.raises(ValueError, match="shared target"):
+        C.marker_link(prot[["A"]], rna)
+    # labels, through a mapping onto coarser nodes
+    mp = {"PT-S1": "PT", "PT-S3": "PT"}
+    pc = C.composition([10, 10, 11, 12, 12], pd.Series(["PT-S1", "PT-S3", "EC", "Pod", None]).map(lambda x: mp.get(x, x)))
+    rc = C.composition([1, 0, 2], ["PT", "EC", "Pod"])
+    lb = C.label_link(pc, rc)
+    assert lb.loc[10, 1] == pytest.approx(1.0) and lb.loc[10, 0] == 0 and lb.loc[12].idxmax() == 2
+    # the same cells: protein 10 and 11 both lie in RNA 1 (a split type scores fully); random links score ~0
+    p = np.array([10] * 50 + [11] * 50 + [12] * 100)
+    r = np.array([1] * 48 + [0] * 2 + [1] * 50 + [2] * 95 + [0] * 5)
+    cl, ct = C.cell_link(p, r)
+    assert cl.loc[11, 1] == pytest.approx(1.0) and cl.loc[10, 1] > 0.9 and cl.loc[10, 2] == 0
+    assert int(ct.to_numpy().sum()) == 200
+    rng = np.random.default_rng(0)
+    big_p, big_r = rng.integers(0, 3, 20000), rng.integers(0, 4, 20000)
+    assert C.cell_link(big_p, big_r)[0].to_numpy().max() < 0.05
+    # combined: protein 11's markers say RNA 0, its cells RNA 1 -> flagged
+    pairs, m = C.combine({"markers": mk, "labels": lb, "cells": cl})
+    assert len(pairs) == 9 and {"markers", "labels", "cells", "score"} <= set(pairs.columns)
+    m = m.set_index("protein_cluster")
+    assert m.loc[10, "match"] == 1 and m.loc[12, "match"] == 2 and not m.loc[10, "disagree"]
+    assert m.loc[11, "best_markers"] == 0 and m.loc[11, "best_cells"] == 1 and m.loc[11, "disagree"]
+    assert (m["confidence"] >= 0).all()
+    with pytest.raises(ValueError, match="no link"):
+        C.combine({"markers": None})

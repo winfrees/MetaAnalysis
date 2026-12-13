@@ -53,6 +53,13 @@ measured again:
   its own reagents (the CD3 clone, KIM-1 named by its alias at one site) and a gain per marker;
   one site also stains SOX9, so SOX9 is not on every panel. Each staining run has a smaller gain.
   Intensities are log-normal around background + signal.
+- `post-xenium-if` (with `xenium`; E4.9): every third Xenium section stained again by IF after
+  the Xenium run (`<region>-post-xenium-if-s5`, modality `multiplex-if`): IBIF napari's table
+  with one more column, `xenium cell`, the Xenium cell id each object was measured in. The
+  identity markers and the programmes' named genes (`POST_IF_MARKERS`); the registration keeps
+  `POST_IF_REGISTERED` of the cells and links `POST_IF_MISLINKED` of the objects to a
+  neighbouring cell. Each type's first RNA marker gene is named for the protein its identity
+  marker targets (HNF4A for PT, ...), so marker profiles can be compared by target.
 
 Their truth is per cell in the same `truth/s5/<dataset>.cells.csv` format; the artefact
 population is in snRNA-seq only. Each technology has its own random stream.
@@ -124,8 +131,8 @@ def genes() -> dict[str, list[str]]:
             k += 1
             out.append(f"S5G{k:04d}")
         sets[name] = out
-    for t in TYPES:
-        block(f"marker:{t}", N_MARKERS)
+    for t in TYPES:          # each type's first marker gene: the symbol its imaging marker targets
+        block(f"marker:{t}", N_MARKERS, [m for m, w in IMAGING_MARKERS.items() if w == f"type:{t}"][:1])
     block("marker:Myofibroblast", N_MARKERS, ["ACTA2", "POSTN"])
     block("pt:healthy", 10, NAMED["healthy"])
     block("pt:injury", N_PROGRAMME, NAMED["injury"])
@@ -170,8 +177,8 @@ def _nb(rng, mu):
 def add(folder, seed=None, quick=None, batch=True, technologies=("snrnaseq",)) -> dict:
     """Write tier S5 into an S1 folder. Returns the summary (also `truth/s5.json`). `batch=False`:
     the same nuclei without the site and dataset effects (the batch-free control of VV-UNS-02).
-    `technologies`: snrnaseq (always), xenium, imaging, visium."""
-    unknown = set(technologies) - {"snrnaseq", "xenium", "imaging", "visium"}
+    `technologies`: snrnaseq (always), xenium, imaging, visium, post-xenium-if (with xenium)."""
+    unknown = set(technologies) - {"snrnaseq", "xenium", "imaging", "visium", "post-xenium-if"}
     if unknown:
         raise ValueError(f"unknown technologies {sorted(unknown)}")
     import anndata
@@ -270,6 +277,11 @@ def add(folder, seed=None, quick=None, batch=True, technologies=("snrnaseq",)) -
         extra["imaging"] = _imaging(folder, seed, n_cells, dr, donors, tds, dsv, batch)
     if "visium" in technologies:
         extra["visium"] = _visium(folder, seed, quick, dr, donors, tds, dsv, profile, sets, batch)
+    xcells = extra["xenium"].pop("_cells") if "xenium" in extra else {}
+    if "post-xenium-if" in technologies:
+        if not xcells:
+            raise ValueError("post-xenium-if needs xenium")
+        extra["post-xenium-if"] = _post_if(folder, seed, xcells, donors, batch)
     for e in extra.values():
         new_rows.extend(e.pop("rows"))
         files.extend(e.pop("files"))
@@ -387,7 +399,7 @@ def _xenium(folder, seed, n_cells, dr, donors, tds, dsv, profile, sets, quick, b
             w.writerow(["id", "name", "family", "version", "vendor", "genes_file"])
         for pid, p in XENIUM_PANELS.items():
             w.writerow([pid, p["name"], p["family"], "1", "synthetic", f"data/panels/{pid}.json"])
-    rows, files, out = [], [], []
+    rows, files, out, stash = [], [], [], {}
     for k, donor in enumerate(sorted(donors.index)):
         first, base_row = _base_row(dsv, tds, donor)
         pid = "XEN-S5-V1" if k % 2 == 0 else "XEN-S5-5K"
@@ -423,13 +435,86 @@ def _xenium(folder, seed, n_cells, dr, donors, tds, dsv, profile, sets, quick, b
         files.append((did, f"data/xenium/{did}", "omics", "xenium"))
         _truth_table(names, types, s, branch, a, myo).to_csv(
             truth / "s5" / f"{did}.cells.csv", index=False, lineterminator="\n", float_format="%.6g")
+        stash[did] = {"names": names, "x": cells["x"].to_numpy(), "y": cells["y"].to_numpy(), "area": area,
+                      "types": types, "s": s, "branch": branch, "a": a, "myo": myo, "row": base_row,
+                      "first": first, "donor": donor, "k": k}
         out.append({"dataset": did, "technology": "xenium", "donor": donor, "cohort": donors.at[donor, "cohort"],
                     "site": first["site"], "nuclei": n, "panel": pid, "family": fam, "artefact": 0,
                     "myofibroblast": int(myo.sum())})
     return {"rows": rows, "files": files, "out": out, "datasets": [o["dataset"] for o in out],
             "panels": {pid: {**XENIUM_PANELS[pid], "genes": len(g)} for pid, g in panel_genes.items()},
             "shared_genes": len(panel_genes["XEN-S5-V1"]), "density": XENIUM_DENSITY,
-            "family_sd": XENIUM_FAMILY_SD}
+            "family_sd": XENIUM_FAMILY_SD, "_cells": stash}
+
+
+# Post-Xenium IF (E1.12's format, defined here; E4.9): an IF stain of the same section after the
+# Xenium run, measured in the Xenium cells. Its table is an IBIF napari measurement table with
+# one more column, `xenium cell`: the Xenium cell id each object was measured in.
+POST_IF_EVERY = 3               # every third Xenium section is stained
+POST_IF_MARKERS = IMAGING_IDENTITY + ["LRP2", "HAVCR1", "PROM1", "CCL2", "PLVAP", "SELE"]
+POST_IF_REGISTERED = 0.92       # share of the Xenium cells the registration keeps
+POST_IF_JITTER_UM = 1.0         # registration error of the centroids
+POST_IF_MISLINKED = 0.05        # share of objects given a neighbouring Xenium cell's id
+POST_IF_SECTION_SD = 0.2        # per-section, per-marker gain
+
+
+def _post_if(folder, seed, xcells, donors, batch) -> dict:
+    from ...ontology import Ontologies
+    man, truth = folder / "manifest", folder / "truth"
+    rng = np.random.default_rng([seed, 54])
+    onto = Ontologies()
+    reagents, rrids = [], []
+    for j, m in enumerate(POST_IF_MARKERS):
+        rr = f"RRID:AB_1096{j:04d}"
+        reagents.append((f"aS5IF-{m}", "antibody", f"anti-{m} (S5 post-Xenium IF)", f"S5IF{j}", rr, ""))
+        rrids.append((rr, f"anti-{m} (S5 post-Xenium IF)"))
+    with open(man / "reagents.csv", "a", newline="", encoding="utf-8") as f:
+        csv.writer(f, lineterminator="\n").writerows(reagents)
+    with open(folder / "rrid_cache.tsv", "a", newline="", encoding="utf-8") as f:
+        f.writelines(f"{r}\t{n}\n" for r, n in rrids)
+    rows, files, out, channels = [], [], [], []
+    for xd, c in xcells.items():
+        if c["k"] % POST_IF_EVERY:
+            continue
+        did = f"{c['first']['region']}-post-xenium-if-s5"
+        keep = np.flatnonzero(rng.random(len(c["names"])) < POST_IF_REGISTERED)
+        n = len(keep)
+        cols = {"label": np.arange(1, n + 1), "area (µm²)": c["area"][keep],
+                "centroid Y (µm)": c["y"][keep] + rng.normal(0, POST_IF_JITTER_UM, n),
+                "centroid X (µm)": c["x"][keep] + rng.normal(0, POST_IF_JITTER_UM, n)}
+        channels.append((did, 0, "DAPI", "DAPI", ""))
+        cols["DAPI mean"] = rng.lognormal(np.log(1200), 0.15, n)
+        args = (c["types"][keep], c["s"][keep], c["branch"][keep], c["a"][keep], c["myo"][keep])
+        for ch, m in enumerate(POST_IF_MARKERS, start=1):
+            channels.append((did, ch, m, f"aS5IF-{m}", onto.gene_symbol(m)))
+            g = rng.lognormal(0, POST_IF_SECTION_SD) if batch else 1.0
+            cols[f"{m} mean"] = (IMAGING_BACKGROUND + IMAGING_SIGNAL * imaging_level(m, *args) * g) * \
+                np.exp(rng.normal(0, IMAGING_CELL_SD, n))
+        cols["xenium cell"] = np.array(c["names"], dtype=object)[keep]
+        true_cell = cols["xenium cell"].copy()
+        wrong = np.flatnonzero(rng.random(n) < POST_IF_MISLINKED)
+        if len(wrong) and n > 1:         # mis-registered: the id of the nearest other kept cell
+            from scipy.spatial import cKDTree
+            xy = np.column_stack([c["x"][keep], c["y"][keep]])
+            _, nn = cKDTree(xy).query(xy[wrong], 2)
+            cols["xenium cell"][wrong] = true_cell[nn[:, 1]]
+        tname = f"data/{did}.objects.csv"
+        pd.DataFrame(cols).to_csv(man / tname, index=False, lineterminator="\n", float_format="%.6g")
+        files.append((did, tname, "table", "ibif-table"))
+        rows.append({**c["row"], "id": did, "modality": "multiplex-if", "qc": "passed", "voxel_z_um": "",
+                     "voxel_y_um": 0.5, "voxel_x_um": 0.5, "batch.run": f"post-xenium-if-{xd}"})
+        _truth_table([str(i + 1) for i in range(n)], *args).assign(
+            xenium_dataset=xd, xenium_cell=true_cell, linked_cell=cols["xenium cell"]).to_csv(
+            truth / "s5" / f"{did}.cells.csv", index=False, lineterminator="\n", float_format="%.6g")
+        out.append({"dataset": did, "technology": "post-xenium-if", "donor": c["donor"],
+                    "cohort": donors.at[c["donor"], "cohort"], "site": c["first"]["site"], "nuclei": n,
+                    "xenium": xd, "artefact": 0, "myofibroblast": int(c["myo"][keep].sum())})
+    with open(man / "channels.csv", "a", newline="", encoding="utf-8") as f:
+        csv.writer(f, lineterminator="\n").writerows(channels)
+    return {"rows": rows, "files": files, "out": out, "datasets": [o["dataset"] for o in out],
+            "xenium": {o["dataset"]: o["xenium"] for o in out}, "markers": POST_IF_MARKERS,
+            "registered": POST_IF_REGISTERED, "jitter_um": POST_IF_JITTER_UM, "mislinked": POST_IF_MISLINKED,
+            "section_sd": POST_IF_SECTION_SD}
 
 
 def imaging_level(marker, types, s, branch, a, myo) -> np.ndarray:

@@ -206,7 +206,10 @@ each Xenium dataset gets a bundle:
 
 ## 6. Open questions
 
-- **The post-Xenium stain export (E1.12).** IBIF napari's X4 has not started. The question is whether metaatlas should define the export first: per Xenium cell id, the stain's measurements (`protein: <marker> mean`), the registration (the transform, method and residual error) and the stain dataset's id. IBIF napari would then write that format.
+- **The post-Xenium stain export (E1.12).** IBIF napari's X4 has not started. The question is whether metaatlas should define the export first: per Xenium cell id, the stain's measurements (`protein: <marker> mean`), the registration (the transform, method and residual error) and the stain dataset's id. IBIF napari would then write that format. *(2026-12-13: E4.9 defines a provisional table: IBIF napari's measurement table plus a column
+  `xenium cell`, ingested as `multiplex-if` on the Xenium region; see
+  [../unsupervised.md](../unsupervised.md), "RNA–protein cluster correspondence". The registration
+  record is still open.)*
 - **Granularity:** one dataset per Xenium region (bundle), or per slide with regions as
   catalogue regions? The proposal is per region.
 - **Default annotation:** Xenium's graph clusters, or a curated label transfer? The proposal

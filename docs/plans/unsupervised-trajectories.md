@@ -46,14 +46,17 @@ pseudobulk model) and parts of E2 (the Visium import and the embedding views), a
     spots get state fractions and a mean pseudotime;
   - E4.8: snRNA-seq and Xenium in one embedding, and label transfer with a confidence and a
     novelty flag from the joint clusters;
+  - E4.9: RNA–protein cluster correspondence from shared markers, labels and the same cells
+    (post-Xenium IF, in a provisional E1.12 format), with a confidence and disagreement flags;
   - E4.13: tier S5, as snRNA-seq, Xenium (v1 and 5K), 3D cytometry (site panels) and Visium
-    (planted regions, an injury gradient, noisy spots);
+    (planted regions, an injury gradient, noisy spots) and post-Xenium IF;
   - E4.15: states from labels, clusters and marker rules, as versioned records;
   - E4.11: the progression, cluster and along-pseudotime outcomes;
   - E4.12, first views: the Analyses section (embedding, clusters and stability, lineages);
   - VV-UNS-01 to 06 and 11 on snRNA-seq; VV-UNS-03 and 05 also on Xenium and imaging; VV-UNS-08
     (domains, gradients and states) on Visium; VV-UNS-15 (label transfer) on snRNA-seq with
-    Xenium.
+    Xenium; VV-UNS-07 (correspondence) on post-Xenium IF and 3D cytometry against Xenium and
+    snRNA-seq.
 - **Still to come:**
   - sketching and SLURM/GPU engines;
   - scVI;

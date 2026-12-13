@@ -10,6 +10,7 @@ with S5's snRNA-seq as the deconvolution reference whose PT is split into trajec
 from __future__ import annotations
 
 import shutil
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -39,8 +40,8 @@ def _catalog(ctx, key, batch=True, technologies=("snrnaseq",), ingest=None):
 
 
 def all_datasets(summary) -> list[str]:
-    return list(summary["datasets"]) + [d for k in ("xenium", "imaging", "visium") if k in summary
-                                        for d in summary[k]["datasets"]]
+    return list(summary["datasets"]) + [d for k in ("xenium", "imaging", "visium", "post-xenium-if")
+                                        if k in summary for d in summary[k]["datasets"]]
 
 
 def spec(summary, **kw):
@@ -58,7 +59,7 @@ def setup(ctx: Context):
     if "e4" in ctx.memo:
         return ctx.memo["e4"]
     from ...unsupervised import Analyses
-    folder, cat, summary = _catalog(ctx, "e4", technologies=("snrnaseq", "xenium", "imaging"))
+    folder, cat, summary = _catalog(ctx, "e4", technologies=("snrnaseq", "xenium", "imaging", "post-xenium-if"))
     run = Analyses(cat).run(spec(summary))
     truth = truth_cells(folder, summary)
     ctx.memo["e4"] = (folder, cat, summary, run, truth)
@@ -1047,5 +1048,90 @@ def uns15_transfer(ctx: Context) -> Result:
     return res
 
 
-CHECKS = {"uns15_transfer": uns15_transfer, "uns08_domains": uns08_domains, "uns11_views": uns11_views, "uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
+def _dominant(folder, summary, run, datasets):
+    """Per cluster of a run: its most common planted type, and its cells."""
+    from pathlib import Path
+    c = pd.read_parquet(Path(run["folder"]) / "cells.parquet")
+    j = c.merge(truth_cells(folder, summary, datasets)[["dataset", "row", "type"]], on=["dataset", "row"], how="left")
+    return j.groupby("cluster")["type"].agg(lambda v: v.value_counts().index[0]), j.groupby("cluster").size()
+
+
+def uns07_correspondence(ctx: Context) -> Result:
+    """VV-UNS-07 (E4.9): imaging (protein) clusters are matched to the RNA clusters of the same
+    planted types, from shared markers, labels and, on post-Xenium IF sections, the same cells."""
+    from ...unsupervised import Analyses
+    from ...unsupervised import correspondence as C
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, sn, _ = setup(ctx)
+    _, runs, _ = tech_runs(ctx)
+    pif = summary["post-xenium-if"]
+    pr = Analyses(cat).run(tech_spec(summary, "imaging", "vv-s5-post-if", pif["datasets"], False, features={},
+                                     integrate={"method": "harmony", "batch": ["site"]}))
+    ds = {"post-IF": (pr, pif["datasets"]), "3D cytometry": (runs["imaging"], summary["imaging"]["datasets"]),
+          "Xenium": (runs["xenium"], summary["xenium"]["datasets"]), "snRNA-seq": (sn, summary["datasets"])}
+    types = {k: _dominant(folder, summary, r, d) for k, (r, d) in ds.items()}
+    rows, out = [], {}
+    for p, r in (("post-IF", "Xenium"), ("post-IF", "snRNA-seq"), ("3D cytometry", "snRNA-seq"),
+                 ("3D cytometry", "Xenium")):
+        pairs, m, info = C.correspond(cat, ds[p][0]["folder"], ds[r][0]["folder"])
+        pt, n = types[p]
+        rt = types[r][0]
+        m["type"], m["cells_n"] = m["protein_cluster"].map(pt), m["protein_cluster"].map(n)
+        for k in ["match"] + [f"best_{x}" for x in C.LINKS if f"best_{x}" in m.columns]:
+            ok = (m[k].map(rt) == m["type"]).to_numpy()
+            rows.append({"protein": p, "rna": r, "link": k.replace("best_", "") if k != "match" else "combined",
+                         "clusters": len(m), "clusters_right": float(ok.mean()),
+                         "cells_right": float((ok * m["cells_n"]).sum() / m["cells_n"].sum())})
+        out[(p, r)] = (pairs, m, info)
+    tab = pd.DataFrame(rows)
+    res.tables["uns07_links"] = tab
+
+    def share(p, r, link):
+        v = tab[(tab["protein"] == p) & (tab["rna"] == r) & (tab["link"] == link)]["cells_right"]
+        return float(v.iloc[0]) if len(v) else float("nan")
+    comb = tab[tab["link"] == "combined"]
+    res.add(f"each protein cluster is matched to an RNA cluster of its planted type (≥ {lim['uns07_pairs']:.0%} of "
+            "the protein cells, in each pairing of post-Xenium IF or 3D cytometry with Xenium or snRNA-seq)",
+            bool((comb["cells_right"] >= lim["uns07_pairs"]).all()),
+            "; ".join(f"{a} → {b}: {c:.1%} ({k} clusters)" for a, b, c, k in
+                      comb[["protein", "rna", "cells_right", "clusters"]].itertuples(index=False)))
+    cells = share("post-IF", "Xenium", "cells")
+    pi = out[("post-IF", "Xenium")][2]
+    res.add(f"on the post-Xenium IF sections, the same cells alone recover the pairs (≥ {lim['uns07_bridge']:.0%} of "
+            f"the protein cells), with {pif['mislinked']:.0%} of the objects linked to a neighbouring cell",
+            cells >= lim["uns07_bridge"] and pi["linked_cells"] > 0,
+            f"{cells:.1%}; {pi['linked_cells']} objects linked over {len(pi['linked'])} sections")
+    mk, lb = share("3D cytometry", "snRNA-seq", "markers"), share("3D cytometry", "snRNA-seq", "labels")
+    mk2 = share("post-IF", "snRNA-seq", "markers")
+    res.add(f"different cells: the shared markers alone (by HGNC target) recover the pairs (≥ {lim['uns07_markers']:.0%}"
+            f"), and so do the labels alone (≥ {lim['uns07_labels']:.0%})",
+            min(mk, mk2) >= lim["uns07_markers"] and lb >= lim["uns07_labels"],
+            f"markers: 3D cytometry → snRNA-seq {mk:.1%} ({len(out[('3D cytometry', 'snRNA-seq')][2]['targets'])} "
+            f"targets), post-IF → snRNA-seq {mk2:.1%}; labels: 3D cytometry → snRNA-seq {lb:.1%}")
+    # the bridge is the cells, not chance: the same objects linked to random cells of their section
+    pairs, m, info = out[("post-IF", "Xenium")]
+    pc, rc, _ = C._linked_cells(cat, "r1", pd.read_parquet(Path(pr["folder"]) / "cells.parquet"),
+                                pd.read_parquet(Path(runs["xenium"]["folder"]) / "cells.parquet"))
+    rng = np.random.default_rng(0)
+    S, _ = C.cell_link(pc, rng.permutation(rc))
+    real, null = float(pairs.groupby("protein_cluster")["cells"].max().min()), float(S.max(axis=1).max())
+    res.add(f"with the links shuffled, no pair stands out (best same-cell score ≤ {lim['uns07_null']}); with the real "
+            "links, every protein cluster's best is above it",
+            null <= lim["uns07_null"] < real,
+            f"shuffled: best {null:.3f}; real: the weakest cluster's best {real:.3f}")
+    f = Path(info["folder"])
+    files = all((f / n).exists() for n in ("pairs.csv", "matches.csv", "summary.json"))
+    res.add("the correspondence is written with every pair's link scores and each cluster's match, confidence and "
+            "disagreement, and names both runs",
+            files and info["protein_run"] == pr["run_id"] and info["rna_run"] == runs["xenium"]["run_id"]
+            and {"confidence", "disagree"} <= set(m.columns),
+            f"{f.name}: {len(pairs)} pairs; {int(m['disagree'].sum())} cluster(s) whose links disagree")
+    res.notes.append("Each S5 type's first RNA marker gene carries the symbol its imaging identity marker targets; the "
+                     "programmes' named genes are shared too. Real panels share more targets.")
+    res.metrics.update({"links": rows, "linked_cells": pi["linked_cells"], "null": null, "real": real})
+    return res
+
+
+CHECKS = {"uns07_correspondence": uns07_correspondence, "uns15_transfer": uns15_transfer, "uns08_domains": uns08_domains, "uns11_views": uns11_views, "uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
           "uns04_flags": uns04_flags, "uns05_trajectories": uns05_trajectories}

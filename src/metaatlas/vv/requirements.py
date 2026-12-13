@@ -78,6 +78,11 @@ LIMITS = {
     "uns08_gradient": 0.80,      # cortex → injury gradient against the spots' planted mean PT pseudotime
     "uns08_pseudotime": 0.80,    # a spot's mean PT pseudotime from its state fractions, against the planted
     "uns08_lineage": 0.80,       # the failed lineage's share of PT over neighbourhoods, against the planted
+    "uns07_pairs": 0.95,         # protein cells whose cluster is matched to an RNA cluster of its type
+    "uns07_bridge": 0.95,        # … by the same cells alone (post-Xenium IF)
+    "uns07_markers": 0.85,       # … by shared markers alone (different cells)
+    "uns07_labels": 0.95,        # … by labels alone
+    "uns07_null": 0.3,           # best same-cell score with the links shuffled
     "uns15_accuracy": 0.95,      # Xenium cells labelled by transfer: share right
     "uns15_family": 0.90,        # … within each panel family
     "uns15_assigned": 0.90,      # … share labelled (not low confidence or novel)
@@ -1142,6 +1147,20 @@ REQUIREMENTS += [
        "each spot's mean PT pseudotime from its state fractions follows the planted one (r ≥ 0.8)",
        "the failed lineage's share of PT over neighbourhoods follows the planted share (r ≥ 0.8)"),
       "validation", "A", "E4", ("G4", "G5"), "uns08_domains", needs=("leidenalg",)),
+    R("VV-UNS-07", "Unsupervised", "RNA and protein clusters are matched",
+      "Each imaging (protein) cluster shall be matched to an RNA cluster from shared markers (by HGNC target), "
+      "the cells' labels (through the hierarchy) and, on post-Xenium IF sections, the same cells, with a "
+      "confidence and a flag where the links disagree (E4.9).",
+      "unsupervised.correspondence (marker_link, label_link, cell_link, combine, correspond); the S5 tier's "
+      "post-Xenium IF sections (vv.synth.trajectories)",
+      "Test: S5's post-Xenium IF sections and 3D cytometry, each against the Xenium and snRNA-seq runs; the "
+      "post-IF objects link to their Xenium cells, 5 % to a neighbouring cell; then the links shuffled.",
+      ("every pairing: ≥ 95 % of the protein cells in a cluster matched to its planted type",
+       "post-Xenium IF: the same cells alone ≥ 95 %",
+       "different cells: shared markers alone ≥ 85 %, labels alone ≥ 95 %",
+       "links shuffled: best same-cell score ≤ 0.3, below every real cluster's best",
+       "pairs, matches (confidence, disagreement) and the runs written"),
+      "validation", "A", "E4", ("G4", "G5"), "uns07_correspondence", needs=("leidenalg", "harmonypy")),
     R("VV-UNS-15", "Unsupervised", "An atlas RNA reference labels Xenium cells by transfer",
       "snRNA-seq and Xenium shall be analysed in one embedding on their shared genes, with technology and panel "
       "family as batch; Xenium cells shall get the reference's labels by transfer, with a calibrated confidence, "
