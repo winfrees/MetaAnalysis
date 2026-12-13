@@ -1,0 +1,15 @@
+metaatlas_analysis_version: 1
+name: visium-domains
+release: r1
+select: {cohorts: [REF, AKI, CKD], modality: [visium]}
+features: {hvg: 500}
+reduce: {pcs: 20, scale: false}     # keep the log scale for spots
+integrate: {method: none}
+cluster: {resolution: [0.3], stability: {seeds: 0, repeats: 0}}
+domains:
+  n: 4               # domains
+  smoothing: 3.0     # the neighbour prior's strength; 0 turns it off
+  dims: 10
+  radius_um: 150     # Visium: the six nearest spots
+  depth: regress
+seed: 0

@@ -1,0 +1,17 @@
+metaatlas_experiment_version: 1
+name: aki-vs-ref
+description: Immune cells in AKI and CKD against the reference cohort
+release: r1
+source: {objects: ingested}
+select:
+  cohorts: [REF, AKI, CKD]
+  modality: [3d-cytometry, multiplex-if]
+  qc: [passed]
+design:
+  unit: donor
+  outcomes:
+    - composition: {}
+    - feature: {name: "objects: CD68 mean", types: [Macrophage]}
+  contrasts: [[AKI, REF], [CKD, REF]]
+  batch: [site]
+  models: {composition: [propeller, dirichlet-multinomial]}

@@ -1,0 +1,77 @@
+nodes:
+- name: Cell
+  cl: CL:0000000
+- name: Epithelial
+  cl: CL:0000066
+  parent: Cell
+- name: PT
+  cl: CL:0002306
+  parent: Epithelial
+- name: Podocyte
+  cl: CL:0000653
+  parent: Epithelial
+- name: Endothelial
+  cl: CL:0000115
+  parent: Cell
+- name: Immune
+  cl: CL:0000738
+  parent: Cell
+- name: Macrophage
+  cl: CL:0000235
+  parent: Immune
+- name: T cell
+  cl: CL:0000084
+  parent: Immune
+- name: Fibroblast
+  cl: CL:0000057
+  parent: Cell
+mappings:
+- source: ibif-napari phenotype
+  label: PT
+  to: PT
+- source: ibif-napari phenotype
+  label: Podocyte
+  to: Podocyte
+- source: ibif-napari phenotype
+  label: Endothelial
+  to: Endothelial
+- source: ibif-napari phenotype
+  label: Macrophage
+  to: Macrophage
+- source: ibif-napari phenotype
+  label: T cell
+  to: T cell
+- source: ibif-napari phenotype
+  label: Fibroblast
+  to: Fibroblast
+- source: anndata:cell_type
+  label: PT-S1
+  to: PT
+- source: anndata:cell_type
+  label: PT-S3
+  to: PT
+- source: anndata:cell_type
+  label: EC-GC
+  to: Endothelial
+- source: anndata:cell_type
+  label: EC-PTC
+  to: Endothelial
+- source: anndata:cell_type
+  label: POD
+  to: Podocyte
+- source: anndata:cell_type
+  label: MAC
+  to: Macrophage
+- source: anndata:cell_type
+  label: T
+  to: T cell
+- source: anndata:cell_type
+  label: FIB
+  to: Fibroblast
+- source: anndata:cell_type
+  label: Immune
+  to: Immune
+- source: anndata:cell_type
+  label: Doublet
+  to: null
+  reason: technical artefact (two nuclei)
