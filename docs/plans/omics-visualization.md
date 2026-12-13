@@ -14,9 +14,101 @@ statistics guard-rails of the atlas:
 - cells are shown, but groups are compared per donor;
 - spots are mixtures, so cell types come from deconvolution, stated as such.
 
-**Status:** a plan, with the requester's first answer recorded (deconvolution, 2026-11-29).
-It is proposed as extension **E2**, after M7, and shares the expression store with E1
-(Xenium).
+**Status:** in progress (extension **E2**, after M7). It shares the expression store with E1
+(Xenium). The requester's answers are recorded in §0 (2026-11-29).
+
+**Step 1 is built** (2026-12-07): the single-cell views. It covers:
+- E2.1: embeddings from the files' `obsm` in the expression store, and the embedding view,
+  binned above 50,000 cells, with drill-down to a bin's cells;
+- E2.2: gene search, dot plot, heat map (per type, or per donor within a type), and the
+  donor-aware violin with its pseudobulk test;
+- E2.3: single-cell QC histograms with median ± 3 MAD bounds;
+- a new Genes section, Embedding and QC tabs in Datasets, and tier S3 with a planted UMAP,
+  PCA and doublet score;
+- VV-VIZ-01, 02, 06 and 07.
+
+The violin is drawn as a box with donor dots, because the plot subset has no density
+transform; a web client can draw true violins from the same data. The curator-set QC
+thresholds of E2.3 are replaced for now by median ± 3 MAD; thresholds stored in the catalogue
+come later.
+
+**The Visium step is built** (2026-12-10). It covers:
+- E2.4: a Space Ranger adapter (`io.visium`: both position layouts, the `.h5` or MEX matrix,
+  clusters as tissue domains), spots in µm with their geometry kept with the object table;
+  the spot map (`/datasets/{id}/spots`) with spots at their true 55 µm over the H&E; and an
+  image endpoint (`/datasets/{id}/image`) that returns a crop in µm, downsampled to a
+  requested size (a tile);
+- E2.7: tier S3b, with Space Ranger outputs over the synthetic donors, a synthetic H&E with
+  every nucleus drawn, counts summed from each spot's cells, a planted HAVCR1 effect, and
+  perfect and noisy deconvolution tables ready for E2.5;
+- E2.8: Open in IBIF napari for Visium, with the hires H&E scaled to µm and the spots as a
+  Points layer 55 µm across;
+- VV-VIZ-03.
+
+See [`../visium.md`](../visium.md).
+
+**Deconvolution import is built** (2026-12-10), the first half of E2.5:
+- results stored per dataset as `method@reference`, checked at import, proportions or
+  abundances;
+- mapping onto the hierarchy, with unmapped columns listed and left out;
+- spot modalities in integrations (`deconvolution:`), so Visium joins the donor table and
+  concordance;
+- spot maps coloured by a deconvolved proportion or dominant type;
+- VV-VIZ-04 and 05.
+
+Pies per spot are left for the web client, because Vega-Lite's arc mark has no data-unit
+size; the dominant type is drawn instead.
+
+**References and deconvolution pipelines are built** (2026-12-10): E2.10 and the second half of E2.5.
+- `metaatlas reference build`: references from the catalogue's single-cell datasets.
+  - Types are taken at a hierarchy depth.
+  - Unresolved cells are counted.
+  - Weak types are coarsened by `min_cells` and `min_donors`, with the merges reported.
+  - Signatures are per-dataset scaled.
+  - The cells are written as MEX and as h5ad.
+  - Versions are immutable and content-addressed.
+- The `deconvolution` pipeline adapter.
+  - It runs on each Visium dataset through the engine, with the method, settings, reference
+    and data checksums in the cache key.
+  - Results are stored with their provenance.
+  - Methods: `nnls` built in; RCTD, cell2location and ENIGMA through shipped wrappers, with
+    environment files and a `dry_run` setting.
+- VV-VIZ-08 and 09.
+- How-to: [`../deconvolution.md`](../deconvolution.md).
+
+Two departures from the table in §4:
+- **The reference builder is a command, not an engine step.** It reads many datasets at once
+  and writes one artefact, while engine steps run per dataset. It is versioned and
+  content-hashed all the same, and the deconvolution step names its version.
+- **Deconvolution is an adapter of its own**, `deconvolution`, rather than a bare
+  `external-command`. The adapter prepares the spots and the reference, and stores the result;
+  the methods still run as external commands.
+
+The wrappers have been dry-run, but not yet run against installed RCTD, cell2location and
+ENIGMA packages (see the status note in deconvolution.md).
+
+**Spatial statistics are built** (2026-12-11): E2.6, `stats.spot_spatial`.
+- Moran's I per gene over spots, with the randomisation variance.
+- Neighbourhood enrichment between deconvolved types, from proportions (a soft version of M5's
+  cell statistic, identical to it for one-type spots), against a spot-permutation null.
+- Both as experiment outcomes (`spatial` with `source: spots`, and `autocorrelation`), a
+  Datasets tab, and the endpoint `GET /datasets/{dataset}/spatial-stats`.
+- VV-VIZ-11. How-to: [`../visium.md`](../visium.md#spatial-statistics-e26).
+
+E3's Visium parts are built too (see the E3 plan).
+
+**VV-VIZ-10 is built** (2026-12-12): tier S3b can write matched snRNA-seq sets with a planted
+per-type nuclear share of RNA (`visium.NUCLEAR`). `deconvolution.reference_agreement` compares
+two references' results per type. On sections, the snRNA-seq bias is as expected from the
+shares, the scRNA-seq reference removes it, and the comparison recovers the shares within 10%;
+see [`../deconvolution.md`](../deconvolution.md#verification).
+
+**The region summary view is built** (2026-12-12; VV-VIZ-12). A gene or a deconvolved
+proportion is shown per UBERON region and donor (`views.region_summary`, `POST /region-summary`,
+Genes → By region); see [`../visium.md`](../visium.md#region-summary).
+
+**E2 is complete** apart from what needs real data or installed methods: running the RCTD,
+cell2location and ENIGMA wrappers against their packages.
 
 ## 0. Answer that shapes this plan (2026-11-29)
 

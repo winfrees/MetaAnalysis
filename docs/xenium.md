@@ -11,6 +11,12 @@ Step 2 adds the pseudobulk model and expression outcomes in experiments (E1.6; s
 "Comparing groups" below). Release diffs, post-Xenium stains, integration and the GUI come in
 later steps.
 
+**Post-Xenium IF (provisional, E4.9).** An IF stain of the section after the Xenium run is a
+`multiplex-if` dataset on the same region: IBIF napari's measurement table plus a column
+`xenium cell` with the Xenium `cell_id` of each object. It links protein clusters to RNA clusters
+cell by cell (see [unsupervised.md](unsupervised.md), "RNA–protein cluster correspondence").
+The registration record and the per-cell RNA–protein comparison of E1.12 are still to come.
+
 **Provisional formats (E1.0).** The bundle file and column names follow 10x's description of
 the standard Xenium Onboard Analysis (XOA) output, which is what the atlas distributes. They
 will be checked against real atlas bundles, release by release (v6 to v22.1), in task E1.0.

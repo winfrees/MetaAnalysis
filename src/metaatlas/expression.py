@@ -10,6 +10,7 @@ writes them here, one folder per dataset:
     <store>/expression/<dataset>/features.parquet   id, name (symbol), type ("Gene Expression", controls …)
     <store>/expression/<dataset>/cells.parquet      the object table's row order (cell ids)
     <store>/expression/<dataset>/meta.json          shape, totals, the bundle's metadata
+    <store>/expression/<dataset>/embedding_<name>.npy   an embedding from the file (UMAP, PCA …), cells × dims (E2.1)
 
 **A gene that a dataset does not measure is missing (NA), never 0** (E1.13). `genes()` gives
 NaN columns for such genes, and `pseudobulk()` leaves those sums missing and counts only the
@@ -74,9 +75,9 @@ class ExpressionStore:
 
     # ---- writing ---------------------------------------------------------------------------
 
-    def write(self, dataset, matrix, features: pd.DataFrame, cell_ids, meta=None):
-        """Write one dataset's counts (cells × features, rows in the object table's order),
-        atomically (a temporary folder moved into place)."""
+    def write(self, dataset, matrix, features: pd.DataFrame, cell_ids, meta=None, embeddings=None):
+        """Write one dataset's counts (cells × features, rows in the object table's order) and
+        any embeddings (name -> cells × dims), atomically (a temporary folder moved into place)."""
         import scipy.sparse as sp
         zarr = _zarr()
         m = sp.csc_matrix(matrix)
@@ -93,11 +94,19 @@ class ExpressionStore:
         feats = features.reset_index(drop=True)[["id", "name", "type"]].astype(str)
         feats.to_parquet(tmp / "features.parquet", index=False)
         pd.DataFrame({"cell_id": [str(c) for c in cell_ids]}).to_parquet(tmp / "cells.parquet", index=False)
+        names = []
+        for name, arr in (embeddings or {}).items():
+            arr = np.asarray(arr, np.float32)
+            if arr.shape[0] != len(cell_ids):
+                raise ValueError(f"{dataset}: embedding {name!r} has {arr.shape[0]} rows for {len(cell_ids)} cells")
+            safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in str(name))
+            np.save(tmp / f"embedding_{safe}.npy", arr)
+            names.append(safe)
         is_gene = feats["type"].to_numpy() == GENE_TYPE
         col_sums = np.asarray(m.sum(0)).ravel()
         info = {"dataset": dataset, "shape": [int(m.shape[0]), int(m.shape[1])], "nnz": int(m.nnz),
                 "genes": int(is_gene.sum()), "gene_total": float(col_sums[is_gene].sum()),
-                "total": float(col_sums.sum()), "meta": meta or {}}
+                "total": float(col_sums.sum()), "meta": meta or {}, "embeddings": sorted(names)}
         (tmp / "meta.json").write_text(json.dumps(info, indent=1, default=str) + "\n", encoding="utf-8")
         target = self.folder(dataset)
         if target.exists():
@@ -154,6 +163,21 @@ class ExpressionStore:
                 col[g["indices"][a:b]] = g["data"][a:b]
             out[gene] = col
         return pd.DataFrame(out)
+
+    def embeddings(self, dataset) -> list[str]:
+        return list(self.meta(dataset).get("embeddings", []))
+
+    def embedding(self, dataset, name) -> np.ndarray:
+        """cells × dims, in the object table's order."""
+        if name not in self.embeddings(dataset):
+            raise KeyError(f"{dataset} has no embedding {name!r} (it has: {', '.join(self.embeddings(dataset)) or 'none'})")
+        return np.load(self.folder(dataset) / f"embedding_{name}.npy")
+
+    def library_sizes(self, dataset) -> np.ndarray:
+        """Per cell, the total counts over its genes (for normalised values: log1p CP10k)."""
+        m = self.matrix(dataset).tocsr()
+        is_gene = self.features(dataset)["type"].to_numpy() == GENE_TYPE
+        return np.asarray(m[:, np.flatnonzero(is_gene)].sum(1)).ravel()
 
     def measured(self, dataset) -> set[str]:
         f = self.features(dataset)

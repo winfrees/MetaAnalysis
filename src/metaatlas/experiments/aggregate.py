@@ -10,9 +10,12 @@ The same summaries per dataset are kept too, for models with datasets nested in 
 """
 from __future__ import annotations
 
+from pathlib import Path
+
+import numpy as np
 import pandas as pd
 
-from .spec import Composition, Expression, Feature, Spatial
+from .spec import Composition, Expression, Feature, Niche, Spatial
 
 UNASSIGNED = "(unassigned)"
 
@@ -47,8 +50,77 @@ def composition(objects_store, units: pd.DataFrame, comp: Composition, level="un
     return out
 
 
+def niche_run(objects_store, src) -> tuple[Path, pd.DataFrame]:
+    """The integration run a `NicheSource` names (default: its latest with niches) and its
+    niche_windows.csv."""
+    root = Path(objects_store.root).parent / "integrations" / src.integration
+    if src.run:
+        folder = root / src.run
+    else:
+        runs = sorted(p for p in root.glob("*") if (p / "niche_windows.csv").exists()) if root.exists() else []
+        if not runs:
+            raise ValueError(f"integration {src.integration!r} has no run with niches")
+        folder = runs[-1]
+    if not (folder / "niche_windows.csv").exists():
+        raise ValueError(f"integration {src.integration!r}: run {folder.name} has no niches")
+    return folder, pd.read_csv(folder / "niche_windows.csv", dtype={"barcode": str})
+
+
+def niche_labels(frame: pd.DataFrame, windows: pd.DataFrame, dataset, modality=None) -> np.ndarray:
+    """Each object's niche (None where it has none): a spot's own (by barcode), else the niche
+    of the nearest window centre within 1.5 × the windows' spacing."""
+    from scipy.spatial import cKDTree
+    w = windows[windows["dataset"] == dataset]
+    mods = w["modality"].astype(str)
+    w = w[mods == modality] if modality else w[~mods.str.endswith(":corrected")]
+    out = np.full(len(frame), None, dtype=object)
+    if w.empty:
+        return out
+    if "spots: barcode" in frame.columns and "barcode" in w.columns and w["barcode"].notna().any():
+        m = dict(zip(w["barcode"].astype(str), w["niche"], strict=False))
+        return frame["spots: barcode"].astype(str).map(m).astype(object).where(lambda x: x.notna(), None).to_numpy()
+    c = w[["x", "y"]].to_numpy(float)
+    xy = frame[["centroid_x_um", "centroid_y_um"]].to_numpy(float)
+    if len(c) > 1:
+        sp, _ = cKDTree(c).query(c, k=2)
+        reach = 1.5 * float(np.median(sp[:, 1]))
+    else:
+        reach = np.inf
+    d, i = cKDTree(c).query(xy)
+    lab = w["niche"].to_numpy(object)[i]
+    lab[d > reach] = None
+    return lab
+
+
+def _feature_by_niche(objects_store, units, feat, level):
+    _, win = niche_run(objects_store, feat.niches)
+    rows = []
+    for ds, unit in sorted(zip(units["dataset_id"], units["unit"], strict=True)):
+        frame = objects_store.read(ds)
+        if feat.name not in frame.columns:
+            continue
+        lab = niche_labels(frame, win, ds, feat.niches.modality)
+        rows.append(pd.DataFrame({"unit": unit if level == "unit" else ds, "dataset_id": ds, "cell_type": lab,
+                                  "x": pd.to_numeric(frame[feat.name], errors="coerce").to_numpy(float)}))
+    cols = ["unit", "cell_type", "n_cells", "mean", "median", "sd", "n_datasets"]
+    if not rows:
+        raise ValueError(f"no object table has a column {feat.name!r}")
+    t = pd.concat(rows, ignore_index=True).dropna(subset=["cell_type", "x"])
+    g = t.groupby(["unit", "cell_type"])
+    out = pd.DataFrame({"n_cells": g["x"].count(), "mean": g["x"].mean(), "median": g["x"].median(),
+                        "sd": g["x"].std(), "n_datasets": g["dataset_id"].nunique()}).reset_index()
+    if feat.types:
+        out = out[out["cell_type"].isin(feat.types)]
+    out = out[cols]
+    out.insert(0, "feature", feat.name)
+    return out.reset_index(drop=True)
+
+
 def feature(objects_store, units: pd.DataFrame, feat: Feature, level="unit") -> pd.DataFrame:
-    """unit, [cell_type], n_cells, mean, median, sd, n_datasets."""
+    """unit, [cell_type], n_cells, mean, median, sd, n_datasets. With `by: niche`, cell_type is
+    the object's niche (E3.7, niche protein profiles)."""
+    if feat.by == "niche":
+        return _feature_by_niche(objects_store, units, feat, level)
     con = _connect(objects_store, units)
     cols = {r[0] for r in con.sql("DESCRIBE objects").fetchall()}
     if feat.name not in cols:
@@ -75,11 +147,27 @@ def spatial(objects_store, units: pd.DataFrame, sp: Spatial, seed=0) -> tuple[pd
     datasets weighted by their number of `from` cells. Returns (unit table, dataset table)."""
     from ..stats.spatial import dataset_table
     rows = []
+    if sp.source == "spots":
+        from pathlib import Path
+
+        from ..deconvolution import DeconvolutionStore
+        from ..stats.spot_spatial import dataset_enrichment
+        dst = DeconvolutionStore(Path(objects_store.root).parent / "deconvolution")
     for i, (ds, unit) in enumerate(sorted(zip(units["dataset_id"], units["unit"], strict=True))):
-        frame = objects_store.read(ds)
-        r = dataset_table(frame, sp.from_, sp.to, sp.radius_um, sp.permutations, seed + i, sp.level)
+        if sp.source == "spots":
+            if dst.meta(ds, sp.result) is None:      # not a Visium dataset, or not deconvolved this way
+                continue
+            e = dataset_enrichment(dst, objects_store, ds, sp.result, sp.radius_um, sp.permutations, seed + i,
+                                   types=[sp.from_, sp.to])
+            e = e[(e["from"] == sp.from_) & (e["to"] == sp.to)].iloc[0]
+            r = {"n_from": float(e["mass_from"]), "n_to": np.nan, "observed": e["observed"],
+                 "expected": e["expected"], "z": e["z"]}
+        else:
+            frame = objects_store.read(ds)
+            r = dataset_table(frame, sp.from_, sp.to, sp.radius_um, sp.permutations, seed + i, sp.level)
         rows.append({"unit": ds, "parent_unit": unit, "from": sp.from_, "to": sp.to, "radius_um": sp.radius_um, **r})
-    d = pd.DataFrame(rows)
+    d = pd.DataFrame(rows, columns=["unit", "parent_unit", "from", "to", "radius_um", "n_from", "n_to", "observed",
+                                    "expected", "z"])
     ok = d.dropna(subset=["z"])
     u = (ok.assign(w=ok["n_from"], wz=ok["z"] * ok["n_from"]).groupby("parent_unit")
          .agg(z=("wz", "sum"), w=("w", "sum"), n_datasets=("unit", "count")).reset_index())
@@ -88,6 +176,33 @@ def spatial(objects_store, units: pd.DataFrame, sp: Spatial, seed=0) -> tuple[pd
     u.insert(1, "from", sp.from_)
     u.insert(2, "to", sp.to)
     return u, d
+
+
+def autocorrelation(objects_store, units: pd.DataFrame, ac) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Moran's I of genes per Visium dataset (stats.spot_spatial), and per unit the mean over
+    its datasets weighted by their spots. Datasets without counts or spot positions are left
+    out. Returns (unit table: unit, gene, I, n_spots, n_datasets; dataset table)."""
+    from pathlib import Path
+
+    from ..expression import ExpressionStore
+    from ..stats.spot_spatial import dataset_moran
+    es = ExpressionStore(Path(objects_store.root).parent / "expression")
+    parts = []
+    for ds, unit in sorted(zip(units["dataset_id"], units["unit"], strict=True)):
+        if not es.has(ds):
+            continue
+        o = objects_store.read(ds)
+        if "spots: barcode" not in o.columns:
+            continue
+        m = dataset_moran(es, objects_store, ds, ac.genes, ac.radius_um)
+        parts.append(m.assign(dataset=ds, unit=unit, radius_um=ac.radius_um))
+    cols = ["dataset", "unit", "gene", "I", "expected", "sd", "z", "p", "n", "radius_um"]
+    d = pd.concat(parts, ignore_index=True)[cols] if parts else pd.DataFrame(columns=cols)
+    ok = d.dropna(subset=["I"])
+    u = (ok.assign(wI=ok["I"] * ok["n"]).groupby(["unit", "gene"])
+         .agg(wI=("wI", "sum"), n_spots=("n", "sum"), n_datasets=("dataset", "count")).reset_index())
+    u["I"] = u["wI"] / u["n_spots"]
+    return u[["unit", "gene", "I", "n_spots", "n_datasets"]], d
 
 
 def expression(objects_store, units: pd.DataFrame, ex: Expression) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
@@ -108,11 +223,15 @@ def expression(objects_store, units: pd.DataFrame, ex: Expression) -> tuple[pd.D
         notes.append(f"{len(without)} dataset(s) have no counts in the expression store and are not used: "
                      + ", ".join(without[:10]) + (" …" if len(without) > 10 else ""))
     unit_of = dict(zip(units["dataset_id"], units["unit"], strict=True))
+    win = niche_run(objects_store, ex.niches)[1] if ex.by == "niche" else None
     for ds in with_counts:
         frame = objects_store.read(ds)
-        if ex.by not in frame.columns:
+        if win is not None:            # E3.7: niche pseudobulk, each spot (or cell) under its niche
+            lab = pd.Series(niche_labels(frame, win, ds, ex.niches.modality), dtype=object)
+        elif ex.by not in frame.columns:
             raise ValueError(f"{ds}: the object table has no column {ex.by!r}")
-        lab = frame[ex.by]
+        else:
+            lab = frame[ex.by]
         keep = lab.notna().to_numpy()
         cells.append(pd.DataFrame({"dataset_id": ds, "row": range(len(frame)), "unit": unit_of[ds],
                                    "cell_type": lab.astype(object).to_numpy()})[keep])
@@ -124,8 +243,10 @@ def expression(objects_store, units: pd.DataFrame, ex: Expression) -> tuple[pd.D
         cells = cells[cells["cell_type"].isin(ex.types)]
     pb = es.pseudobulk(cells)
     # genes measured by only some of a unit's datasets: missing for that unit
-    n_ds = cells.groupby("unit")["dataset_id"].nunique()
-    partial = pb["datasets"] < pb["unit"].map(n_ds)
+    # (against the datasets with cells of that type: a type, or niche, absent from a section is no gap)
+    n_ds = cells.astype({"unit": str, "cell_type": str}).groupby(["unit", "cell_type"])["dataset_id"].nunique()
+    key = pd.MultiIndex.from_arrays([pb["unit"].astype(str), pb["cell_type"].astype(str)])
+    partial = pb["datasets"].to_numpy() < n_ds.reindex(key).to_numpy()
     if partial.any():
         pb.loc[partial, ["counts", "library_size"]] = float("nan")
         notes.append(f"{int(partial.sum())} unit × type × gene value(s) set missing: not all of the unit's "
@@ -135,3 +256,236 @@ def expression(objects_store, units: pd.DataFrame, ex: Expression) -> tuple[pd.D
     cov = pd.DataFrame([{"gene": g, "dataset": d, "unit": unit_of[d], "measured": g in measured[d]}
                         for g in genes for d in with_counts], columns=["gene", "dataset", "unit", "measured"])
     return pb[cols].reset_index(drop=True), cov, notes
+
+
+def niche(objects_store, units: pd.DataFrame, nc: Niche, registry, level="unit") -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Niche counts per unit (E3.7): unit, cell_type (the niche), count (windows), total,
+    proportion, definition; and the windows (dataset, unit, window, niche, confidence)."""
+    from ..integrate import niches as N
+    from ..integrate.neighbourhoods import WindowSpec
+    d = registry.get(nc.definition)
+    spec = WindowSpec(**nc.window)
+    parts = []
+    for ds, unit in sorted(zip(units["dataset_id"], units["unit"], strict=True)):
+        w = N.dataset_windows(objects_store.read(ds), spec, column=nc.level)
+        if w.empty:
+            continue
+        a = N.assign(d, w, None, rule=nc.rule)
+        parts.append(a.assign(dataset=ds, unit=unit if level == "unit" else ds))
+    cols = ["dataset", "unit", "window", "cells", "niche", "confidence", "definition"]
+    aw = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=cols)
+    ab = N.abundance(aw.assign(modality=""), d, by=["unit"])
+    names = list(nc.niches) if nc.niches else list(d.names)
+    ab = ab[ab["niche"].isin(names)].copy()
+    ab["total"] = ab.groupby("unit")["windows"].transform("sum")
+    ab["proportion"] = ab["windows"] / ab["total"].where(ab["total"] > 0)
+    out = ab.rename(columns={"niche": "cell_type", "windows": "count"})[
+        ["unit", "cell_type", "count", "total", "proportion", "definition"]]
+    return out.reset_index(drop=True), aw[cols]
+
+
+def analysis_run(objects_store, analysis: str, run: str | None = None):
+    """The folder of an unsupervised analysis run (E4) in the store beside the object store:
+    `run`, or the latest run of `analysis` (name, or name@version: its latest run of that version)."""
+    import json
+    root = Path(objects_store.root).parent / "analyses"
+    name, _, version = analysis.partition("@")
+    runs = root / name / "runs"
+    if run:
+        f = runs / run
+        if not (f / "run.json").exists():
+            raise ValueError(f"no run {run!r} of analysis {name!r}")
+        return f
+    cands = []
+    for rj in sorted(runs.glob("*/run.json")) if runs.exists() else []:
+        r = json.loads(rj.read_text(encoding="utf-8"))
+        if not version or int(version) == r["version"]:
+            cands.append((r["finished"], rj.parent.name, rj.parent))
+    if not cands:
+        raise ValueError(f"analysis {analysis!r} has no run (metaatlas analyses run)")
+    return max(cands)[2]
+
+
+def clusters(objects_store, units: pd.DataFrame, cl) -> tuple[pd.DataFrame, list[str]]:
+    """Cluster counts per unit (E4.11), in the composition table's shape (unit, cell_type, count,
+    total, proportion) with the analysis run named; and notes."""
+    import json
+    f = analysis_run(objects_store, cl.analysis, cl.run)
+    if getattr(cl, "of", "clusters") == "domains":
+        return _domains(f, units, cl)
+    q = json.loads((f / "quality.json").read_text(encoding="utf-8"))
+    res = q["chosen"] if cl.resolution is None else cl.resolution
+    cells = pd.read_parquet(f / "cells.parquet")
+    col = f"cluster@{res:g}"
+    if col not in cells.columns:
+        raise ValueError(f"run {f.name} has no clustering at resolution {res:g}")
+    unit_of = dict(zip(units["dataset_id"], units["unit"], strict=True))
+    notes = []
+    missing = sorted(set(unit_of) - set(cells["dataset"]))
+    if missing:
+        notes.append(f"{len(missing)} dataset(s) are not in analysis run {f.name}: " + ", ".join(missing[:10]))
+    c = cells[cells["dataset"].isin(unit_of)].assign(unit=lambda d: d["dataset"].map(unit_of))
+    names = sorted(set(cells[col].tolist())) if cl.clusters is None else list(cl.clusters)
+    tab = (c[c[col].isin(names)].groupby(["unit", col]).size().unstack(fill_value=0)
+           .reindex(columns=names, fill_value=0))
+    out = tab.stack().rename("count").reset_index().rename(columns={col: "cluster"})
+    out["cell_type"] = "cluster " + out["cluster"].astype(str)
+    out["total"] = out.groupby("unit")["count"].transform("sum")
+    out["proportion"] = out["count"] / out["total"].where(out["total"] > 0)
+    out["analysis_run"] = f"{f.parent.parent.name}/{f.name}"
+    out["resolution"] = res
+    return out[["unit", "cell_type", "count", "total", "proportion", "analysis_run", "resolution"]], notes
+
+
+def _domains(f, units, cl) -> tuple[pd.DataFrame, list[str]]:
+    """Expected spots per unit and domain (E4.7): the sums of the spots' domain probabilities."""
+    path = f / "domains.parquet"
+    if not path.exists():
+        raise ValueError(f"run {f.name} has no spatial domains (the analysis needs a `domains:` block)")
+    t = pd.read_parquet(path)
+    unit_of = dict(zip(units["dataset_id"], units["unit"], strict=True))
+    notes = []
+    missing = sorted(set(unit_of) - set(t["dataset"]))
+    if missing:
+        notes.append(f"{len(missing)} dataset(s) are not in analysis run {f.name}: " + ", ".join(missing[:10]))
+    t = t[t["dataset"].isin(unit_of)].assign(unit=lambda d: d["dataset"].map(unit_of))
+    ks = sorted(int(c[2:]) for c in t.columns if c.startswith("p_") and c[2:].isdigit())
+    names = ks if cl.clusters is None else [k for k in cl.clusters if k in ks]
+    tab = t.groupby("unit")[[f"p_{k}" for k in names]].sum()
+    tab.columns = names
+    out = tab.stack().rename("count").reset_index().rename(columns={"level_1": "cluster"})
+    out.columns = ["unit", "cluster", "count"]
+    out["cell_type"] = "domain " + out["cluster"].astype(str)
+    out["total"] = out.groupby("unit")["count"].transform("sum")
+    out["proportion"] = out["count"] / out["total"].where(out["total"] > 0)
+    out["analysis_run"] = f"{f.parent.parent.name}/{f.name}"
+    out["resolution"] = np.nan
+    notes.append("domain counts are expected spots (sums of probabilities), not whole numbers")
+    return out[["unit", "cell_type", "count", "total", "proportion", "analysis_run", "resolution"]], notes
+
+
+def progression(objects_store, units: pd.DataFrame, pg) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+    """Per unit (E4.11): `mean pseudotime` of its cells in the trajectory, and for Slingshot the
+    share of its cells on each declared end's lineage among those past the trunk (the cells
+    whose main lineage ends in a declared end state). Returns (unit table: unit, measure, value,
+    cells; the cells: dataset, row, unit, pseudotime, lineage; notes)."""
+    import json
+    f = analysis_run(objects_store, pg.analysis, pg.run)
+    tp = f / f"trajectory_{pg.trajectory}.parquet"
+    if not tp.exists():
+        raise ValueError(f"run {f.name} has no trajectory {pg.trajectory!r}")
+    t = pd.read_parquet(tp)
+    info = json.loads((f / f"trajectory_{pg.trajectory}.json").read_text(encoding="utf-8"))
+    unit_of = dict(zip(units["dataset_id"], units["unit"], strict=True))
+    t = t[t["dataset"].isin(unit_of) & t["pseudotime"].notna()].assign(unit=lambda d: d["dataset"].map(unit_of))
+    notes = []
+    n = t.groupby("unit").size()
+    few = sorted(n[n < pg.min_cells].index)
+    if few:
+        notes.append(f"{len(few)} unit(s) with fewer than {pg.min_cells} cells in the trajectory are left out")
+    t = t[~t["unit"].isin(few)]
+    rows = [{"unit": u, "measure": "mean pseudotime", "value": float(g["pseudotime"].mean()), "cells": len(g)}
+            for u, g in t.groupby("unit")]
+    lin = info.get("lineage_of_end") or {}
+    if info.get("method") == "slingshot" and len(lin) > 1:
+        # past the trunk: cells whose main lineage is a declared one and which are not on every declared
+        # lineage at once (weights for each declared lineage clearly above the others)
+        decl = {e: j for e, j in lin.items() if j}
+        wcols = {e: f"weight_{j}" for e, j in decl.items() if f"weight_{j}" in t.columns}
+        if wcols:
+            W = t[list(wcols.values())].to_numpy()
+            top = W.max(1)
+            off = (W < top[:, None] - 0.5).any(1)      # one declared lineage clearly ahead of another
+            main = np.array(list(wcols))[W.argmax(1)]
+            for u, g in t.assign(_off=off, _main=main).groupby("unit"):
+                past = g[g["_off"]]
+                for e in wcols:
+                    rows.append({"unit": u, "measure": f"share {e}",
+                                 "value": float((past["_main"] == e).mean()) if len(past) else np.nan,
+                                 "cells": len(past)})
+    out = pd.DataFrame(rows, columns=["unit", "measure", "value", "cells"])
+    out["analysis_run"] = f"{f.parent.parent.name}/{f.name}"
+    cells = t[["dataset", "row", "unit", "pseudotime", "lineage"]].copy()
+    return out, cells, notes
+
+
+def along_pseudotime(objects_store, units: pd.DataFrame, ap) -> tuple[pd.DataFrame, list[str]]:
+    """Pseudobulk per unit × pseudotime bin (E4.11): unit, bin, centre (the cells' mean
+    pseudotime), gene, count, library (all counts of the bin's cells), cells, analysis_run."""
+    import json
+
+    from ..expression import GENE_TYPE, ExpressionStore
+    f = analysis_run(objects_store, ap.analysis, ap.run)
+    tp = f / f"trajectory_{ap.trajectory}.parquet"
+    if not tp.exists():
+        raise ValueError(f"run {f.name} has no trajectory {ap.trajectory!r}")
+    t = pd.read_parquet(tp)
+    info = json.loads((f / f"trajectory_{ap.trajectory}.json").read_text(encoding="utf-8"))
+    notes = []
+    if ap.lineage:
+        lin = (info.get("lineage_of_end") or {}).get(ap.lineage)
+        if lin is None:
+            raise ValueError(f"trajectory {ap.trajectory!r} has no lineage ending in {ap.lineage!r}")
+        w = f"weight_{lin}"
+        t = t[t[w] >= 0.5].assign(pseudotime=t[f"pseudotime_{lin}"] / max(t[f"pseudotime_{lin}"].max(), 1e-12))
+    unit_of = dict(zip(units["dataset_id"], units["unit"], strict=True))
+    t = t[t["dataset"].isin(unit_of) & t["pseudotime"].notna()].copy()
+    t["unit"] = t["dataset"].map(unit_of)
+    t["bin"] = np.minimum((t["pseudotime"].clip(0, 1) * ap.bins).astype(int), ap.bins - 1)
+    es = ExpressionStore(Path(objects_store.root).parent / "expression")
+    parts = []
+    for ds, cells in t.groupby("dataset"):
+        if not es.has(ds):
+            notes.append(f"{ds}: no counts in the expression store")
+            continue
+        feats = es.features(ds)
+        names = [n for n, ty in zip(feats["name"], feats["type"], strict=True) if ty == GENE_TYPE]
+        cols = [j for j, ty in enumerate(feats["type"]) if ty == GENE_TYPE]
+        want = ap.genes or names
+        have = [g for g in want if g in set(names)]
+        m = es.matrix(ds).tocsr()[:, cols]
+        lib = np.asarray(m.sum(1)).ravel()
+        pos = {g: j for j, g in enumerate(names)}
+        sub = m[:, [pos[g] for g in have]]
+        for b, g in cells.groupby("bin"):
+            rows = g["row"].to_numpy()
+            parts.append(pd.DataFrame({"unit": g["unit"].iloc[0], "dataset": ds, "bin": int(b),
+                                       "psum": float(g["pseudotime"].sum()), "gene": have,
+                                       "count": np.asarray(sub[rows].sum(0)).ravel(),
+                                       "library": float(lib[rows].sum()), "cells": len(rows)}))
+    cols = ["unit", "bin", "centre", "gene", "count", "library", "cells", "analysis_run"]
+    if not parts:
+        return pd.DataFrame(columns=cols), notes
+    d = pd.concat(parts, ignore_index=True)
+    out = d.groupby(["unit", "bin", "gene"], as_index=False).agg(
+        count=("count", "sum"), library=("library", "sum"), cells=("cells", "sum"), psum=("psum", "sum"))
+    out["centre"] = out["psum"] / out["cells"]
+    out["analysis_run"] = f"{f.parent.parent.name}/{f.name}"
+    missing = sorted(set(ap.genes) - set(out["gene"]))
+    if missing:
+        notes.append(f"genes measured in no dataset: {', '.join(missing[:10])}")
+    return out[cols], notes
+
+
+def pseudotime_slopes(table: pd.DataFrame, min_cells=10, min_bins=3) -> pd.DataFrame:
+    """Per unit and gene: the slope, over the bins' centres and weighted by cells, of the unit's
+    log CPM (count + 0.5 over library + 1) minus the mean over units in the same bin. Taking
+    out the shared curve first makes the slope a unit's departure from it, so units placed
+    differently along pseudotime do not differ for a gene whose curve is not a line. Bins with
+    fewer than `min_cells` cells are left out, and a unit with fewer than `min_bins` bins has no
+    slope. Returns unit, gene, slope, bins, cells."""
+    d = table[table["cells"] >= min_cells].copy()
+    d["y"] = np.log2((d["count"] + 0.5) / (d["library"] + 1.0) * 1e6)
+    d["y"] -= d.groupby(["gene", "bin"])["y"].transform("mean")
+    rows = []
+    for (u, g), p in d.groupby(["unit", "gene"]):
+        if len(p) < min_bins:
+            continue
+        w, x, y = p["cells"].to_numpy(float), p["centre"].to_numpy(float), p["y"].to_numpy(float)
+        xm, ym = np.average(x, weights=w), np.average(y, weights=w)
+        sxx = float((w * (x - xm) ** 2).sum())
+        if sxx <= 0:
+            continue
+        rows.append({"unit": u, "gene": g, "slope": float((w * (x - xm) * (y - ym)).sum() / sxx),
+                     "bins": len(p), "cells": int(w.sum())})
+    return pd.DataFrame(rows, columns=["unit", "gene", "slope", "bins", "cells"])

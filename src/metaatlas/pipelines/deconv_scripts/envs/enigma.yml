@@ -1,0 +1,17 @@
+# conda env create -f enigma.yml, then install ENIGMA from GitHub (docs/deconvolution.md):
+#   conda run -n metaatlas-enigma Rscript -e 'remotes::install_github("WWXKenmo/ENIGMA@<commit>", upgrade="never")'
+name: metaatlas-enigma
+channels: [conda-forge, bioconda]
+dependencies:
+  - r-base=4.3
+  - r-matrix
+  - r-jsonlite
+  - r-remotes
+  - r-mass
+  - r-nnls
+  - r-e1071
+  - r-preprocesscore
+  - bioconductor-summarizedexperiment
+  - bioconductor-singlecellexperiment
+  - bioconductor-sva
+  - bioconductor-biobase

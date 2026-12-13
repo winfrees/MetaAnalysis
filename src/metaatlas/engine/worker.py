@@ -58,7 +58,8 @@ def run_step(task: DatasetTask, step, cache: Cache, executor: str) -> dict:
         np.random.seed(task.seed)
         ctx = StepContext(task.dataset, task.channels, task.roles,
                           Path(task.image_path) if task.image_path else None, task.image_axes,
-                          {n: cache.path(k) for n, k in step.deps.items()}, tmp, task.files)
+                          {n: cache.path(k) for n, k in step.deps.items()}, tmp, task.files,
+                          store=Path(task.cache_root).parent)
         with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
             adapter.run(spec, step.index, ctx)
     except BaseException:

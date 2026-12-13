@@ -42,6 +42,9 @@ def main(out=None):
                 page._preview()
             elif s.key == "datasets":
                 page.table.selectRow(0)
+            elif s.key == "genes":
+                page.genes.setText("LRP2, NPHS1, PECAM1, CD68, CD3E, COL1A1")
+                page._dot()
             elif s.key == "pipelines":
                 page.table.selectRow(1)
             elif s.key == "designer":

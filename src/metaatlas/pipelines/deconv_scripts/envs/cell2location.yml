@@ -1,0 +1,11 @@
+# conda env create -f cell2location.yml   (a GPU makes training ~10x faster; see docs/deconvolution.md)
+name: metaatlas-cell2location
+channels: [conda-forge]
+dependencies:
+  - python=3.10
+  - pip
+  - pip:
+      - cell2location==0.1.4
+      - anndata
+      - pandas
+      - scipy

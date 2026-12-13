@@ -165,39 +165,7 @@ class Bundle:
 
     def matrix(self):
         """(cells × features CSR, features DataFrame [id, name, type], cell ids)."""
-        import scipy.sparse as sp
-        h5 = self.root / "cell_feature_matrix.h5"
-        mex = self.root / "cell_feature_matrix"
-        if h5.exists():
-            try:
-                import h5py
-            except ImportError:
-                raise AdapterError(f"{self.root.name}: reading cell_feature_matrix.h5 needs h5py "
-                                   "(pip install 'metaatlas[omics]')") from None
-            with h5py.File(h5, "r") as f:
-                g = f["matrix"]
-                shape = tuple(int(x) for x in g["shape"][()])
-                m = sp.csc_matrix((g["data"][()], g["indices"][()], g["indptr"][()]), shape=shape)
-                feats = pd.DataFrame({"id": [_as_text(x) for x in g["features"]["id"][()]],
-                                      "name": [_as_text(x) for x in g["features"]["name"][()]],
-                                      "type": [_as_text(x) for x in g["features"]["feature_type"][()]]})
-                barcodes = [_as_text(x) for x in g["barcodes"][()]]
-        elif mex.is_dir():
-            from scipy.io import mmread
-            with gzip.open(mex / "matrix.mtx.gz", "rb") as fh:
-                with warnings.catch_warnings():   # scipy ≥ 1.15: a notice about mmread's future return type
-                    warnings.simplefilter("ignore", DeprecationWarning)
-                    m = sp.csc_matrix(mmread(io.BytesIO(fh.read())))
-            feats = pd.read_csv(mex / "features.tsv.gz", sep="\t", header=None, dtype=str)
-            feats = feats.iloc[:, :3]
-            feats.columns = ["id", "name", "type"][: feats.shape[1]]
-            barcodes = pd.read_csv(mex / "barcodes.tsv.gz", sep="\t", header=None, dtype=str)[0].tolist()
-        else:
-            raise AdapterError(f"{self.root.name}: no cell_feature_matrix.h5 or cell_feature_matrix/")
-        if m.shape != (len(feats), len(barcodes)):
-            raise AdapterError(f"{self.root.name}: matrix shape {m.shape} does not match "
-                               f"{len(feats)} features × {len(barcodes)} cells")
-        return m.T.tocsr(), feats.reset_index(drop=True), barcodes
+        return read_10x_matrix(self.root / "cell_feature_matrix.h5", self.root / "cell_feature_matrix", self.root.name)
 
     def clusters(self, which: str) -> pd.Series | None:
         """cell_id -> label for an annotation: graphclust, kmeans_<k>, or a CSV path."""
@@ -240,6 +208,43 @@ class Bundle:
             ids = pd.Series(t.column("cell_id").to_pandas()).map(_as_text)
             assigned = float((~ids.isin(["UNASSIGNED", "-1", "", "None"])).mean())
         return hq, assigned
+
+
+def read_10x_matrix(h5, mex, label=""):
+    """A 10x feature-barcode matrix, from its HDF5 file (`h5`) or its MEX folder (`mex`):
+    (barcodes × features CSR, features DataFrame [id, name, type], barcodes). Shared by
+    Xenium and Visium (Space Ranger) outputs."""
+    import scipy.sparse as sp
+    h5, mex = Path(h5), Path(mex)
+    if h5.exists():
+        try:
+            import h5py
+        except ImportError:
+            raise AdapterError(f"{label}: reading {h5.name} needs h5py (pip install 'metaatlas[omics]')") from None
+        with h5py.File(h5, "r") as f:
+            g = f["matrix"]
+            shape = tuple(int(x) for x in g["shape"][()])
+            m = sp.csc_matrix((g["data"][()], g["indices"][()], g["indptr"][()]), shape=shape)
+            feats = pd.DataFrame({"id": [_as_text(x) for x in g["features"]["id"][()]],
+                                  "name": [_as_text(x) for x in g["features"]["name"][()]],
+                                  "type": [_as_text(x) for x in g["features"]["feature_type"][()]]})
+            barcodes = [_as_text(x) for x in g["barcodes"][()]]
+    elif mex.is_dir():
+        from scipy.io import mmread
+        with gzip.open(mex / "matrix.mtx.gz", "rb") as fh:
+            with warnings.catch_warnings():   # scipy ≥ 1.15: a notice about mmread's future return type
+                warnings.simplefilter("ignore", DeprecationWarning)
+                m = sp.csc_matrix(mmread(io.BytesIO(fh.read())))
+        feats = pd.read_csv(mex / "features.tsv.gz", sep="\t", header=None, dtype=str)
+        feats = feats.iloc[:, :3]
+        feats.columns = ["id", "name", "type"][: feats.shape[1]]
+        barcodes = pd.read_csv(mex / "barcodes.tsv.gz", sep="\t", header=None, dtype=str)[0].tolist()
+    else:
+        raise AdapterError(f"{label}: no {h5.name} or {mex.name}/")
+    if m.shape != (len(feats), len(barcodes)):
+        raise AdapterError(f"{label}: matrix shape {m.shape} does not match "
+                           f"{len(feats)} features × {len(barcodes)} barcodes")
+    return m.T.tocsr(), feats.reset_index(drop=True), barcodes
 
 
 def _as_text(x):

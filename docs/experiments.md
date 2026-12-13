@@ -32,6 +32,14 @@ design:
     - composition: {types: [Macrophage, T cell]}             # proportions among these types
     - feature: {name: "cells: CD68 mean", by: cell_type}      # per type; by: null for all cells
     - expression: {genes: [HAVCR1, LRP2], types: [PT]}       # counts (Xenium, snRNA-seq): pseudobulk
+    - niche: {definition: kidney-niches@2}                   # niche proportions (docs/integration.md)
+    - expression: {genes: [HAVCR1], by: niche,                                  # niche pseudobulk (E3.7)
+                   niches: {integration: kidney-visium}}                         # an integration run's niches
+    - feature: {name: "cells: CD68 mean", by: niche, niches: {integration: kidney-imaging}}  # niche profiles
+    - spatial: {from: Macrophage, to: PT-injured, radius_um: 30}                 # cells: enrichment z
+    - spatial: {from: Podocyte, to: Endothelial, radius_um: 150,                 # Visium spots: enrichment
+                source: spots, result: rctd@atlas-snrna@1}                       # of deconvolved types
+    - autocorrelation: {genes: [HAVCR1, LRP2], radius_um: 150}                   # Visium: Moran's I per gene
   contrasts: [[AKI, REF], [CKD, REF]]
   covariates: [sex, age_band]           # donor columns (cov.* too)
   batch: [site]                         # donor or dataset columns (batch.* too)
@@ -97,6 +105,25 @@ ingested}`. A unit with several datasets has a gene only if all of them measure 
 - `normalize`: `TMM` (default) or `none`.
 
 The model is described in [statistics.md](statistics.md).
+
+A unit's gene is missing only when one of its datasets *with cells of that type* does not
+measure it. A type, or a niche, that is absent from one of a donor's sections leaves no gap.
+
+**Niche outcomes from an integration** (E3.7): with `by: niche`, an expression outcome sums
+counts per unit × niche (**niche pseudobulk**), and a feature outcome gives a column's mean
+per unit × niche (**niche protein profiles**). Both are fitted as usual. The niches come
+from an integration run's `niche_windows.csv`:
+- `niches: {integration, run, modality}`;
+- `run`: by default, the integration's latest run with niches;
+- `modality`: by default, each dataset's own, not `:corrected`.
+
+How objects get their niche:
+- **Visium spots:** a spot takes its own niche (by barcode).
+- **Cells of an imaging section:** a cell takes the niche of the nearest window centre, within
+  1.5 × the windows' spacing.
+
+Objects without a niche are left out. For an expression outcome, `min_cells` counts spots.
+`run.json` records the integration run each outcome used (`niche_runs`).
 
 `outcome` numbers the outcomes in the order they are listed. Objects with no cell type are left
 out of compositions unless `unassigned: keep`.

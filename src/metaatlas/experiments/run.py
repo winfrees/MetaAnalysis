@@ -188,10 +188,16 @@ class Experiments:
                          columns=["dataset", "problem"]).to_csv(out / "failed.csv", index=False)
             store = ObjectStore(v.store_root)
             comps, feats, dcomps, dfeats, spat, dspat, pbs, covs = [], [], [], [], [], [], [], []
+            nich, nwin, refs = [], [], {}
+            acs, dacs = [], []
+            clus, prog, pcells, along, analysis_runs = [], [], [], [], {}
             expr_notes = []
+            niche_runs = {}
             for i, (kind, o) in enumerate(outcomes):
                 if units.empty:
                     continue
+                if getattr(o, "niches", None) is not None and kind in ("feature", "expression"):
+                    niche_runs[str(i)] = f"{o.niches.integration}/{aggregate.niche_run(store, o.niches)[0].name}"
                 if kind == "composition":
                     comps.append(aggregate.composition(store, units, o).assign(outcome=i))
                     dcomps.append(aggregate.composition(store, units, o, level="dataset").assign(outcome=i))
@@ -203,19 +209,55 @@ class Experiments:
                     pbs.append(pb.assign(outcome=i))
                     covs.append(cov.assign(outcome=i))
                     expr_notes += notes
+                elif kind == "niche":
+                    from ..integrate.niches import NicheRegistry
+                    reg = NicheRegistry.of(self.catalog)
+                    tab, win = aggregate.niche(store, units, o, reg)
+                    nich.append(tab.assign(outcome=i))
+                    nwin.append(win.assign(outcome=i))
+                    refs[str(i)] = reg.get(o.definition).ref
+                elif kind == "clusters":
+                    tab, notes = aggregate.clusters(store, units, o)
+                    clus.append(tab.assign(outcome=i))
+                    expr_notes += notes
+                    analysis_runs[str(i)] = str(tab["analysis_run"].iloc[0]) if len(tab) else None
+                elif kind == "progression":
+                    tab, cl, notes = aggregate.progression(store, units, o)
+                    prog.append(tab.assign(outcome=i))
+                    pcells.append(cl.assign(outcome=i))
+                    expr_notes += notes
+                    analysis_runs[str(i)] = str(tab["analysis_run"].iloc[0]) if len(tab) else None
+                elif kind == "along_pseudotime":
+                    tab, notes = aggregate.along_pseudotime(store, units, o)
+                    along.append(tab.assign(outcome=i))
+                    expr_notes += notes
+                    analysis_runs[str(i)] = str(tab["analysis_run"].iloc[0]) if len(tab) else None
+                elif kind == "autocorrelation":
+                    u, dtab = aggregate.autocorrelation(store, units, o)
+                    acs.append(u.assign(outcome=i))
+                    dacs.append(dtab.assign(outcome=i))
                 else:
                     u, dtab = aggregate.spatial(store, units, o, seed=spec.seed)
                     spat.append(u.assign(outcome=i))
                     dspat.append(dtab.assign(outcome=i))
             for name, parts in (("composition", comps), ("features", feats), ("spatial", spat),
                                 ("dataset_composition", dcomps), ("dataset_features", dfeats),
-                                ("dataset_spatial", dspat), ("pseudobulk", pbs), ("expression_coverage", covs)):
+                                ("dataset_spatial", dspat), ("pseudobulk", pbs), ("expression_coverage", covs),
+                                ("niches", nich), ("niche_windows", nwin), ("autocorrelation", acs),
+                                ("dataset_autocorrelation", dacs), ("clusters", clus), ("progression", prog),
+                                ("progression_cells", pcells), ("along_pseudotime", along)):
                 if parts:
                     pd.concat(parts, ignore_index=True).to_csv(out / f"{name}.csv", index=False)
             summary[v.id] = {"values": v.values, "datasets": len(units), "units": int(units["unit"].nunique()) if len(units) else 0,
                              "failed": len(failed)}
             if expr_notes:
                 summary[v.id]["expression_notes"] = expr_notes
+            if refs:
+                summary[v.id]["niche_definitions"] = refs      # outcome -> name@version used
+            if niche_runs:
+                summary[v.id]["niche_runs"] = niche_runs       # outcome -> integration/run whose niches were used
+            if analysis_runs:
+                summary[v.id]["analysis_runs"] = analysis_runs  # outcome -> analysis/run whose cells were used (E4)
         used_rel = sel.selected.get("source_release")
         data_releases = ({str(k): int(v) for k, v in used_rel.dropna().value_counts().sort_index().items()}
                          if used_rel is not None else {})

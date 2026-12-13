@@ -766,7 +766,7 @@ def xen12_gui_views(ctx: Context) -> Result:
         bc = pd.DataFrame(svc.dataset_spatial(r.dataset, max_points=10, bins=8)["rows"])
         lab = o["cell_type"].fillna("(none)").astype(str).to_numpy()
         modes = pd.DataFrame({"ix": ix, "iy": iy, "v": lab}).groupby(["ix", "iy"])["v"].agg(
-            lambda z: z.value_counts().index[0])
+            lambda z: (lambda c: c[c == c.max()].index.min())(z.value_counts()))   # ties: the first label
         ok = ok and sorted(bc["value"]) == sorted(modes.tolist())
         if not ok:
             bad_bins.append(r.dataset)

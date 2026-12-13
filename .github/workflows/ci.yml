@@ -1,9 +1,14 @@
 name: CI
 
+# Pull requests test on 4 of the 9 OS × Python combinations: every Python on Linux, and macOS and
+# Windows on the newest. Pushes to main, the nightly run and manual runs test all 9, and also run
+# the whole V&V suite as a test on macOS and Windows (the V&V workflow runs it on Linux).
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "47 4 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -21,20 +26,38 @@ jobs:
       - run: pip install ruff
       - run: ruff check src tests scripts
 
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tests: ${{ steps.plan.outputs.tests }}
+      full: ${{ steps.plan.outputs.full }}
+    steps:
+      - id: plan
+        shell: python
+        run: |
+          import json, os
+          full = os.environ["GITHUB_EVENT_NAME"] != "pull_request"
+          combos = [(o, p) for o in ("ubuntu-latest", "macos-latest", "windows-latest")
+                    for p in ("3.10", "3.11", "3.12")
+                    if full or o == "ubuntu-latest" and p != "3.11" or p == "3.12"]
+          include = [{"os": o, "python": p} for o, p in combos]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"tests={json.dumps({'include': include})}\n")
+              f.write(f"full={'true' if full else 'false'}\n")
+
   test:
     name: test (${{ matrix.os }}, Python ${{ matrix.python }})
+    needs: plan
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.10", "3.11", "3.12"]
+      matrix: ${{ fromJSON(needs.plan.outputs.tests) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -e ".[dev,postgres,omics,pipelines,bayes,report,gui,server]"
+      - run: pip install -e ".[dev,postgres,omics,pipelines,bayes,report,gui,server,unsupervised]"
       # Qt's offscreen platform still needs EGL, OpenGL and xkbcommon on Linux (the GUI tests, M7)
       - name: Qt libraries (Linux)
         if: runner.os == 'Linux'
@@ -47,11 +70,33 @@ jobs:
           sudo systemctl start postgresql.service
           sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'postgres'"
           echo "METAATLAS_TEST_PG=postgresql+psycopg://postgres:postgres@localhost/postgres" >> "$GITHUB_ENV"
-      - run: pytest -q --cov=metaatlas --cov-report=term
+      # the whole V&V suite as a test runs in the vv-suite job; coverage is measured on one job
+      - run: pytest -q -m "not vv_suite" ${{ (runner.os == 'Linux' && matrix.python == '3.12') && '--cov=metaatlas --cov-report=term' || '' }}
+        shell: bash
       # M7.11: every screenshot of the user guide can still be made
       - name: User guide screenshots
         if: runner.os == 'Linux' && matrix.python == '3.12'
         run: python scripts/make_manual_screenshots.py "$RUNNER_TEMP/shots"
+
+  vv-suite:
+    # the V&V suite as a test (test_vv.py::test_quick_suite_passes) on the systems the V&V
+    # workflow does not run on: numerical differences between operating systems show here
+    name: V&V suite (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.full == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,postgres,omics,pipelines,bayes,report,gui,server,unsupervised]"
+      - run: pip install --no-deps "ibif-napari @ git+https://github.com/CU-IBIF/Napari_Cellpose@c3bde203b66f8aabf362fe9f552a82fe3fe6325d"
+      - run: pytest -q -m vv_suite
 
   generator-determinism:
     # VV-H-01: the same seed must give byte-identical truth on every operating system

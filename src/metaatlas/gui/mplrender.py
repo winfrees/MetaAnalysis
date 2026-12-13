@@ -6,7 +6,8 @@
 
 The Qt widget (`metaatlas.gui.plotview`) wraps this; exports (SVG / PNG / PDF) and the
 screenshot generator use it directly. Bars that share a category and have a colour field are
-stacked, as in Vega-Lite.
+stacked, as in Vega-Lite. An image mark is drawn from its `data:` URL at its extent; with
+`usermeta.spots` the circles are ellipses of that diameter in data units (true size).
 """
 from __future__ import annotations
 
@@ -62,6 +63,10 @@ def _title(enc_list, ch):
     return ""
 
 
+# Vega colour schemes used by plotspec, as matplotlib colormaps
+SCHEMES = {"blues": "Blues", "redblue": "RdBu", "viridis": "viridis", "greys": "Greys"}
+
+
 class _Colors:
     def __init__(self, e, rows):
         self.e = e or {}
@@ -76,13 +81,21 @@ class _Colors:
                 if v not in dom:
                     dom = [*dom, v]
             rng = scale.get("range") or GROUP_COLORS
+            if not scale.get("range") and len(dom) > len(GROUP_COLORS):     # many categories: tab20
+                import matplotlib
+                rng = [matplotlib.colors.to_hex(c) for c in matplotlib.colormaps["tab20"].colors]
             self.map = {v: rng[i % len(rng)] for i, v in enumerate(dom)}
         elif self.field:
             import matplotlib
             vals = np.array([r.get(self.field) for r in rows], dtype=float)
             lo, hi = (np.nanmin(vals), np.nanmax(vals)) if np.isfinite(vals).any() else (0.0, 1.0)
+            mid = scale.get("domainMid")
+            if mid is not None:                       # diverging: symmetric about the midpoint
+                m = max(abs(lo - mid), abs(hi - mid)) or 1.0
+                lo, hi = mid - m, mid + m
             self.norm = matplotlib.colors.Normalize(lo, hi if hi > lo else lo + 1)
-            self.cmap = matplotlib.colormaps[CMAP]
+            name = SCHEMES.get(scale.get("scheme"), CMAP)
+            self.cmap = matplotlib.colormaps[name + ("_r" if scale.get("reverse") else "")]
 
     def of(self, r):
         if not self.field:
@@ -98,6 +111,18 @@ class _Colors:
         return []
 
 
+def image_array(url: str):
+    """The pixels of a `data:image/...;base64,` URL (an RGB(A) array)."""
+    import base64
+    import io
+
+    from PIL import Image
+    if not url.startswith("data:") or ";base64," not in url:
+        raise ValueError("an image mark's url must be a data: URL with base64 content")
+    with Image.open(io.BytesIO(base64.b64decode(url.split(";base64,", 1)[1]))) as im:
+        return np.asarray(im.convert("RGB"))
+
+
 def draw(spec: dict, fig) -> Drawn:
     validate(spec)
     fig.clear()
@@ -108,7 +133,9 @@ def draw(spec: dict, fig) -> Drawn:
     enc_list = [_enc_list(lay) for lay in layers]
     xcats = _categories(rows_list, enc_list, "x")
     ycats = _categories(rows_list, enc_list, "y")
-    drawn = Drawn(ax, select=(spec.get("usermeta") or {}).get("select"))
+    meta = spec.get("usermeta") or {}
+    drawn = Drawn(ax, select=meta.get("select"))
+    true_size = (meta.get("spots") or {}).get("diameter")
     legend = {}
     quant_colors = None
 
@@ -140,19 +167,44 @@ def draw(spec: dict, fig) -> Drawn:
                 continue
             xs, ys = np.array([p[0] for p in pts], float), np.array([p[1] for p in pts], float)
             prow = [p[2] for p in pts]
-            if mt == "line":
-                order = np.argsort(xs)
-                ax.plot(xs[order], ys[order], color=colors.of(prow[0]) if colors.field else colors.const,
-                        linestyle=dash, linewidth=1)
+            if mt == "line":       # as Vega-Lite: a nominal colour field draws one line per value
+                field = colors.field if colors.field and not colors.quant else None
+                keys = sorted({str(r.get(field)) for r in prow}) if field else [None]
+                for key in keys:
+                    m = np.array([field is None or str(r.get(field)) == key for r in prow])
+                    order = np.argsort(xs[m])
+                    first = prow[int(np.flatnonzero(m)[0])]
+                    ax.plot(xs[m][order], ys[m][order], color=colors.of(first) if colors.field else colors.const,
+                            linestyle=dash, linewidth=mopt.get("strokeWidth", 1))
                 continue
             if mt == "text":
                 tf = (enc.get("text") or {}).get("field")
                 for x, y, r in pts:
                     ax.annotate(str(r.get(tf, "")), (x, y), fontsize=8)
                 continue
-            marker = "|" if mt == "tick" else "o"
-            art = ax.scatter(xs, ys, c=[colors.of(r) for r in prow], s=mopt.get("size", 36) if mt != "tick" else 120,
-                             marker=marker,
+            # a tick across a nominal x axis is horizontal (a box's quartiles), else vertical
+            marker = ("_" if ex and ex.get("type") in ("nominal", "ordinal") else "|") if mt == "tick" else "o"
+            es_ = enc.get("size")
+            if es_ and es_.get("field") and mt != "tick":       # dot size from a value (e.g. a dot plot's fraction)
+                sv = np.array([r.get(es_["field"]) if r.get(es_["field"]) is not None else np.nan for r in prow], float)
+                dom = (es_.get("scale") or {}).get("domain") or [np.nanmin(sv), np.nanmax(sv)]
+                span = (dom[1] - dom[0]) or 1.0
+                sizes = 8 + 180 * np.clip((np.nan_to_num(sv, nan=dom[0]) - dom[0]) / span, 0, 1)
+            else:
+                sizes = mopt.get("size", 36) if mt != "tick" else (60 * mopt.get("thickness", 1) + 140)
+            if true_size and mt == "circle":                  # spots at their true diameter, in data units
+                from matplotlib.collections import EllipseCollection
+                art = EllipseCollection(true_size, true_size, 0.0, units="xy", offsets=np.column_stack([xs, ys]),
+                                        offset_transform=ax.transData, facecolors=[colors.of(r) for r in prow],
+                                        alpha=mopt.get("opacity"), edgecolors="none", picker=True, zorder=3)
+                ax.add_collection(art)
+                ax.update_datalim(np.column_stack([np.r_[xs - true_size / 2, xs + true_size / 2],
+                                                   np.r_[ys - true_size / 2, ys + true_size / 2]]))
+                ax.autoscale_view()
+                drawn.hits.append((art, prow))
+                continue
+            art = ax.scatter(xs, ys, c=[colors.of(r) for r in prow], s=sizes, marker=marker,
+                             linewidths=mopt.get("thickness", 1.5) if mt == "tick" else None,
                              picker=True, pickradius=5, zorder=3, edgecolors="none" if mt != "tick" else None)
             drawn.hits.append((art, prow))
         elif mt == "bar":
@@ -188,6 +240,13 @@ def draw(spec: dict, fig) -> Drawn:
                 drawn.hits.append((coll, prow))
                 ax.set_xlim(-0.5, max(len(xcats), 1) - 0.5)
                 ax.set_ylim(max(len(ycats), 1) - 0.5, -0.5)
+        elif mt == "image":
+            for r in rows:
+                x0, x1 = r.get(ex["field"]), r.get(enc["x2"]["field"])
+                y0, y1 = r.get(ey["field"]), r.get(enc["y2"]["field"])
+                # row 0 of the image at y0: upper origin, with the extent's top at y0
+                ax.imshow(image_array(r.get(enc["url"]["field"])), extent=(x0, x1, y1, y0), origin="upper",
+                          zorder=1, interpolation="antialiased")
         elif mt == "rule":
             ex2, ey2 = enc.get("x2"), enc.get("y2")
             col = colors.const
@@ -229,11 +288,15 @@ def draw(spec: dict, fig) -> Drawn:
         cb.set_label(quant_colors.e.get("title") or quant_colors.field, fontsize=7)
         cb.ax.tick_params(labelsize=7)
     for sc in ("x", "y"):
-        e = next((enc.get(sc) for enc in enc_list if enc.get(sc) and enc.get(sc).get("type") == "quantitative"), None)
+        quant = [enc.get(sc) for enc in enc_list if enc.get(sc) and enc.get(sc).get("type") == "quantitative"]
+        e = next((x for x in quant if (x.get("scale") or {}).get("domain")), quant[0] if quant else None)
         if e and (e.get("scale") or {}).get("domain"):
             getattr(ax, f"set_{sc}lim")(*e["scale"]["domain"])
-        if e and (e.get("scale") or {}).get("reverse"):        # image coordinates: y grows downwards
-            getattr(ax, f"invert_{sc}axis")()
+        if any((x.get("scale") or {}).get("reverse") for x in quant):        # image coordinates: y grows downwards
+            lo, hi = sorted(getattr(ax, f"get_{sc}lim")())
+            getattr(ax, f"set_{sc}lim")(hi, lo)
+    if meta.get("aspect") == "equal":
+        ax.set_aspect("equal", adjustable="box")
     fig.tight_layout()
     return drawn
 

@@ -629,7 +629,17 @@ built:** the adapter, panels and releases, the expression store, QC, tier S4 and
 VV-XEN-05. **Step 3 is built:** data release provenance (re-processed and dropped runs, the
 per-dataset release diff) with VV-XEN-08. **Step 4 is built:** Xenium in integration, the panel
 family as a batch key, and RNA against protein at donor level, with VV-XEN-06 and VV-XEN-11.
-**Step 5 is built:** the GUI's Xenium QC and Spatial views, with VV-XEN-12.
+**Step 5 is built:** the GUI's Xenium QC and Spatial views, with VV-XEN-12. **E2 step 1 is
+built:** the single-cell views (embeddings, dot plot, heat map, donor-aware violin, QC) with
+VV-VIZ-01, 02, 06 and 07. **E3 step 1 is built:** the window engine and the niche tier, with
+VV-NBH-01, 02 and 11. **E3 step 2 is built:** niche definition, transfer and versioned
+records, with VV-NBH-03, 04 and 08. **E3 step 3 is built:** niche abundance and concordance in
+integrations, and niche outcomes in experiments, with VV-NBH-05 and 06. **The E2 Visium step
+is built:** the Space Ranger adapter, the spot map and image tiles, tier S3b and Visium in
+IBIF napari, with VV-VIZ-03 ([`visium.md`](visium.md)). **Deconvolution is built:** import (VV-VIZ-04, 05),
+references and method pipelines (VV-VIZ-08, 09; [`deconvolution.md`](deconvolution.md)). **E3's Visium
+parts are built:** spots as niche windows and the bias correction (VV-NBH-13), and the
+Neighbourhoods views in the GUI (VV-NBH-09).
 
 | # | Extension | Plan | Summary |
 |---|---|---|---|

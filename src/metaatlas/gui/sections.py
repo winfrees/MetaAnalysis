@@ -291,8 +291,27 @@ class DatasetsSection(Section):
         # Xenium (E1.8): QC and the cells in space
         self.qc_state = QLabel()
         self.qc_table = RecordsTable(["metric", "value", "limit", "passed"])
+        self.qc_table.row_selected.connect(self._qc_histogram)
+        self.qc_plot = PlotView(size=(5.0, 2.6))          # single-cell QC: the metric's histogram (E2.3)
         qc_page = QWidget()
-        _vbox(qc_page, self.qc_state, self.qc_table, margins=0)
+        _vbox(qc_page, self.qc_state, self.qc_table, self.qc_plot, margins=0)
+        # single-cell embedding (E2.1)
+        self.basis = QComboBox()
+        self.basis.activated.connect(lambda i: self.vm.show_embedding(basis=self.basis.itemText(i)))
+        self.emb_gene = QLineEdit()
+        self.emb_gene.setPlaceholderText("a gene, e.g. LRP2")
+        self.emb_gene.returnPressed.connect(lambda: self.emb_gene.text().strip() and self.vm.show_embedding(
+            color=f"gene:{self.emb_gene.text().strip()}"))
+        self.emb_plot = PlotView(size=(5.5, 5.0))
+        self.emb_plot.picked.connect(self._emb_picked)
+        self.emb_note = QLabel()
+        self.emb_cells = RecordsTable(["id", "cell_type", "x", "y"])
+        emb_page = QWidget()
+        _vbox(emb_page, hbox(QLabel("Embedding"), self.basis,
+                             button("Cell type", "Colour the cells by cell type",
+                                    lambda: self.vm.show_embedding(color="cell_type")),
+                             QLabel("or gene"), self.emb_gene, stretch=False),
+              self.emb_plot, self.emb_note, self.emb_cells, margins=0)
         self.gene = QLineEdit()
         self.gene.setPlaceholderText("a gene on this dataset's panel, e.g. LRP2")
         self.gene.textEdited.connect(lambda t: self.vm.find_genes(t) if len(t) >= 2 else None)
@@ -301,19 +320,54 @@ class DatasetsSection(Section):
         self.gene_list.activated.connect(lambda i: self._colour_gene(self.gene_list.itemText(i)))
         self.spatial_plot = PlotView(size=(5.5, 5.0))
         self.spatial_note = QLabel()
+        self.image_res = QComboBox()                        # Visium: the tissue image under the spots (E2.4)
+        self.image_res.addItems(["lowres", "hires", "none"])
+        self.image_res.setToolTip("Visium: the tissue image under the spots")
+        self.image_res.activated.connect(lambda i: self.vm.colour_by(self.vm.color,
+                                                                     image_res=self.image_res.itemText(i)))
+        self.deconv = QComboBox()                           # Visium: a deconvolved proportion or dominant type (E2.5)
+        self.deconv.setToolTip("Visium: colour the spots by a deconvolution result (method@reference: type)")
+        self.deconv.activated.connect(lambda i: self.deconv.itemData(i) and self.vm.colour_by(self.deconv.itemData(i)))
         space_page = QWidget()
-        _vbox(space_page, hbox(button("Cell type", "Colour the cells by cell type",
+        _vbox(space_page, hbox(button("Cell type", "Colour the cells (Visium: the spots) by cell type (cluster)",
                                       lambda: self.vm.colour_by("cell_type")),
                                QLabel("or gene"), self.gene, self.gene_list,
                                button("Colour", "Colour the cells by this gene's counts", self._colour_gene),
-                               stretch=False),
+                               QLabel("Image"), self.image_res, QLabel("Deconvolution"), self.deconv, stretch=False),
               self.spatial_plot, self.spatial_note, margins=0)
+        # Visium spatial statistics (E2.6)
+        self.ss_genes = QLineEdit()
+        self.ss_genes.setPlaceholderText("genes, comma-separated (empty: every gene, the highest shown)")
+        self.ss_genes.returnPressed.connect(self._spatial_stats)
+        self.ss_result = QComboBox()
+        self.ss_result.setToolTip("A deconvolution result: neighbourhood enrichment between its types")
+        self.ss_radius = QComboBox()
+        self.ss_radius.addItems(["150", "250", "350"])
+        self.ss_radius.setToolTip("Neighbours: spots within this many µm (150: the six nearest)")
+        self.ss_moran, self.ss_enrich = PlotView(size=(4.5, 5.0)), PlotView(size=(5.0, 4.5))
+        self.ss_moran.picked.connect(lambda row, sel: row.get("gene") and self._show_spatial(f"gene:{row['gene']}"))
+        self.ss_enrich.picked.connect(lambda row, sel: row.get("from") and self.ss_stats_result and
+                                      self._show_spatial(f"deconv:{self.ss_stats_result}:{row['from']}"))
+        self.ss_stats_result = None
+        self.ss_note = QLabel()
+        self.ss_note.setWordWrap(True)
+        ss_page, ss_plots = QWidget(), QWidget()
+        sl = QHBoxLayout(ss_plots)
+        sl.addWidget(self.ss_moran)
+        sl.addWidget(self.ss_enrich)
+        _vbox(ss_page, hbox(QLabel("Genes"), self.ss_genes, QLabel("Deconvolution"), self.ss_result,
+                            QLabel("Radius (µm)"), self.ss_radius,
+                            button("Compute", "Moran's I of the genes; enrichment between the deconvolved types",
+                                   self._spatial_stats), stretch=False),
+              ss_plots, self.ss_note, margins=0)
         tabs = QTabWidget()
         self.tabs = tabs
         for w, name in ((self.meta, "Metadata"), (self.channels, "Channels"), (self.files, "Files"),
-                        (self.types, "Objects"), (self.results, "Results"), (qc_page, "QC"), (space_page, "Spatial")):
+                        (self.types, "Objects"), (self.results, "Results"), (qc_page, "QC"), (space_page, "Spatial"),
+                        (emb_page, "Embedding"), (ss_page, "Spatial statistics")):
             tabs.addTab(w, name)
-        self._qc_index, self._space_index = tabs.count() - 2, tabs.count() - 1
+        self._qc_index, self._space_index, self._emb_index = tabs.count() - 4, tabs.count() - 3, tabs.count() - 2
+        self._ss_index = tabs.count() - 1
         self.title = QLabel()
         right = QWidget()
         _vbox(right, self.title, tabs, self.napari, margins=0)
@@ -337,8 +391,11 @@ class DatasetsSection(Section):
 
     def _changed(self, what):
         self.report(self.vm)
-        if what in ("qc", "genes", "spatial"):
+        if what in ("qc", "genes", "spatial", "embedding"):
             self._xenium_changed(what)
+            return
+        if what == "sstats":
+            self._sstats_changed()
             return
         if what == "rows":
             self.table.set_rows(self.vm.rows)
@@ -351,32 +408,136 @@ class DatasetsSection(Section):
             self.files.set_rows(c["files"])
             self.types.set_rows((self.vm.objects or {}).get("cell_types", []))
             self.results.set_rows(c["results"])
-            for i in (self._qc_index, self._space_index):
-                self.tabs.setTabEnabled(i, self.vm.is_xenium)
-            if not self.vm.is_xenium:
-                self.qc_table.set_rows([])
-                self.qc_state.setText("")
+            self.tabs.setTabEnabled(self._space_index, self.vm.is_spatial)
+            self.tabs.setTabEnabled(self._qc_index, self.vm.has_counts)
+            self.tabs.setTabEnabled(self._emb_index, self.vm.has_counts)
+            self.tabs.setTabEnabled(self._ss_index, self.vm.is_visium and self.vm.has_counts)
+            self.ss_moran.clear()
+            self.ss_enrich.clear()
+            self.ss_note.setText("")
+            self.ss_result.clear()
+            self.image_res.setEnabled(self.vm.is_visium)
+            if not self.vm.is_spatial:
                 self.spatial_plot.clear()
                 self.spatial_note.setText("")
+            if not self.vm.has_counts:
+                self.qc_table.set_rows([])
+                self.qc_state.setText("")
+                self.qc_plot.clear()
+                self.emb_plot.clear()
+                self.emb_note.setText("")
             from .napari_bridge import napari_available
             self.napari.setEnabled(self.ctx.napari_viewer is not None or napari_available())
 
     def _xenium_changed(self, what):
-        if what == "qc" and self.vm.qc:
+        if what == "qc":
             q = self.vm.qc
-            self.qc_state.setText(f"<b>QC {q['qc']}</b>" + (": " + "; ".join(q["reasons"]) if q["reasons"] else "")
-                                  + f" (layout {q.get('layout')}, {(q.get('software') or {}).get('analysis_sw_version') or 'software unknown'})")
-            self.qc_table.set_rows(q["metrics"])
+            self.tabs.setTabEnabled(self._qc_index, bool(q))
+            self.qc_plot.clear()
+            if not q:
+                self.qc_table.set_rows([])
+                self.qc_state.setText("")
+            elif q.get("distributions"):                  # single-cell QC (E2.3)
+                self.qc_state.setText("<b>Cell QC</b>: per metric, its median and the cells outside median ± 3 MAD; "
+                                      "select a metric for its histogram")
+                self.qc_table.set_rows(q["metrics"])
+                first = q["distributions"][0]["metric"]
+                self.qc_plot.show_spec(q["specs"][first])
+            else:
+                self.qc_state.setText(f"<b>QC {q['qc']}</b>" + (": " + "; ".join(q["reasons"]) if q["reasons"] else "")
+                                      + f" (layout {q.get('layout')}, "
+                                      f"{(q.get('software') or {}).get('analysis_sw_version') or 'software unknown'})")
+                self.qc_table.set_rows(q["metrics"])
+        elif what == "embedding":
+            e = self.vm.embedding
+            self.tabs.setTabEnabled(self._emb_index, bool(e))
+            self.emb_cells.set_rows([])
+            if e:
+                self.basis.blockSignals(True)
+                self.basis.clear()
+                self.basis.addItems(e["bases"])
+                self.basis.setCurrentText(e["basis"])
+                self.basis.blockSignals(False)
+                self.emb_plot.show_spec(e["spec"])
+                self.emb_note.setText(f"{e['cells']} cells; {e['mode']}; coloured by {e['color']}"
+                                      + ("; click a bin for its cells" if e["mode"] != "points" else ""))
+            else:
+                self.emb_plot.clear()
+                self.emb_note.setText("")
         elif what == "genes":
             self.gene_list.clear()
             self.gene_list.addItems(self.vm.genes)
         elif what == "spatial":
             sp = self.vm.spatial
-            if sp:
+            if sp and "spots" in sp:                       # Visium (E2.4)
+                self.deconv.blockSignals(True)
+                self.deconv.clear()
+                for d in sp.get("deconvolutions") or []:
+                    self.deconv.addItem(f"{d['key']}: dominant type", f"deconv:{d['key']}:dominant")
+                    for ty in d["types"]:
+                        self.deconv.addItem(f"{d['key']}: {ty}", f"deconv:{d['key']}:{ty}")
+                i = self.deconv.findData(sp["color"])
+                self.deconv.setCurrentIndex(i)
+                self.deconv.setEnabled(self.deconv.count() > 0)
+                self.deconv.blockSignals(False)
+                self.spatial_plot.show_spec(sp["spec"])
+                im = sp.get("image")
+                self.spatial_note.setText(f"{sp['spots']} spots of {sp['spot_diameter_um']:.0f} µm, at their true size; "
+                                          f"coloured by {sp['color']}"
+                                          + (f"; over the {im['res']} image ({im['um_per_px']:.2f} µm per pixel)"
+                                             if im else ""))
+            elif sp:
                 self.spatial_plot.show_spec(sp["spec"])
                 self.spatial_note.setText(f"{sp['cells']} cells; {sp['mode']}; coloured by {sp['color']}")
             else:
                 self.spatial_plot.clear()
+
+    def _qc_histogram(self, row):
+        q = self.vm.qc or {}
+        if q.get("specs") and row.get("metric") in q["specs"]:
+            self.qc_plot.show_spec(q["specs"][row["metric"]])
+
+    def _emb_picked(self, row, select):
+        if "ix" in row and self.vm.embedding:
+            b = self.vm.bin_cells(row["ix"], row["iy"])
+            if b:
+                self.emb_cells.set_rows(b["rows"])
+                self.status_line.info(f"{b['cells']} cell(s) in this bin" + (f"; the first {len(b['rows'])} listed"
+                                                                           if b["cells"] > len(b["rows"]) else ""))
+
+    def _spatial_stats(self):
+        genes = [g.strip() for g in self.ss_genes.text().split(",") if g.strip()]
+        self.vm.spatial_stats(genes or None, self.ss_result.currentData() or None, float(self.ss_radius.currentText()))
+
+    def _sstats_changed(self):
+        s = self.vm.sstats
+        if not s:
+            return
+        keep = self.ss_result.currentData()
+        self.ss_result.blockSignals(True)
+        self.ss_result.clear()
+        self.ss_result.addItem("(none)", None)
+        for k in s.get("deconvolutions") or []:
+            self.ss_result.addItem(k, k)
+        if keep:
+            self.ss_result.setCurrentIndex(max(0, self.ss_result.findData(keep)))
+        self.ss_result.blockSignals(False)
+        self.ss_moran.show_spec(s["specs"]["moran"])
+        self.ctx.offer("Moran's I", s["specs"]["moran"])
+        self.ss_stats_result = s.get("result")
+        if "enrichment" in s["specs"]:
+            self.ss_enrich.show_spec(s["specs"]["enrichment"])
+            self.ctx.offer("Neighbourhood enrichment", s["specs"]["enrichment"])
+        else:
+            self.ss_enrich.clear()
+        un = s.get("unmeasured") or []
+        self.ss_note.setText(f"Spots within {s['radius_um']:g} µm are neighbours. Moran's I of log1p counts per "
+                             f"10,000; z under randomisation. Click a gene to map it, or a type pair to map its "
+                             f"'from' type." + (f" Not measured here: {', '.join(un)}." if un else ""))
+
+    def _show_spatial(self, color):
+        self.vm.colour_by(color)
+        self.tabs.setCurrentIndex(self._space_index)
 
     def _colour_gene(self, gene=None):
         gene = (gene or self.gene.text()).strip()
@@ -403,6 +564,299 @@ class DatasetsSection(Section):
                 objects = None
         added = open_dataset(viewer, self.vm.napari_request(), objects=objects)
         self.status_line.info("opened in napari: " + (", ".join(added) or "nothing to show"))
+
+
+# ---- Genes (E2) ----------------------------------------------------------------------------
+
+
+class GenesSection(Section):
+    """Genes across datasets: dot plot, heat map and a donor-aware violin with its pseudobulk test."""
+
+    key = "genes"
+    MODALITIES = ("snrnaseq", "scrnaseq", "xenium")
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self.vm = vm.GenesVM(ctx.service)
+        self.cohorts = CheckList()
+        self.modalities = CheckList()
+        self.modalities.set_items(self.MODALITIES, checked=("snrnaseq",))
+        self.integration = QComboBox()
+        self.integration.setToolTip("Types: the datasets' own labels, or atlas types through an integration run")
+        self.depth = QSpinBox()
+        self.depth.setRange(1, 10)
+        self.depth.setValue(2)
+        self.depth.setToolTip("The atlas hierarchy's level (with an integration run)")
+        self.genes = QLineEdit()
+        self.genes.setPlaceholderText("genes, separated by commas, e.g. LRP2, NPHS1, CD68")
+        self.genes.textEdited.connect(self._suggest)
+        self.suggest = QComboBox()
+        self.suggest.activated.connect(self._add_suggestion)
+        self.type_ = QLineEdit()
+        self.type_.setPlaceholderText("heat map per donor: one type (empty: all types)")
+        self.deconv = QLineEdit()
+        self.deconv.setPlaceholderText("by region: method@reference:Type (empty: the first gene)")
+        self.contrast_a, self.contrast_b = QComboBox(), QComboBox()
+        self.plot = PlotView(size=(7.0, 4.6))
+        self.notes = QLabel()
+        self.notes.setWordWrap(True)
+        self.tests = RecordsTable(["type", "estimate", "p", "n_units", "warnings"])
+        left = QWidget()
+        _vbox(left, QLabel("Cohorts (each donor's group)"), self.cohorts, QLabel("Modalities"), self.modalities,
+              QLabel("Types"), self.integration, hbox(QLabel("Depth"), self.depth, stretch=False), margins=0)
+        right = QWidget()
+        _vbox(right, hbox(self.genes, self.suggest, stretch=False),
+              hbox(button("Dot plot", "Fraction of cells detecting each gene, and its mean, per type", self._dot),
+                   button("Heat map", "Mean expression per type, or per donor within one type", self._heat),
+                   self.type_, stretch=False),
+              hbox(button("Violin", "The first gene per type and cohort: cells as boxes, one dot per donor, and the "
+                                    "pseudobulk test of the two cohorts", self._violin),
+                   QLabel("compare"), self.contrast_a, QLabel("with"), self.contrast_b, stretch=False),
+              hbox(button("By region", "The first gene (pooled CP10k), or a deconvolved type's proportion, per "
+                                       "annotated region (UBERON) and donor", self._regions),
+                   self.deconv, stretch=False),
+              self.plot, self.notes, self.tests, margins=0)
+        split = QSplitter(Qt.Horizontal)
+        split.addWidget(left)
+        split.addWidget(right)
+        split.setSizes([260, 820])
+        _vbox(self, split, self.status_line)
+        self.vm.subscribe(self._changed)
+
+    def activate(self, **kw):
+        if not self.cohorts.count():
+            names = [c["id"] for c in (self.ctx.service.cohorts() or [])]
+            self.cohorts.set_items(names, checked=names)
+            for cb in (self.contrast_a, self.contrast_b):
+                cb.clear()
+                cb.addItems(names)
+            ref = "REF" if "REF" in names else (names[0] if names else "")
+            self.contrast_b.setCurrentText(ref)
+            self.contrast_a.setCurrentText(next((c for c in names if c != ref), ref))
+            self.integration.clear()
+            self.integration.addItem("the datasets' labels", None)
+            for r in self.ctx.service.integrations() or []:
+                self.integration.addItem(f"{r['integration']} ({r['run_id']})",
+                                         {"name": r["integration"], "run": r["run_id"]})
+
+    def _sync(self):
+        self.vm.release = self.ctx.release
+        self.vm.cohorts = self.cohorts.checked()
+        self.vm.modality = self.modalities.checked()
+        self.vm.integration = self.integration.currentData()
+        self.vm.depth = self.depth.value() if self.vm.integration else None
+
+    def _gene_list(self):
+        return [g.strip() for g in self.genes.text().replace(";", ",").split(",") if g.strip()]
+
+    def _suggest(self, text):
+        last = text.split(",")[-1].strip()
+        if len(last) >= 2:
+            self.vm.search(last)
+
+    def _add_suggestion(self, i):
+        parts = [p.strip() for p in self.genes.text().split(",")][:-1] + [self.suggest.itemText(i)]
+        self.genes.setText(", ".join(p for p in parts if p))
+
+    def _dot(self):
+        self._sync()
+        self.vm.dotplot(self._gene_list())
+
+    def _heat(self):
+        self._sync()
+        self.vm.heatmap(self._gene_list(), self.type_.text().strip() or None)
+
+    def _violin(self):
+        self._sync()
+        genes = self._gene_list()
+        if not genes:
+            self.status_line.fail("give a gene")
+            return
+        a, b = self.contrast_a.currentText(), self.contrast_b.currentText()
+        self.vm.violin(genes[0], (a, b) if a and b and a != b else None)
+
+    def _regions(self):
+        self._sync()
+        d = self.deconv.text().strip()
+        if d:
+            result, _, type_ = d.rpartition(":")
+            if not result or not type_:
+                self.status_line.fail("give method@reference:Type")
+                return
+            self.vm.region_summary(result=result, type_=type_)
+            return
+        genes = self._gene_list()
+        if not genes:
+            self.status_line.fail("give a gene, or method@reference:Type")
+            return
+        self.vm.region_summary(gene=genes[0])
+
+    def _changed(self, what):
+        self.report(self.vm)
+        if what == "suggestions":
+            self.suggest.clear()
+            self.suggest.addItems(self.vm.suggestions)
+        elif what == "result":
+            r = self.vm.result
+            if not r:
+                return
+            self.plot.show_spec(r["spec"])
+            self.ctx.last_plot = r["spec"]
+            self.notes.setText("; ".join(r.get("notes") or []))
+            self.tests.set_rows(r.get("tests") or [])
+            self.status_line.info(f"{self.vm.kind}: {len(r.get('rows') or r.get('boxes') or [])} row(s)")
+
+
+# ---- Analyses ----------------------------------------------------------------------------
+
+
+class AnalysesSection(Section):
+    """Unsupervised analysis runs (E4.12): the embedding coloured by cluster, donor, batch, gene,
+    state or pseudotime; clusters with their stability, markers and flags; trajectories with each
+    donor's progression and a gene along pseudotime per cohort."""
+
+    key = "analyses"
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self.vm = vm.AnalysesVM(ctx.service)
+        self.run = QComboBox()
+        self.run.setToolTip("An analysis run (metaatlas analyses run, or Analyses(catalog).run)")
+        self.run.activated.connect(self._open)
+        self.colour = QComboBox()
+        self.colour.setToolTip("Colour the cells by a cluster column, label, donor, cohort, dataset, a state or a "
+                               "trajectory's pseudotime")
+        self.colour.activated.connect(lambda _i: self._colour())
+        self.gene = QLineEdit()
+        self.gene.setPlaceholderText("or a gene, e.g. LRP2 (log1p CP10k)")
+        self.gene.returnPressed.connect(self._gene)
+        self.space = QComboBox()
+        self.space.addItems(["integrated", "pca"])
+        self.space.setToolTip("The integrated embedding (Harmony) or the PCA before integration")
+        self.space.activated.connect(lambda _i: self._colour())
+        self.emb_plot = PlotView(size=(6.0, 5.4))
+        self.emb_plot.picked.connect(self._emb_picked)
+        emb = QWidget()
+        _vbox(emb, hbox(QLabel("Colour"), self.colour, self.gene, QLabel("Space"), self.space, stretch=False),
+              self.emb_plot, margins=0)
+        self.stab_plot = PlotView(size=(4.6, 3.2))
+        self.stab_plot.picked.connect(lambda row, sel: row.get("resolution") is not None
+                                      and self._colour(f"cluster@{row['resolution']:g}"))
+        self.mk_plot = PlotView(size=(6.0, 3.6))
+        self.mk_plot.picked.connect(lambda row, sel: row.get("cluster") is not None and self._colour("cluster"))
+        self.clusters = RecordsTable(["cluster", "cells", "donors", "flags"])
+        self.quality = QLabel()
+        self.quality.setWordWrap(True)
+        clus = QWidget()
+        _vbox(clus, self.quality, hbox(self.stab_plot, self.mk_plot), self.clusters, margins=0)
+        self.traj = QComboBox()
+        self.traj.activated.connect(lambda _i: self._lineage())
+        self.lgene = QLineEdit()
+        self.lgene.setPlaceholderText("a gene along pseudotime, e.g. HAVCR1")
+        self.lgene.returnPressed.connect(self._lineage)
+        self.bins = QSpinBox()
+        self.bins.setRange(2, 50)
+        self.bins.setValue(10)
+        self.prog_plot = PlotView(size=(4.0, 3.8))
+        self.prog_plot.picked.connect(self._donor)
+        self.along_plot = PlotView(size=(6.0, 3.8))
+        self.along_plot.picked.connect(self._donor)
+        self.lineage_info = QLabel()
+        self.lineage_info.setWordWrap(True)
+        lin = QWidget()
+        _vbox(lin, hbox(QLabel("Trajectory"), self.traj, self.lgene, QLabel("bins"), self.bins,
+                        button("Show", "The donors' progression, and the gene along pseudotime per cohort with one "
+                                       "point per donor and bin", self._lineage), stretch=False),
+              self.lineage_info, hbox(self.prog_plot, self.along_plot), margins=0)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(emb, "Embedding")
+        self.tabs.addTab(clus, "Clusters")
+        self.tabs.addTab(lin, "Lineages")
+        _vbox(self, hbox(QLabel("Run"), self.run, stretch=False), self.tabs, self.status_line)
+        self.vm.subscribe(self._changed)
+
+    def activate(self, **kw):
+        if not self.run.count():
+            self.vm.load()
+        if kw.get("analysis") and kw.get("run"):
+            self.vm.open(kw["analysis"], kw["run"])
+
+    def _open(self, _i=None):
+        d = self.run.currentData()
+        if d:
+            self.vm.open(*d)
+
+    def _colour(self, color=None):
+        color = color or self.colour.currentText() or "cluster"
+        if color != self.colour.currentText():
+            i = self.colour.findText(color)
+            if i >= 0:
+                self.colour.setCurrentIndex(i)
+        self.tabs.setCurrentIndex(0)
+        self.vm.color(color, self.space.currentText())
+
+    def _gene(self):
+        g = self.gene.text().strip()
+        if g:
+            self._colour(f"gene:{g}")
+
+    def _emb_picked(self, row, select):
+        v = row.get("value")
+        self.status_line.info(f"{self.vm.embedding.get('color')}: {v}" + (f" ({row['cells']} cells)" if row.get("cells")
+                                                                          else ""))
+
+    def _lineage(self):
+        t = self.traj.currentText()
+        if t:
+            self.vm.lineage(t, self.lgene.text().strip() or None, self.bins.value())
+
+    def _donor(self, row, select):
+        if row.get("donor") and self.ctx.navigate:
+            self.ctx.navigate("atlas", text=row["donor"])
+
+    def _changed(self, what):
+        self.report(self.vm)
+        if what == "runs":
+            self.run.clear()
+            for r in self.vm.runs:
+                self.run.addItem(f"{r['analysis']}@{r['version']} ({r['run_id']}, {r['cells']} cells)",
+                                 (r["analysis"], r["run_id"]))
+            if self.vm.runs and not self.vm.current:
+                self._open()
+        elif what == "summary" and self.vm.summary:
+            s = self.vm.summary
+            self.colour.clear()
+            self.colour.addItems(s["colors"])
+            self.traj.clear()
+            self.traj.addItems([t["name"] for t in s["trajectories"]])
+            q = s["quality"]
+            mix = "; ".join(f"{k}: iLISI {v['ilisi_before']:.2f} → {v['ilisi_after']:.2f} of {v['levels']}"
+                            for k, v in (q.get("integration") or {}).items())
+            lab = q.get("labels") or {}
+            self.quality.setText(
+                f"Resolution {q['chosen']:g} chosen; {s['record']['clusters']} clusters of {s['record']['cells']} cells. "
+                + (f"Batch mixing: {mix}. " if mix else "")
+                + (f"Labels: silhouette {lab['silhouette_before']:.2f} → {lab['silhouette_after']:.2f}"
+                   + (" (over-corrected)" if q.get("over_corrected") else "") + ". " if lab else "")
+                + (f"{len({f['cluster'] for f in q['flags']})} cluster(s) flagged as one donor's or dataset's."
+                   if q.get("flags") else "No cluster is dominated by one donor or dataset."))
+            self.stab_plot.show_spec(s["specs"]["stability"])
+            self.mk_plot.show_spec(s["specs"]["markers"])
+            self.clusters.set_rows(s["clusters"])
+            self._colour("cluster")
+        elif what == "embedding" and self.vm.embedding:
+            self.emb_plot.show_spec(self.vm.embedding["spec"])
+            self.ctx.last_plot = self.vm.embedding["spec"]
+            self.status_line.info(f"{self.vm.embedding['cells']} cells, {self.vm.embedding['mode']}")
+        elif what == "trajectory" and self.vm.trajectory:
+            t = self.vm.trajectory
+            self.prog_plot.show_spec(t["specs"]["progression"])
+            if "along" in t["specs"]:
+                self.along_plot.show_spec(t["specs"]["along"])
+                self.ctx.last_plot = t["specs"]["along"]
+            self.lineage_info.setText(f"{t['method']}: {t['start']} → {', '.join(t['ends'])}; "
+                                      + ", ".join(f"lineage {r['lineage']}: {r['cells']} cells" for r in t["lineages"])
+                                      + (f"; ends on lineages {t['lineage_of_end']}" if t.get("lineage_of_end") else ""))
 
 
 # ---- Pipelines ---------------------------------------------------------------------------
@@ -848,7 +1302,7 @@ class IntegrationSection(Section):
               QLabel("Labels found in the object tables"), self.labels, mapper, margins=0)
         # results
         self.runs = RecordsTable(["integration", "run_id", "donors", "present", "unmapped_objects"])
-        self.runs.row_selected.connect(lambda r: self.vm.open(r["integration"], r["run_id"]))
+        self.runs.row_selected.connect(self._open_run)
         self.table = RecordsTable()
         self.missing = RecordsTable(["donor", "group", "modality", "status", "reason", "datasets", "objects"])
         self.depth, self.node = QComboBox(), QComboBox()
@@ -866,6 +1320,30 @@ class IntegrationSection(Section):
         res.addTab(conc, "Concordance")
         res.addTab(self.table, "Donor × modality table")
         res.addTab(self.missing, "Missingness")
+        # neighbourhoods (E3.8)
+        self.niche_mod, self.niche_ds, self.niche_pick = QComboBox(), QComboBox(), QComboBox()
+        self.niche_mod.currentIndexChanged.connect(lambda _i: self._niche_reload())
+        self.niche_ds.currentIndexChanged.connect(lambda _i: self._niche_map())
+        self.niche_pick.currentIndexChanged.connect(lambda _i: self._niche_concordance())
+        self.niche_comp, self.niche_abund = PlotView(size=(4.5, 3.5)), PlotView(size=(4.5, 3.5))
+        self.niche_mapv = PlotView(size=(4.5, 4.5))
+        self.niche_sc, self.niche_ba = PlotView(size=(4.5, 3.5)), PlotView(size=(4.5, 3.5))
+        self.niche_abund.picked.connect(self._niche_donor)
+        self.niche_comp.picked.connect(lambda row, sel: self._set_combo(self.niche_pick, row.get("niche")))
+        self.factors = RecordsTable(["type", "factor", "low", "high", "supported", "applied", "donors"])
+        niches = QWidget()
+        top, bottom = QWidget(), QWidget()
+        tl, bl = QHBoxLayout(top), QHBoxLayout(bottom)
+        for w in (self.niche_comp, self.niche_abund, self.niche_mapv):
+            tl.addWidget(w)
+        for w in (self.niche_sc, self.niche_ba):
+            bl.addWidget(w)
+        _vbox(niches, hbox(QLabel("Modality"), self.niche_mod, QLabel("Section"), self.niche_ds,
+                           QLabel("Niche"), self.niche_pick), top, bottom,
+              QLabel("Spot bias factors (Visium against the cell-resolved modality)"), self.factors, margins=0)
+        self.niche_tab = niches
+        res.addTab(niches, "Neighbourhoods")
+        self._niche_run = None
         results = QWidget()
         _vbox(results, QLabel("Integration runs"), self.runs, res, margins=0)
         tabs = QTabWidget()
@@ -970,6 +1448,75 @@ class IntegrationSection(Section):
         self.ctx.offer("Concordance scatter", sc)
         self.ctx.offer("Bland–Altman", ba)
 
+    # -- neighbourhoods --
+
+    def _open_run(self, r):
+        self.vm.open(r["integration"], r["run_id"])
+        self._niche_run = (r["integration"], r["run_id"])
+        self.niche_tab.setEnabled(self._has_niches(r))
+        if self.niche_tab.isEnabled():
+            self._niche_reload(first=True)
+
+    @staticmethod
+    def _has_niches(r):
+        return (Path(r.get("folder") or "") / "niches.csv").exists()
+
+    @staticmethod
+    def _set_combo(combo, text):
+        if text is not None and combo.findText(str(text)) >= 0:
+            combo.setCurrentIndex(combo.findText(str(text)))
+
+    def _niche_reload(self, first=False):
+        if not self._niche_run:
+            return
+        mod = None if first else (self.niche_mod.currentText() or None)
+        d = self.vm.niches(*self._niche_run, modality=mod)
+        if not d:
+            return
+        if first:
+            for combo, items in ((self.niche_mod, d["modalities"]), (self.niche_pick, d["definition"]["names"])):
+                combo.blockSignals(True)
+                combo.clear()
+                combo.addItems(items)
+                combo.blockSignals(False)
+            self._set_combo(self.niche_mod, d["modality"])
+        base = d["modality"].split(":")[0]
+        self.niche_ds.blockSignals(True)
+        self.niche_ds.clear()
+        self.niche_ds.addItems(["(none)"] + [r["dataset"] for r in d["datasets"] if r["modality"] == base])
+        self.niche_ds.blockSignals(False)
+        self.niche_comp.show_spec(d["specs"]["composition"])
+        self.niche_abund.show_spec(d["specs"]["abundance"])
+        self.ctx.offer("Niche composition", d["specs"]["composition"])
+        self.ctx.offer("Niche abundance", d["specs"]["abundance"])
+        self.factors.set_rows(d.get("factors") or [])
+        self._niche_concordance()
+
+    def _niche_donor(self, row, sel):
+        ds = self.vm.dataset_of(row.get("donor"), self.niche_mod.currentText())
+        self._set_combo(self.niche_ds, ds)
+
+    def _niche_map(self):
+        ds = self.niche_ds.currentText()
+        if not self._niche_run or not ds or ds == "(none)":
+            return
+        d = self.vm.niches(*self._niche_run, modality=self.niche_mod.currentText() or None, dataset=ds)
+        if d and d.get("map_spec"):
+            self.niche_mapv.show_spec(d["map_spec"])
+            self.ctx.offer("Niche map", d["map_spec"])
+
+    def _niche_concordance(self):
+        niche = self.niche_pick.currentText()
+        if not niche:
+            return
+        try:
+            sc, ba = self.vm.niche_concordance_specs(niche)
+        except ValueError:
+            return
+        self.niche_sc.show_spec(sc)
+        self.niche_ba.show_spec(ba)
+        self.ctx.offer("Niche concordance", sc)
+
 
 # ---- Export ------------------------------------------------------------------------------
 
@@ -1071,5 +1618,6 @@ class ExportSection(Section):
                 self.status_line.fail(str(e))
 
 
-SECTION_CLASSES = {c.key: c for c in (AtlasSection, CohortsSection, DatasetsSection, PipelinesSection, DesignerSection,
-                                      RunsSection, ResultsSection, IntegrationSection, ExportSection)}
+SECTION_CLASSES = {c.key: c for c in (AtlasSection, CohortsSection, DatasetsSection, GenesSection, AnalysesSection,
+                                      PipelinesSection,
+                                      DesignerSection, RunsSection, ResultsSection, IntegrationSection, ExportSection)}

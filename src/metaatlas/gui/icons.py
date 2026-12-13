@@ -99,7 +99,17 @@ def _export(p):
     p.drawLine(QPointF(56, 10), QPointF(56, 26))
 
 
-DRAW = {"atlas": _atlas, "cohorts": _cohorts, "datasets": _datasets, "pipelines": _pipelines, "designer": _designer,
+def _genes(p):
+    for i, x in enumerate((14, 32, 50)):                  # a dot plot: dots of different sizes
+        for j, y in enumerate((14, 32, 50)):
+            r = (2, 4, 7)[(i + 2 * j) % 3]
+            p.setPen(QPen(INK if (i + j) % 2 else INK2, 3))
+            p.setBrush(INK if (i + j) % 2 else INK2)
+            p.drawEllipse(QPointF(x, y), r, r)
+    p.setBrush(Qt.NoBrush)
+
+
+DRAW = {"genes": _genes, "atlas": _atlas, "cohorts": _cohorts, "datasets": _datasets, "pipelines": _pipelines, "designer": _designer,
         "runs": _runs, "results": _results, "integration": _integration, "export": _export}
 
 

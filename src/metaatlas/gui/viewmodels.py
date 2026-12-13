@@ -238,7 +238,9 @@ class CohortsVM(ViewModel):
 class DatasetsVM(ViewModel):
     """Datasets: a filtered list, and one dataset's metadata, files, channels, object table
     and results; "Open in IBIF napari" (M7.4). For Xenium datasets (E1.8): QC, and the cells
-    at their positions coloured by cell type or by a gene."""
+    at their positions coloured by cell type or by a gene. For Visium datasets (E2.4): the
+    spots at their true size over the tissue image (`image_res`: lowres, hires or none), and
+    their spatial statistics (E2.6)."""
 
     def __init__(self, service):
         super().__init__(service)
@@ -250,34 +252,103 @@ class DatasetsVM(ViewModel):
         self.objects = None
         self.qc = None
         self.spatial = None
+        self.embedding = None
         self.genes = []
         self.color = "cell_type"
+        self.basis = None
+        self.image_res = "lowres"
+        self.sstats = None                 # Visium spatial statistics (E2.6)
+
+    COUNT_MODALITIES = ("xenium", "snrnaseq", "scrnaseq", "visium")
 
     @property
     def is_xenium(self) -> bool:
         return bool(self.current) and (self.current.get("record") or {}).get("modality") == "xenium"
 
+    @property
+    def is_visium(self) -> bool:
+        return bool(self.current) and (self.current.get("record") or {}).get("modality") == "visium"
+
+    @property
+    def is_spatial(self) -> bool:
+        """The Spatial view applies: Xenium cells, or Visium spots."""
+        return self.is_xenium or self.is_visium
+
+    @property
+    def has_counts(self) -> bool:
+        return bool(self.current) and (self.current.get("record") or {}).get("modality") in self.COUNT_MODALITIES
+
+    def _quiet(self, fn, *a, **kw):
+        """A call whose 'not available' (404) answer is normal: None, without an error shown."""
+        from ..service import ServiceError
+        try:
+            return fn(*a, **kw)
+        except ServiceError as e:
+            if e.status == 404:
+                return None
+            self.error = str(e)
+            self.changed("error")
+            return None
+
     def load_qc(self):
-        self.qc = self._try(self.service.dataset_qc, self.current["id"], release=self.release) if self.is_xenium else None
+        self.qc = self._quiet(self.service.dataset_qc, self.current["id"], release=self.release) \
+            if self.has_counts else None
         self.changed("qc")
         return self.qc
 
+    def show_embedding(self, basis=None, color=None, max_points=50000):
+        """The dataset's embedding (E2.1), coloured by a column or `gene:<symbol>`."""
+        if not self.has_counts:
+            self.embedding = None
+        else:
+            self.basis = basis or self.basis or "umap"
+            self.color = color or self.color
+            self.embedding = self._try(self.service.dataset_embedding, self.current["id"], basis=self.basis,
+                                       color=self.color, max_points=max_points) if basis or color else \
+                self._quiet(self.service.dataset_embedding, self.current["id"], basis=self.basis, color=self.color,
+                            max_points=max_points)
+            if self.embedding is None and basis is None and color is None:
+                self.basis = None
+        self.changed("embedding")
+        return self.embedding
+
+    def bin_cells(self, ix, iy, bins=200):
+        """The cells behind a clicked bin of the embedding (drill-down)."""
+        return self._try(self.service.dataset_bin, self.current["id"], view=self.basis or "umap", ix=ix, iy=iy,
+                         bins=bins)
+
     def find_genes(self, q=""):
         self.genes = (self._try(self.service.dataset_genes, self.current["id"], q=q or None, limit=50) or {}).get(
-            "genes", []) if self.is_xenium else []
+            "genes", []) if self.has_counts else []
         self.changed("genes")
         return self.genes
 
-    def colour_by(self, color="cell_type", max_points=20000):
-        """`color`: an object table column, or `gene:<symbol>`."""
+    def colour_by(self, color="cell_type", max_points=20000, image_res=None):
+        """`color`: an object table column, or `gene:<symbol>`. Visium: the spot map, over the
+        image at `image_res` (lowres, hires or none)."""
         if not self.current or not (self.current.get("objects")):
             self.spatial = None
+        elif self.is_visium:
+            self.color = color
+            self.image_res = image_res or self.image_res
+            self.spatial = self._try(self.service.dataset_spots, self.current["id"], color=color, res=self.image_res)
         else:
             self.color = color
             self.spatial = self._try(self.service.dataset_spatial, self.current["id"], color=color,
                                      max_points=max_points)
         self.changed("spatial")
         return self.spatial
+
+    def spatial_stats(self, genes=None, result=None, radius_um=150.0):
+        """Visium (E2.6): Moran's I of genes (None: every gene, the highest shown) and, with a
+        deconvolution `result`, the neighbourhood enrichment between its types."""
+        self.sstats = None
+        if self.is_visium and self.has_counts:
+            g = ",".join(genes) if isinstance(genes, (list, tuple)) else genes
+            self.sstats = self._try(self.service.dataset_spatial_stats, self.current["id"], genes=g or None,
+                                    result=result or None, radius_um=radius_um)
+        self.changed("sstats")
+        return self.sstats
 
     def search(self, where="", cohorts=(), release=None):
         self.where, self.cohorts, self.release = where, list(cohorts), release
@@ -289,12 +360,15 @@ class DatasetsVM(ViewModel):
         self.current = self._try(self.service.dataset, dataset, release=self.release)
         self.objects = self._try(self.service.dataset_objects, dataset, limit=50) if self.current and \
             self.current.get("objects") else None
-        self.qc = self.spatial = None
+        self.qc = self.spatial = self.embedding = None
         self.genes = []
         self.color = "cell_type"
+        self.basis = None
         self.changed("current")
-        if self.is_xenium:
+        if self.has_counts:
             self.load_qc()
+            self.show_embedding()
+        if self.is_spatial:
             self.colour_by("cell_type")
         return self.current
 
@@ -311,7 +385,113 @@ class DatasetsVM(ViewModel):
                 "tables": [f["path"] for f in files if f.get("role") == "table"],
                 "workspace": (obj.get("napari") or {}).get("workspace") if isinstance(obj.get("napari"), dict) else obj.get("napari"),
                 "labels": obj.get("labels") or {}, "voxel_um": voxel,
-                "channels": [c["name"] for c in self.current["channels"]]}
+                "channels": [c["name"] for c in self.current["channels"]],
+                "visium": (obj.get("napari") or {}).get("visium") if isinstance(obj.get("napari"), dict) else None}
+
+
+# ---- Genes (E2) ------------------------------------------------------------------------------
+
+
+class GenesVM(ViewModel):
+    """Genes across datasets (E2.2): a dot plot, a heat map (per type, or per donor within a
+    type) and a donor-aware violin with its pseudobulk test, over a selection of datasets;
+    types are the datasets' labels or atlas types through an integration run."""
+
+    def __init__(self, service):
+        super().__init__(service)
+        self.release = None
+        self.cohorts = []
+        self.modality = ["snrnaseq"]
+        self.integration = None          # {"name", "run"} or None
+        self.depth = None
+        self.types = []
+        self.suggestions = []
+        self.result = None
+        self.kind = None
+
+    def body(self, **extra) -> dict:
+        b = {"release": self.release, "modality": self.modality or None, "cohorts": self.cohorts or None}
+        if self.integration:
+            b.update(integration=self.integration, depth=self.depth)
+        if self.types:
+            b["types"] = self.types
+        return {k: v for k, v in {**b, **extra}.items() if v is not None}
+
+    def search(self, q):
+        self.suggestions = [g["symbol"] for g in (self._try(self.service.genes, q, limit=20) or [])] if q else []
+        self.changed("suggestions")
+        return self.suggestions
+
+    def dotplot(self, genes):
+        self.kind = "dotplot"
+        self.result = self._try(self.service.dotplot, self.body(genes=list(genes)))
+        self.changed("result")
+        return self.result
+
+    def heatmap(self, genes, type_=None):
+        self.kind = "heatmap"
+        self.result = self._try(self.service.heatmap, self.body(genes=list(genes), type=type_ or None))
+        self.changed("result")
+        return self.result
+
+    def violin(self, gene, contrast=None):
+        self.kind = "violin"
+        self.result = self._try(self.service.violin, self.body(gene=gene, contrast=list(contrast) if contrast else None))
+        self.changed("result")
+        return self.result
+
+    def region_summary(self, gene=None, result=None, type_=None):
+        """A gene, or a deconvolved type's proportion (`result` method@reference), per region and donor."""
+        self.kind = "region summary"
+        b = {k: v for k, v in self.body(gene=gene, result=result, type=type_).items() if k not in ("integration", "depth")}
+        if type_:
+            b.pop("types", None)
+        self.result = self._try(self.service.region_summary, b)
+        self.changed("result")
+        return self.result
+
+
+# ---- Analyses ------------------------------------------------------------------------------
+
+
+class AnalysesVM(ViewModel):
+    """Unsupervised analysis runs (E4.12): a run's embedding coloured by cluster, donor, batch,
+    gene, state or pseudotime; its stability, markers and flagged clusters; a trajectory's
+    progression per donor and a gene along pseudotime per cohort with donor points."""
+
+    def __init__(self, service):
+        super().__init__(service)
+        self.runs = []
+        self.current = None          # (name, run)
+        self.summary = None
+        self.embedding = None
+        self.trajectory = None
+
+    def load(self):
+        self.runs = self._try(self.service.analyses) or []
+        self.changed("runs")
+        return self.runs
+
+    def open(self, name, run):
+        self.current = (name, run)
+        self.summary = self._try(self.service.analysis_run, name, run)
+        self.changed("summary")
+        return self.summary
+
+    def color(self, color="cluster", space="integrated"):
+        if not self.current:
+            return None
+        self.embedding = self._try(self.service.analysis_embedding, *self.current, color=color, space=space)
+        self.changed("embedding")
+        return self.embedding
+
+    def lineage(self, trajectory, gene=None, bins=10):
+        if not self.current:
+            return None
+        kw = {"bins": bins, **({"gene": gene} if gene else {})}
+        self.trajectory = self._try(self.service.analysis_trajectory, *self.current, trajectory, **kw)
+        self.changed("trajectory")
+        return self.trajectory
 
 
 # ---- Pipelines -----------------------------------------------------------------------------
@@ -653,6 +833,41 @@ class IntegrationVM(ViewModel):
                 for r in self.nodes_with_concordance(depth)]
         title = f"Bias ({rows and self.nodes_with_concordance(depth)[0]['b']} − {rows and self.nodes_with_concordance(depth)[0]['a']}), depth {depth}"
         return ps.forest(rows, title=title, xtitle="Bias in proportion (95% CI)")
+
+    # -- neighbourhoods (E3.8) --
+
+    def niches(self, name, run, modality=None, dataset=None):
+        """A run's neighbourhoods: definition, abundance per donor, concordance, bias factors,
+        and (with ``dataset``) the niche map of one section."""
+        self.niche_data = self._try(self.service.integration_niches, name, run,
+                                    modality=modality, dataset=dataset)
+        self.changed("niches")
+        return self.niche_data
+
+    def niche_concordance_specs(self, niche, a=None, b=None) -> tuple[dict, dict]:
+        """Concordance and Bland–Altman of one niche's abundance between two modalities."""
+        d = getattr(self, "niche_data", None) or {}
+        conc = [r for r in d.get("concordance") or [] if r["niche"] == niche
+                and (a is None or r["a"] == a) and (b is None or r["b"] == b)]
+        if not conc:
+            raise ValueError(f"no concordance for niche {niche!r}")
+        c = conc[0]
+        a, b = c["a"], c["b"]
+        by = defaultdict(dict)
+        for r in d.get("abundance") or []:
+            if r["niche"] == niche:
+                by[r["donor"]][r["modality"]] = r["proportion"]
+        rows = [{"donor": k, a: v[a], b: v[b]} for k, v in sorted(by.items()) if a in v and b in v]
+        return (ps.concordance(rows, a, b, niche),
+                ps.bland_altman(rows, a, b, c["bias"], c["loa_low"], c["loa_high"], niche))
+
+    def dataset_of(self, donor, modality) -> str | None:
+        """The first dataset of a donor in a modality (a picked donor opens its map)."""
+        mod = modality.split(":")[0]
+        for r in (getattr(self, "niche_data", None) or {}).get("datasets") or []:
+            if r["donor"] == donor and r["modality"] == mod:
+                return r["dataset"]
+        return None
 
 
 # ---- Export --------------------------------------------------------------------------------

@@ -26,7 +26,8 @@ def _marker(ch):
     return ch.get("marker") or ch["name"]
 
 
-def check(spec: PipelineSpec, dataset: dict, channels: list[dict], has_input: bool = True) -> Fit:
+def check(spec: PipelineSpec, dataset: dict, channels: list[dict], has_input: bool = True,
+          missing_input: str = "no image file (role raw) to run on") -> Fit:
     req = spec.requires
     reasons: list[str] = []
     if req.modality and dataset["modality"] not in req.modality:
@@ -51,7 +52,7 @@ def check(spec: PipelineSpec, dataset: dict, channels: list[dict], has_input: bo
         else:
             mapping[role] = int(matches[0]["index"])
     if not has_input:
-        reasons.append("no image file (role raw) to run on")
+        reasons.append(missing_input)
     return Fit(dataset["id"], not reasons, mapping, reasons)
 
 
@@ -61,6 +62,7 @@ def check_all(catalog, spec: PipelineSpec, datasets=None, release=None) -> list[
     chans = pd.DataFrame(catalog.records("channel", release=release))
     files = catalog.records("file", release=release)
     has_raw = {f["dataset"] for f in files if f.get("role") == "raw" or f.get("format") == "image"}
+    has_visium = {f["dataset"] for f in files if f.get("format") == "visium"}
     targets = list(ds) if datasets is None else list(datasets)
     out = []
     for d in targets:
@@ -68,6 +70,10 @@ def check_all(catalog, spec: PipelineSpec, datasets=None, release=None) -> list[
             out.append(Fit(d, False, reasons=["no such dataset in the catalogue"]))
             continue
         ch = chans[chans["dataset"] == d].to_dict("records") if len(chans) else []
+        if spec.adapter == "deconvolution":
+            out.append(check(spec, ds[d], ch, has_input=d in has_visium,
+                             missing_input="no Visium output (a file with format visium) to run on"))
+            continue
         needs_image = spec.adapter in ("ibif-napari", "vtea-core", "external-command")
         out.append(check(spec, ds[d], ch, has_input=(d in has_raw) or not needs_image))
     return out

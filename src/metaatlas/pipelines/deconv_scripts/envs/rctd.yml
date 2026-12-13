@@ -1,0 +1,19 @@
+# conda env create -f rctd.yml, then install spacexr (RCTD) from GitHub, pinned to a commit you
+# record (docs/deconvolution.md):
+#   conda run -n metaatlas-rctd Rscript -e 'remotes::install_github("dmcable/spacexr@<commit>", build_vignettes=FALSE, upgrade="never")'
+#   conda run -n metaatlas-rctd Rscript -e 'library(spacexr); cat(as.character(packageVersion("spacexr")))'
+name: metaatlas-rctd
+channels: [conda-forge]
+dependencies:
+  - r-base=4.3
+  - r-matrix
+  - r-jsonlite
+  - r-remotes
+  - r-doparallel
+  - r-foreach
+  - r-quadprog
+  - r-readr
+  - r-pals
+  - r-ggplot2
+  - r-reshape2
+  - r-fields

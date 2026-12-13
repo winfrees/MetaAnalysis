@@ -133,7 +133,8 @@ class ObjectStore:
         expression_info = None
         if getattr(table, "expression", None) is not None:   # counts go to the expression store (E1.3)
             e = table.expression
-            expression_info = expr.write(table.dataset, e["matrix"], e["features"], e["cell_ids"], e.get("meta"))
+            expression_info = expr.write(table.dataset, e["matrix"], e["features"], e["cell_ids"], e.get("meta"),
+                                         e.get("embeddings"))
         else:
             expr.remove(table.dataset)
         _parquet_safe(table.dictionary).to_parquet(tmp / "dictionary.parquet", index=False)

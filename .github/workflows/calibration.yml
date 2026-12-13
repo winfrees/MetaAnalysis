@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e ".[omics,pipelines,bayes,report]" "vtea-core @ git+https://github.com/winfrees/vtea-python@b2badb09d2595ce529100af7a06ddcf00e8f2799#subdirectory=packages/vtea-core"
+      - run: pip install -e ".[omics,pipelines,bayes,report]" "vtea-core @ git+https://github.com/winfrees/vtea-python@76cee79094c5ac7b2a343d00ce547e22e6b152af#subdirectory=packages/vtea-core"
       - run: pip install --no-deps "ibif-napari @ git+https://github.com/CU-IBIF/Napari_Cellpose@c3bde203b66f8aabf362fe9f552a82fe3fe6325d"
       - run: metaatlas-vv generate vv/truth
       - run: metaatlas-vv run vv/truth vv/results --strict --only VV-H-02 VV-STAT-01 VV-STAT-02 VV-STAT-03 VV-STAT-04 VV-STAT-05 VV-STAT-06 VV-STAT-07 VV-STAT-08 VV-STAT-09

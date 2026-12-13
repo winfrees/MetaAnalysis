@@ -1,9 +1,11 @@
 """`metaatlas-vv`: the verification and validation suite.
 
-    metaatlas-vv generate vv/truth [--quick] [--seed N] [--omics] [--xenium]   the synthetic atlas (truth);
+    metaatlas-vv generate vv/truth [--quick] [--seed N] [--omics] [--xenium] [--visium]   the synthetic atlas;
                                                        --omics adds tier S3 (snRNA-seq AnnData),
                                                        --xenium tier S4 (Xenium bundles)
-    metaatlas-vv run vv/truth vv/results [--only ID ...] [--limits FILE] [--db URL] [--strict]
+                                                       --visium tier S3b (Space Ranger outputs)
+    metaatlas-vv run vv/truth vv/results [--only ID|AREA ...] [--skip ID|AREA ...] [--limits FILE] [--db URL] [--strict]
+    metaatlas-vv merge vv/results SHARD ... [--strict]      one report from shards of the suite
     metaatlas-vv report vv/results                         report.html + report.md
     metaatlas-vv all vv [--quick] [--strict] [--db URL]    generate + run + report
     metaatlas-vv hash vv/truth                             SHA-256 of the generated truth
@@ -13,7 +15,10 @@
 
 --db runs the catalogue checks on PostgreSQL (one temporary database per check), e.g.
 postgresql+psycopg://postgres@localhost/postgres. --strict exits with status 1 unless every
-requirement gated at the current milestone passed; NOT RUN counts as a failure.
+requirement gated at the current milestone passed; NOT RUN counts as a failure. With --only or
+--skip (a shard of the suite), only the selected requirements count; `merge` gates over all of
+them, so a requirement that no shard selected fails it. --only and --skip take IDs (VV-UNS-15) or
+areas' codes (UNS: every VV-UNS-*).
 """
 from __future__ import annotations
 
@@ -24,7 +29,7 @@ from pathlib import Path
 
 from . import report
 from .requirements import CURRENT_MILESTONE, markdown
-from .run import run, strict_ok
+from .run import merge, run, strict_ok
 from .synth.atlas import AtlasSpec, folder_hash, generate, quick_spec
 
 
@@ -36,6 +41,7 @@ def main(argv=None):
     g.add_argument("truth")
     g.add_argument("--omics", action="store_true", help="add tier S3: snRNA-seq AnnData files (needs anndata)")
     g.add_argument("--xenium", action="store_true", help="add tier S4: Xenium bundles, v1 and 5K panels (needs h5py)")
+    g.add_argument("--visium", action="store_true", help="add tier S3b: Visium Space Ranger outputs (needs h5py)")
     r = sub.add_parser("run")
     r.add_argument("truth")
     r.add_argument("results")
@@ -47,6 +53,10 @@ def main(argv=None):
     h.add_argument("truth")
     dm = sub.add_parser("demo")
     dm.add_argument("folder")
+    mg = sub.add_parser("merge")
+    mg.add_argument("results")
+    mg.add_argument("shards", nargs="+")
+    mg.add_argument("--strict", action="store_true")
     rq = sub.add_parser("requirements")
     rq.add_argument("--out", help="write to this file (UTF-8) instead of standard output")
     for sp in (g, a):
@@ -54,6 +64,7 @@ def main(argv=None):
         sp.add_argument("--seed", type=int)
     for sp in (r, a):
         sp.add_argument("--only", nargs="+")
+        sp.add_argument("--skip", nargs="+")
         sp.add_argument("--limits", help="JSON file overriding acceptance limits")
         sp.add_argument("--db", help="PostgreSQL server URL (default: SQLite)")
         sp.add_argument("--strict", action="store_true")
@@ -78,6 +89,12 @@ def main(argv=None):
     if args.cmd == "report":
         print(report.write(args.results))
         return 0
+    if args.cmd == "merge":
+        doc = merge(args.results, args.shards)
+        path = report.write(args.results)
+        ok = strict_ok(doc)
+        print(f"report: {path}  ({len(args.shards)} shards; gate {doc['milestone']}: {'PASSED' if ok else 'NOT PASSED'})")
+        return 0 if (ok or not args.strict) else 1
 
     def spec():
         s = quick_spec() if args.quick else AtlasSpec()
@@ -96,15 +113,19 @@ def main(argv=None):
             from .synth import xenium
             s4 = xenium.add(args.truth)
             print(f"tier S4: {s4['datasets']} Xenium section(s), panels {s4['panels']}")
+        if args.visium:
+            from .synth import visium
+            s3b = visium.add(args.truth)
+            print(f"tier S3b: {s3b['datasets']} Visium section(s), {s3b['field_um']:.0f} µm fields")
         return 0
     truth = Path(args.truth) if args.cmd == "run" else Path(args.folder) / "truth"
     results = Path(args.results) if args.cmd == "run" else Path(args.folder) / "results"
     if args.cmd == "all":
         generate(truth, spec())
     limits = json.loads(Path(args.limits).read_text(encoding="utf-8")) if args.limits else None
-    doc = run(truth, results, args.only, limits, args.db, args.milestone)
+    doc = run(truth, results, args.only, limits, args.db, args.milestone, skip=args.skip)
     path = report.write(results)
-    ok = strict_ok(doc)
+    ok = strict_ok(doc, selected_only=bool(args.only or args.skip))
     print(f"report: {path}  (gate {args.milestone}: {'PASSED' if ok else 'NOT PASSED'})")
     return 0 if (ok or not args.strict) else 1
 

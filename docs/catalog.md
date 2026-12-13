@@ -67,13 +67,16 @@ of kidney), `defined_by` (`whole-specimen`, `annotation`, `segmentation`, `other
 `xenium`, `merfish`, `snrnaseq`, `scrnaseq`, `lmd-proteomics`, `other`), `assay` (an OBI or
 EFO term), `imaging_method` (an FBbi term), `instrument`, `voxel_z_um`, `voxel_y_um`,
 `voxel_x_um`, `qc` (`pending`, `passed`, `failed`), `panel` (a gene panel's id, for Xenium),
-`source_release` (the atlas data release it came from, e.g. `v21`), and batch keys as columns starting with
+`source_release` (the atlas data release it came from, e.g. `v21`), `adjacent`,
+`adjacent_distance_um` and `adjacent_transform` (an adjacent section of the same specimen,
+the distance between them, and an optional affine JSON file; see
+[integration.md](integration.md#adjacent-sections-e311)), and batch keys as columns starting with
 `batch.`, e.g. `batch.site`, `batch.run`.
 
 **files**: `dataset`, `path` (relative to the manifest folder, or absolute; a file or a
 folder such as an IBIF workspace or a SpatialData store), `role` (`raw`, `labels`, `table`,
 `workspace`, `omics`, `other`), `format` (which reader opens it: `ibif-workspace`,
-`ibif-table`, `vtea-table`, `anndata`, `spatialdata`, `xenium`, `table`, `image`, `other`; see
+`ibif-table`, `vtea-table`, `anndata`, `spatialdata`, `xenium`, `visium`, `table`, `image`, `other`; see
 [objects.md](objects.md)), `sha256` (optional: if given, the file must match it). The
 catalogue measures every file's size and SHA-256 at import. A folder's checksum covers every
 file in it (path and content), so adding, removing or changing any file changes it.
@@ -105,7 +108,7 @@ imported while there is any error; warnings do not stop an import.
 | Unknown sheet or column; wrong value or type; value outside the allowed list | `unknown_sheet`, `unknown_column`, pydantic codes such as `literal_error`, `greater_than` |
 | An ID defined twice | `duplicate_id` |
 | A reference to something that does not exist (donor, specimen, cohort, region, reagent, panel) | `unknown_reference` |
-| A dataset's region belonging to another specimen | `inconsistent_reference` |
+| A dataset's region, or its adjacent section, belonging to another specimen | `inconsistent_reference` |
 | A cohort query that does not parse or uses unknown donor columns | `invalid_query` |
 | A malformed ontology or reagent identifier | `invalid_term` |
 | A well-formed term that is not in the snapshot, or is obsolete (with its replacement, if any); an RRID not in the resolved-RRID cache | `unknown_term` |
