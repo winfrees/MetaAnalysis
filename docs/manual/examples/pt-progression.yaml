@@ -1,0 +1,14 @@
+metaatlas_experiment_version: 1
+name: pt-progression
+description: How far along PT injury and repair are AKI and CKD donors?
+release: r1
+source: {objects: ingested}
+select:
+  cohorts: [REF, AKI, CKD]
+  modality: [snrnaseq]
+design:
+  unit: donor
+  outcomes:
+    - progression: {analysis: kidney-states@1, trajectory: pt}
+    - along_pseudotime: {analysis: kidney-states@1, trajectory: pt, genes: [HAVCR1, SPP1, LRP2], bins: 5}
+  contrasts: [[AKI, REF], [CKD, REF]]

@@ -58,12 +58,14 @@ metaatlas-vv all vv --strict                     # the V&V suite; open vv/result
 ```
 
 The catalogue and manifest format are described in [docs/catalog.md](docs/catalog.md), and the
-V&V suite in [docs/vv/README.md](docs/vv/README.md).
+V&V suite in [docs/vv/README.md](docs/vv/README.md). The [user manual](docs/manual/README.md) walks
+through the workflows.
 
 ## Documents
 
 | Document | What it covers |
 |---|---|
+| [docs/manual/README.md](docs/manual/README.md) | **The user manual:** concepts, installing, and nine worked workflows on the demo atlas, with screenshots. Start here |
 | [docs/PLAN.md](docs/PLAN.md) | Goals, architecture, data model, pipeline and experiment engine, GUI, milestones and tasks, risks, decisions |
 | [docs/VV_PLAN.md](docs/VV_PLAN.md) | Verification and validation program: requirements with acceptance criteria, the synthetic atlas with planted effects, statistical calibration, test levels, traceability and release gates |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | The accepted design decisions and their consequences |

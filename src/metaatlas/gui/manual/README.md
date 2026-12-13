@@ -15,13 +15,14 @@ command line (`metaatlas --help`), and every action calls the same service.
 4. [Cohorts](#4-cohorts)
 5. [Datasets](#5-datasets)
 6. [Genes](#6-genes)
-7. [Pipelines](#7-pipelines)
-8. [Experiment designer](#8-experiment-designer)
-9. [Runs](#9-runs)
-10. [Results](#10-results)
-11. [Integration](#11-integration)
-12. [Export](#12-export)
-13. [Working with a server](#13-working-with-a-server)
+7. [Analyses](#7-analyses)
+8. [Pipelines](#8-pipelines)
+9. [Experiment designer](#9-experiment-designer)
+10. [Runs](#10-runs)
+11. [Results](#11-results)
+12. [Integration](#12-integration)
+13. [Export](#13-export)
+14. [Working with a server](#14-working-with-a-server)
 
 ## 1. Starting
 
@@ -118,6 +119,8 @@ row** puts the cohort on the clipboard as a row of `cohorts.csv`.
 | QC | Xenium datasets only: QC passed or failed, the reasons, and every metric with its limit |
 | Spatial | Xenium: the cells at their positions (µm), coloured by cell type or by a gene's counts. Visium: the spots at their true size over the tissue image |
 
+![A Xenium section coloured by LRP2](images/datasets-xenium.png)
+
 **Spatial (Xenium).**
 - **Colouring:** **Cell type** colours the cells by type. To colour by a gene, type the
   start of its name, then pick it from the list of genes on the dataset's panel, or press
@@ -126,6 +129,13 @@ row** puts the cohort on the clipboard as a row of `cohorts.csv`.
   not shown as 0.
 - **Large sections:** above 20,000 cells, the cells are binned on a grid. Each bin shows its
   mean count, or its most common cell type.
+
+![Xenium QC](images/datasets-xenium-qc.png)
+
+**QC (Xenium).** One row per metric, with its value, its limit and whether it passed. A dataset
+that fails names the metrics that failed. The same table comes from `metaatlas xenium qc`.
+
+![A Visium section coloured by each spot's dominant deconvolved type](images/datasets-visium.png)
 
 **Spatial (Visium).**
 - **What is drawn:** each spot under tissue is drawn at its true diameter (55 µm) and
@@ -139,6 +149,15 @@ row** puts the cohort on the clipboard as a row of `cohorts.csv`.
 - **In napari:** **Open in IBIF napari** adds the hires H&E, scaled to µm, and the spots as
   points 55 µm across, with every spot's columns as properties.
 
+![Spatial statistics of a Visium section](images/datasets-visium-stats.png)
+
+**Spatial statistics (Visium).** Enter genes (or leave the box empty for every gene; the
+highest are shown), pick a deconvolution result and a radius, and press **Compute**.
+- **Moran's I:** the spatial autocorrelation of each gene, shaded by its z-score.
+- **Enrichment:** for each pair of deconvolved types, whether the second is more (red) or less
+  (blue) common than chance around the first.
+- **Drill-down:** click a gene's bar to map it, or a cell of the matrix to map its *from* type.
+
 **Open in IBIF napari** opens the dataset in napari, in the same process:
 - its IBIF napari workspace, if the object table came from one, or else its image files;
 - its objects as points at their centroids, at the dataset's voxel size, coloured by cell
@@ -146,6 +165,8 @@ row** puts the cohort on the clipboard as a row of `cohorts.csv`.
 
 For a Xenium dataset this shows its cells. The bundle's own images and cell boundaries will open
 once IBIF napari has its Xenium reader.
+
+![A snRNA-seq dataset's UMAP](images/datasets-embedding.png)
 
 **Single-cell datasets (snRNA-seq, scRNA-seq).** Two more tabs:
 - **Embedding:** the UMAP (or PCA, or any embedding in the file), coloured by cell type or, after
@@ -183,7 +204,45 @@ Genes across the datasets of a selection.
 Cells of datasets that do not measure a gene, such as a Xenium panel without it, are left out
 for that gene, never counted as 0.
 
-## 7. Pipelines
+## 7. Analyses
+
+![An analysis run's embedding, coloured by PT pseudotime](images/analyses-pseudotime.png)
+
+The Analyses section shows unsupervised analysis runs (`docs/unsupervised.md`). Pick a run in
+**Run**; it has three tabs.
+
+**Embedding.** The first two integrated (Harmony) or PCA dimensions of every cell.
+- **Colour:** the chosen clusters, a resolution's clusters (`cluster@0.5`), the cells' own
+  labels, donor, cohort or dataset, a state (`state:PT failed`), or a trajectory's pseudotime
+  (`pseudotime:pt`; cells outside its scope are grey).
+- **A gene:** type it in the box beside **Colour** and press Enter to colour by its log1p counts
+  per 10,000.
+- **Space:** the integrated embedding or the PCA before integration, to see what integration
+  changed.
+- **Large runs:** above 50,000 cells the cells are binned.
+
+![Cluster stability, markers and flags](images/analyses-clusters.png)
+
+**Clusters.**
+- **Summary line:** the chosen resolution, how well batches mix before and after integration
+  (iLISI), and how well labels separate (silhouette).
+- **Stability:** for each resolution, the agreement (ARI) between Leiden seeds and with a share
+  of donors left out. Click a resolution to recolour the embedding by its clusters.
+- **Markers:** the top genes of each cluster (log2 fold against the other cells).
+- **Cluster table:** cells and donors per cluster. A cluster made mostly of one donor's or one
+  dataset's cells is flagged: it is more likely a batch than a cell type. In the demo, cluster 7
+  is one donor's 69 cells.
+
+![Each donor's progression along the PT trajectory](images/analyses-lineages.png)
+
+**Lineages.**
+- **Progression:** each donor's mean pseudotime along a trajectory, by cohort. One point is
+  one donor; click a point to open the donor in the Atlas.
+- **A gene along pseudotime:** pick the gene; one line per cohort over one point per donor and
+  pseudotime bin. The statistics of both come from an experiment (`progression` and
+  `along_pseudotime` outcomes), not from this view.
+
+## 8. Pipelines
 
 ![The pipeline registry](images/pipelines.png)
 
@@ -197,7 +256,7 @@ versions field by field.
 
 Importing the same content again does not make a new version.
 
-## 8. Experiment designer
+## 9. Experiment designer
 
 ![The experiment designer](images/designer.png)
 
@@ -221,7 +280,7 @@ The buttons:
   as `metaatlas experiment run` uses.
 - **Run:** starts the experiment in the background and opens **Runs**.
 
-## 9. Runs
+## 10. Runs
 
 ![Runs](images/runs.png)
 
@@ -235,7 +294,7 @@ The section has three lists:
 The view refreshes every two seconds. **Cancel run** asks a pipeline run to stop before each
 dataset's next step.
 
-## 10. Results
+## 11. Results
 
 ![Results](images/results.png)
 
@@ -257,7 +316,7 @@ optionally a cell type and a colour. The plot tabs:
 The models and their scales are described in the statistics documentation
 (`docs/statistics.md`).
 
-## 11. Integration
+## 12. Integration
 
 ![The mapping editor](images/integration.png)
 
@@ -283,7 +342,20 @@ onto it.
   0.
 - **Missingness:** why each donor lacks a modality.
 
-## 12. Export
+![Niches of an integration run](images/integration-niches.png)
+
+**Neighbourhoods.** For a run with niches (`docs/integration.md`), the **Neighbourhoods** tab
+shows:
+- **Modality:** the niche proportions per donor for each modality, including
+  `visium:corrected` when the spot bias correction ran.
+- **Composition:** niche × cell type. Click a niche to show its concordance between modalities.
+- **Niches per donor:** click a donor's bar to open their section's niche map.
+- **Niche map:** Visium spots at their true size over the H&E, or imaging window centres,
+  coloured by niche.
+- **Spot bias factors:** each type's factor, its donor-bootstrap interval, and whether it was
+  applied.
+
+## 13. Export
 
 ![Export](images/export.png)
 
@@ -298,7 +370,7 @@ onto it.
 - **RO-Crate…:** copies the whole run folder (spec, design, aggregates, statistics,
   provenance) with an RO-Crate description.
 
-## 13. Working with a server
+## 14. Working with a server
 
 A store can be served to the desktop application on other computers, and later to the web
 application:

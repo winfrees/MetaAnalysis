@@ -1,0 +1,16 @@
+metaatlas_experiment_version: 1
+name: xenium-pt-injury
+description: PT injury genes in AKI against the reference, Xenium pseudobulk
+release: r1
+source: {objects: ingested}
+select:
+  cohorts: [REF, AKI]
+  modality: [xenium]
+  qc: [passed]
+  where: "id != 'D0002-S1-xenium'"   # failed `metaatlas xenium qc`
+design:
+  unit: donor
+  outcomes:
+    - expression: {genes: [HAVCR1, LRP2], types: ["1"]}   # graph-based cluster 1: PT in the demo
+  contrasts: [[AKI, REF]]
+  batch: [panel.family]
