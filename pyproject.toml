@@ -58,7 +58,8 @@ metaatlas = ["ontology/data/*", "catalog/migrations/*.ini", "catalog/migrations/
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["req(id): the V&V requirement a test provides evidence for"]
+markers = ["req(id): the V&V requirement a test provides evidence for",
+           "vv_suite: runs the whole V&V suite (about 13 min); CI runs it nightly on macOS and Windows"]
 
 [tool.ruff]
 line-length = 100

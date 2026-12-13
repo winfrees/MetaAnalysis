@@ -22,6 +22,7 @@ def _missing(req):
                                      else importlib.util.find_spec(MODULES.get(n, n)) is None)]
 
 
+@pytest.mark.vv_suite
 @pytest.mark.req(*[r.id for r in gated() if not r.planned])
 def test_quick_suite_passes(atlas, tmp_path):
     """Every gated requirement passes, except those whose optional tool is not installed here:
