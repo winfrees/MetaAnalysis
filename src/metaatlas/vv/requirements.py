@@ -84,6 +84,14 @@ LIMITS = {
     "uns09_region": 0.80,        # donors whose injured-region PT is further along than their cortex PT
     "uns09_boot": 200,           # bootstrap draws per donor (sampling variance)
     "uns09_reps": 1000,          # simulated draws for the expected CCC
+    "uns10_sketch_share": 0.25,  # a sketch of this share of S5's nuclei (VV-UNS-10)
+    "uns10_ari": 0.90,           # projected clusters against the full run / the planted types
+    "uns10_accuracy": 0.95,      # projected cells in their planted population's cluster
+    "uns10_rho": 0.85,           # projected cells' PT pseudotime against the planted position
+    "uns10_cells": 5_000_000,    # cells of one technology for the scale test
+    "uns10_sketch": 50_000,
+    "uns10_budget_s": 1200,
+    "uns10_memory_gb": 8,
     "uns13_precision": 0.90,     # a node state on the accepted node: share planted myofibroblasts
     "uns07_pairs": 0.95,         # protein cells whose cluster is matched to an RNA cluster of its type
     "uns07_bridge": 0.95,        # … by the same cells alone (post-Xenium IF)
@@ -1171,6 +1179,20 @@ REQUIREMENTS += [
        "imaging's donors shuffled: found to disagree",
        "injured-region PT further along than cortex PT in ≥ 80 % of donors"),
       "validation", "A", "E4", ("G4", "G5"), "uns09_progression", needs=("leidenalg",)),
+    R("VV-UNS-10", "Unsupervised", "Analyses are reproducible and traceable, and scale",
+      "The same analysis spec, release and seed shall give identical results, and every run shall name its spec "
+      "version and hash, release, seed, datasets (with their object tables' hashes) and software; with a sketch, "
+      "the pipeline shall run on a stratified sketch and project every other cell (PCA, the integration shift, "
+      "clusters and pseudotime by neighbours); 5×10⁶ cells of one technology shall be sketched and projected "
+      "within the budget; a run shall be submittable to a local process or SLURM (GPU) with the same code (E4.0).",
+      "unsupervised.run (run.json; _project); unsupervised.sketch; unsupervised.submit; spec sketch, compute",
+      "Test: S5's snRNA-seq analysis run twice; a sketch of a quarter of its nuclei run twice and compared with the "
+      "full run and the truth; 5×10⁶ synthetic cells (8 types, 4 batches) sketched to 50 000 and projected.",
+      ("identical results twice; the run names version, hash, release, seed, hashed datasets, software",
+       "sketch: every cell, identical twice, ARI ≥ 0.90 with the full run, ≥ 95 % in their population's "
+       "cluster, projected pseudotime Spearman ≥ 0.85",
+       "5×10⁶ cells within 1200 s and 8 GB, ARI ≥ 0.90"),
+      "verification", "A", "E4", ("G4", "G5"), "uns10_scale", needs=("leidenalg", "harmonypy")),
     R("VV-UNS-12", "Unsupervised", "Trajectories work between any user-defined states",
       "Cell states shall be definable by marker rules, labels (a cell's own, or an annotation source's), "
       "clusters of the analysis and atlas hierarchy nodes (through a registered hierarchy version and its "
@@ -1202,6 +1224,20 @@ REQUIREMENTS += [
        "own acceptance refused; new version with the node and mapping; the proposal names it",
        "node state finds the cluster's cells (≥ 90 % planted myofibroblasts); the run names the version"),
       "validation", "A", "E4", ("G4", "G5"), "uns13_proposals", needs=("leidenalg",)),
+    R("VV-UNS-14", "Unsupervised", "Only adjudicated markers are pooled",
+      "An imaging marker shall be pooled across sites only with an accepted marker comparability record: a "
+      "proposal with evidence (distributions after normalisation, the agreement of cell-type levels between "
+      "sites, bridging samples where given), accepted or rejected by an adjudicator who is not its author; an "
+      "analysis that requires records shall leave the other markers out and list them with the reason (E4.17).",
+      "unsupervised.comparability (evidence, propose, adjudicate, accepted, status); unsupervised.features "
+      "(imaging_columns: allowed); spec features.comparability; curation",
+      "Test: S5's imaging at two sites with a planted marker specific at one site only; a record proposed for "
+      "every pooled marker; its author's adjudication; the others adjudicated by the evidence, one left "
+      "undecided; an analysis requiring records and one not.",
+      ("the planted marker's evidence says not comparable; every other marker's says comparable",
+       "the author cannot adjudicate their own record",
+       "requiring records: exactly the accepted markers pooled; rejected and undecided listed as left out"),
+      "verification", "A", "E4", ("G4", "G5"), "uns14_markers", needs=("leidenalg",)),
     R("VV-UNS-07", "Unsupervised", "RNA and protein clusters are matched",
       "Each imaging (protein) cluster shall be matched to an RNA cluster from shared markers (by HGNC target), "
       "the cells' labels (through the hierarchy) and, on post-Xenium IF sections, the same cells, with a "

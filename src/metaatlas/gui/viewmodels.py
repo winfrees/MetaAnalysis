@@ -466,6 +466,9 @@ class AnalysesVM(ViewModel):
         self.summary = None
         self.embedding = None
         self.trajectory = None
+        self.map = None
+        self.pairs = []
+        self.match = None
 
     def load(self):
         self.runs = self._try(self.service.analyses) or []
@@ -492,6 +495,24 @@ class AnalysesVM(ViewModel):
         self.trajectory = self._try(self.service.analysis_trajectory, *self.current, trajectory, **kw)
         self.changed("trajectory")
         return self.trajectory
+
+    def tissue(self, dataset, color="cluster"):
+        """A spatial dataset of the run at the tissue, coloured by cluster, state or pseudotime."""
+        if not self.current:
+            return None
+        self.map = self._try(self.service.analysis_map, *self.current, dataset=dataset, color=color)
+        self.changed("map")
+        return self.map
+
+    def correspondences(self):
+        self.pairs = self._try(self.service.analysis_correspondences) or []
+        self.changed("correspondences")
+        return self.pairs
+
+    def correspondence(self, cid):
+        self.match = self._try(self.service.analysis_correspondence, cid)
+        self.changed("correspondence")
+        return self.match
 
 
 # ---- Pipelines -----------------------------------------------------------------------------

@@ -127,6 +127,9 @@ def cases(service) -> list[tuple[str, dict, str]]:
         ("analysis_run", {"name": "no-such-analysis", "run": "r"}, "error"),
         ("analysis_embedding", {"name": "no-such-analysis", "run": "r"}, "error"),
         ("analysis_trajectory", {"name": "no-such-analysis", "run": "r", "trajectory": "pt"}, "error"),
+        ("analysis_map", {"name": "no-such-analysis", "run": "r", "dataset": "d"}, "error"),
+        ("analysis_correspondences", {}, "equal"),
+        ("analysis_correspondence", {"cid": "nope"}, "error"),
     ])
 
 
@@ -146,6 +149,9 @@ def _analysis_cases(an) -> list:
         ("analysis_trajectory", {**ar, "trajectory": "ec"}, "equal"),
         ("analysis_trajectory", {**ar, "trajectory": "nope"}, "error"),
         ("analysis_trajectory", {**ar, "trajectory": "pt", "gene": "NOT-A-GENE"}, "error"),
+        ("analysis_map", {**ar, "dataset": "not-in-the-run"}, "error"),
+        ("analysis_correspondences", {}, "equal"),
+        ("analysis_correspondence", {"cid": "nope"}, "error"),
     ]
 
 

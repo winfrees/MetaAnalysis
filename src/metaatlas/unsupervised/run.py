@@ -52,7 +52,7 @@ def _now():
 def _versions():
     from importlib import metadata
     out = {"python": platform.python_version(), "numpy": np.__version__}
-    for p in ("metaatlas", "harmonypy", "leidenalg", "igraph", "vtea-core", "scipy"):
+    for p in ("metaatlas", "harmonypy", "leidenalg", "igraph", "vtea-core", "scipy", "scvi-tools"):
         try:
             out[p] = metadata.version(p)
         except metadata.PackageNotFoundError:
@@ -178,9 +178,10 @@ class Analyses:
             settings["unit"] = f"counts per {F.AREA_UNIT:g} µm²"
         else:
             L = M.log_cp10k(X)
+        raw = sp.csr_matrix(X)[keep] if spec.integrate.method == "scvi" else None
         if not keep.all():
             L, cells = L[keep], cells[keep].reset_index(drop=True)
-        return F.Space(kind, list(genes), L.tocsr(), [], settings), cells
+        return F.Space(kind, list(genes), L.tocsr(), [], settings, raw), cells
 
     def _imaging(self, spec, chosen):
         from ..objects import ObjectStore
@@ -195,7 +196,14 @@ class Analyses:
             dicts[d] = ost.read(d, dictionary=True)
             cells.append(self._table(spec, view, d, r, len(o), self._labels(o)))
         cells = pd.concat(cells, ignore_index=True)
-        return F.imaging_space(tables, dicts, cells, spec.features), cells
+        allowed = None
+        if spec.features.comparability == "records":
+            from .comparability import accepted
+            key = spec.features.scale_by if spec.features.scale_by != "none" else "site"
+            levels = set(cells[key].astype(str)) if key in cells.columns else \
+                {str(view.at[d, key]) for d in chosen["id"]} if key in view.columns else set()
+            allowed = {m for m, lv in accepted(self.catalog, key).items() if levels <= lv}
+        return F.imaging_space(tables, dicts, cells, spec.features, allowed), cells
 
     def _cells(self, spec, ds):
         """Counts (cells × shared genes), the genes, and the cells' table."""
@@ -224,6 +232,43 @@ class Analyses:
             cells.append(self._table(spec, view, d, r, m.shape[0], self._labels(ostore.read(d))))
         X = sp.vstack(mats).tocsr()
         return X, shared, pd.concat(cells, ignore_index=True)
+
+    def _project(self, spec, full, space_s, cells_s, clusters_s, chosen, P, H, loadings, hv, trajs, states):
+        """Every cell from the sketch's results (sketch.py)."""
+        from . import sketch as SK
+        space, cells, sk = full
+        cells = cells.copy()
+        mask = np.zeros(len(cells), bool)
+        mask[sk] = True
+        scale = (not space.dense) and spec.reduce.scale
+        mu, sd = SK.scaling(space_s.values[:, hv])
+        zmean = space_s.matrix(hv, scale=spec.reduce.scale).mean(0)
+        P_all = SK.project_scores(space.values[:, hv], mu, sd, zmean, loadings, scale=scale)
+        P_all[sk] = P
+        keys = list(spec.integrate.batch) if spec.integrate.method != "none" else []
+        H_all = P_all + SK.batch_shift(P, H, cells_s[keys], cells[keys])
+        H_all[sk] = H
+        nn = SK.neighbours(H, H_all, spec.sketch.k)
+        clusters = {}
+        for res, lab_s in clusters_s.items():
+            lab, conf = SK.vote(lab_s, nn)
+            lab[sk], conf[sk] = lab_s, 1.0
+            clusters[res] = lab
+            cells[f"cluster@{res:g}"] = lab
+            if res == chosen:
+                cells["projection_confidence"] = conf
+        cells["cluster"] = clusters[chosen]
+        cells["sketched"] = mask
+        nodes, _ = self._nodes(spec, cells)
+        annot = self._annotations(cells)
+        member = {n: members(s, cells["label"].to_numpy(), space.feature, clusters, chosen, states, nodes, annot)
+                  for n, s in states.items()}
+        out = {name: (SK.project_trajectory(table, nn, cells, mask), {**info, "projected": True})
+               for name, (table, info) in trajs.items()}
+        info = {"cells": int(len(sk)), "of": int(len(cells)), "floor": spec.sketch.floor, "k": spec.sketch.k,
+                "median_confidence": float(np.median(cells["projection_confidence"][~mask]))
+                if (~mask).any() else 1.0}
+        return space, cells, clusters, member, out, P_all, H_all, info
 
     def _nodes(self, spec, cells):
         """For `node` states: node -> the cells under it (E4.15), and the hierarchy's ref."""
@@ -269,6 +314,17 @@ class Analyses:
         space, cells = self.space(spec, ds)
         genes = space.names
         lap("read")
+        full = None
+        if spec.sketch is not None and len(cells) > spec.sketch.cells:
+            from . import sketch as SK
+            from .features import Space
+            sk = SK.sketch_indices(cells["dataset"].astype(str).to_numpy(), spec.sketch.cells, spec.seed,
+                                   spec.sketch.floor)
+            full = (space, cells, sk)
+            space = Space(space.kind, space.names, space.values[sk], space.excluded, space.settings,
+                          None if space.counts is None else space.counts[sk])
+            cells = cells.iloc[sk].reset_index(drop=True)
+            lap("sketch")
         batch_all = cells["dataset"].astype(str)
         if spec.features.genes and space.kind != "imaging":
             hv = np.array(sorted(genes.index(g) for g in spec.features.genes))
@@ -277,7 +333,13 @@ class Analyses:
         P, loadings, ve = M.pca(space.matrix(hv, scale=spec.reduce.scale), spec.reduce.pcs)
         lap("reduce")
         bkeys = cells[spec.integrate.batch].astype(str) if spec.integrate.batch else pd.DataFrame(index=cells.index)
-        H = M.harmony(P, bkeys, seed=spec.seed) if spec.integrate.method == "harmony" else P.copy()
+        if spec.integrate.method == "scvi":
+            if space.counts is None:
+                raise ValueError("scVI integrates counts: RNA or Xenium analyses only")
+            H = M.scvi(space.counts[:, hv], bkeys, spec.integrate.latent, spec.integrate.epochs, spec.seed,
+                       spec.compute.device)
+        else:
+            H = M.harmony(P, bkeys, seed=spec.seed) if spec.integrate.method == "harmony" else P.copy()
         lap("integrate")
         cl, st = spec.cluster, spec.cluster.stability
         edges = M.graph_edges(M.knn(H, cl.k)) if cl.method == "leiden" else None
@@ -346,8 +408,14 @@ class Analyses:
         trajs = {}
         for tr in spec.trajectories:
             trajs[tr.name] = self._trajectory(tr, space, cells, member, spec.seed,
-                                              spec.integrate.batch if spec.integrate.method == "harmony" else [])
+                                              spec.integrate.batch if spec.integrate.method != "none" else [])
         lap("trajectories")
+        sketch_info = None
+        if full is not None:
+            space, cells, clusters, member, trajs, P, H, sketch_info = self._project(
+                spec, full, space, cells, clusters, chosen, P, H, loadings, hv, trajs, states)
+            lab = clusters[chosen]
+            lap("project")
         # write
         run_id = f"{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%S}-{spec.hash()[:8]}"
         folder = self.root / spec.name / "runs" / run_id
@@ -393,6 +461,7 @@ class Analyses:
                                                                ("n", "smoothing", "converged", "iterations")},
                   "transfer": None if transfer_info is None else {k: transfer_info[1][k] for k in
                                                                   ("reference_cells", "query_cells", "status")},
+                  "sketch": sketch_info,
                   "hierarchy": href if href else ("inline" if spec.hierarchy is not None else None),
                   "timings_s": timings,
                   "software": _versions(), "finished": _now()}

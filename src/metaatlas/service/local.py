@@ -991,7 +991,10 @@ class LocalService:
             trajs.append({"name": t, "method": info["method"], "start": info["start"], "ends": info["ends"],
                           "lineages": info["lineages"], "cells": info["cells"],
                           "lineage_of_end": info.get("lineage_of_end")})
+        spatial = [d for d in sorted(set(cells["dataset"]))
+                   if (rec.get("space") in ("xenium", "imaging"))]
         return jsonable({"analysis": name, "run": run, "record": rec, "quality": q, "clusters": sizes,
+                         "spatial_datasets": spatial,
                          "markers": top, "states": {c: int(states[c].sum()) for c in states.columns},
                          "trajectories": trajs,
                          "colors": ["cluster", "label", "donor", "cohort", "dataset",
@@ -1106,6 +1109,73 @@ class LocalService:
             out.update(gene=gene, along=per, cohorts=coh,
                        specs={**out["specs"], "along": plotspec.along_pseudotime(rows, gene, trajectory)})
         return jsonable(out)
+
+    @endpoint("GET", "/analyses/{name}/runs/{run}/map", "analyses")
+    def analysis_map(self, name: str, run: str, dataset: str, color: str = "cluster", max_points: int = 50000,
+                     bins: int = 200) -> dict:
+        """A spatial dataset of a run at the tissue: its cells at their positions, coloured by the run's cluster (or cluster@<resolution>, label), `state:<name>` or `pseudotime:<trajectory>` (E4.12, tissue maps of states)."""
+        from .. import views
+        from ..gui import plotspec
+        f = self._analysis(name, run)
+        cells = pd.read_parquet(f / "cells.parquet")
+        idx = np.flatnonzero(cells["dataset"].to_numpy() == dataset)
+        if not len(idx):
+            raise ServiceError(f"{dataset} is not in run {run}", 404)
+        t = self._objects(dataset)
+        if not {"x", "y"} <= set(t.columns):
+            raise ServiceError(f"{dataset} has no cell positions", 404)
+        rows = cells["row"].to_numpy()[idx]
+        x, y = t["x"].to_numpy(float)[rows], t["y"].to_numpy(float)[rows]
+        if color.startswith("state:"):
+            st = pd.read_csv(f / "states.csv")
+            if color[6:] not in st.columns:
+                raise ServiceError(f"no state {color[6:]!r} in this run", 404)
+            v, kind, label = np.where(st[color[6:]].to_numpy()[idx], color[6:], "(other)"), "nominal", color[6:]
+        elif color.startswith("pseudotime:"):
+            tp = f / f"trajectory_{color[11:]}.parquet"
+            if not tp.exists():
+                raise ServiceError(f"no trajectory {color[11:]!r} in this run", 404)
+            tr = pd.read_parquet(tp, columns=["dataset", "row", "pseudotime"])
+            sub = cells.iloc[idx][["dataset", "row"]]
+            v = sub.merge(tr, on=["dataset", "row"], how="left")["pseudotime"].to_numpy(float)
+            kind, label = "quantitative", f"pseudotime ({color[11:]})"
+        elif color in cells.columns:
+            col = cells[color].iloc[idx]
+            v, kind, label = col.astype(object).where(col.notna(), "(none)").astype(str).to_numpy(), "nominal", color
+        else:
+            raise ServiceError(f"cannot colour by {color!r}", 404)
+        pts, mode, _ = views.points_or_bins(x, y, v, kind, max_points, bins)
+        sp = plotspec.spatial(pts, kind, label, f"{dataset}: {label}" + ("" if mode == "points" else f" ({mode})"))
+        return jsonable({"analysis": name, "run": run, "dataset": dataset, "color": color, "kind": kind,
+                         "mode": mode, "cells": int(len(idx)), "rows": pts, "spec": sp})
+
+    @endpoint("GET", "/analyses/correspondence", "analyses")
+    def analysis_correspondences(self) -> list[dict]:
+        """Stored RNA–protein cluster correspondences (E4.9): protein and RNA runs, links used, disagreements."""
+        root = Path(self.catalog.store_dir or ".") / "analyses" / "correspondence"
+        out = []
+        for d in sorted(root.glob("*/summary.json")) if root.exists() else []:
+            s = json.loads(d.read_text(encoding="utf-8"))
+            out.append({"id": d.parent.name, "protein": s.get("protein_analysis"), "protein_run": s.get("protein_run"),
+                        "rna": s.get("rna_analysis"), "rna_run": s.get("rna_run"), "links": s.get("links"),
+                        "linked_cells": s.get("linked_cells"), "disagree": s.get("disagree")})
+        return out
+
+    @endpoint("GET", "/analyses/correspondence/{cid}", "analyses")
+    def analysis_correspondence(self, cid: str) -> dict:
+        """A correspondence: every (protein cluster, RNA cluster) pair with each link's score and their mean, each protein cluster's match with its confidence and whether the links disagree; the heat-map specification (E4.12)."""
+        from ..gui import plotspec
+        d = Path(self.catalog.store_dir or ".") / "analyses" / "correspondence" / cid
+        if "/" in cid or ".." in cid or not (d / "summary.json").exists():
+            raise ServiceError(f"no correspondence {cid!r}", 404)
+        pairs = pd.read_csv(d / "pairs.csv")
+        matches = pd.read_csv(d / "matches.csv")
+        s = json.loads((d / "summary.json").read_text(encoding="utf-8"))
+        rows = pairs.assign(protein_cluster=pairs["protein_cluster"].astype(str),
+                            rna_cluster=pairs["rna_cluster"].astype(str))
+        return jsonable({"id": cid, "summary": s, "pairs": pairs, "matches": matches,
+                         "spec": plotspec.correspondence(jsonable(rows), f"{s.get('protein_analysis')} ↔ "
+                                                                         f"{s.get('rna_analysis')}")})
 
     # ---- integration --------------------------------------------------------------------
 

@@ -10,8 +10,10 @@ its marker rules read.
 Imaging markers: by default every marker with an HGNC target measured in **every** selected
 dataset (one column per target: a second channel for the same target, such as another clone, is
 averaged in). A marker on some panels only is left out and listed (`excluded`), never imputed.
-`features.markers` names them instead (by symbol). Comparability across panels is otherwise
-assumed here; marker comparability records (E4.17) will make it explicit.
+`features.markers` names them instead (by symbol). Comparability across panels is assumed unless
+`features.comparability: records`: then only markers with an accepted marker comparability
+record (E4.17, `comparability.py`) covering every site of the analysis are pooled; the others are
+left out and listed ("no accepted comparability record").
 
 `Space.feature(name)` gives a cell's value for a marker rule: log CP10k (RNA), the space's
 normalised value (Xenium), or the scaled value (imaging, in units of each site's spread; the
@@ -54,6 +56,7 @@ class Space:
     values: object                    # cells × features: sparse (rna, xenium) or dense (imaging)
     excluded: list[dict] = field(default_factory=list)
     settings: dict = field(default_factory=dict)
+    counts: object = None             # raw counts (cells × features), kept only for scVI
 
     @property
     def dense(self) -> bool:
@@ -133,9 +136,10 @@ def robust_scale(Y, groups) -> np.ndarray:
     return Y
 
 
-def imaging_columns(dictionaries: dict, stat="mean", objects=None, markers=()) -> tuple[dict, list[dict]]:
+def imaging_columns(dictionaries: dict, stat="mean", objects=None, markers=(), allowed=None) -> tuple[dict, list[dict]]:
     """{symbol: {dataset: [columns]}} for the markers to use, and the excluded ones with why.
-    `dictionaries`: dataset -> the object store's data dictionary."""
+    `dictionaries`: dataset -> the object store's data dictionary; `allowed`: the markers with an
+    accepted comparability record (None: every marker is taken as comparable)."""
     found: dict[str, dict[str, list[str]]] = {}
     for d, dic in dictionaries.items():
         rows = dic[(dic["kind"] == "intensity") & (dic["stat"] == stat)]
@@ -151,18 +155,25 @@ def imaging_columns(dictionaries: dict, stat="mean", objects=None, markers=()) -
         missing = [m for m in markers if m not in found or set(found[m]) != set(ds)]
         if missing:
             raise ValueError(f"markers not measured in every dataset: {missing}")
+        if allowed is not None and set(markers) - set(allowed):
+            raise ValueError(f"markers without an accepted comparability record: {sorted(set(markers) - set(allowed))}")
         use = list(markers)
     else:
         use = sorted(m for m, by in found.items() if set(by) == set(ds))
         for m, by in sorted(found.items()):
             if m not in use:
                 excluded.append({"feature": m, "reason": "not on every panel", "datasets": sorted(by)})
+        if allowed is not None:
+            for m in [m for m in use if m not in allowed]:
+                excluded.append({"feature": m, "reason": "no accepted comparability record", "datasets": ds})
+            use = [m for m in use if m in allowed]
     return {m: found[m] for m in use}, excluded
 
 
-def imaging_space(tables: list[pd.DataFrame], dictionaries: dict, cells: pd.DataFrame, f) -> Space:
-    """`tables`: the object tables in the order of `cells`' datasets; `f`: the spec's features."""
-    cols, excluded = imaging_columns(dictionaries, f.stat, f.objects, f.markers)
+def imaging_space(tables: list[pd.DataFrame], dictionaries: dict, cells: pd.DataFrame, f, allowed=None) -> Space:
+    """`tables`: the object tables in the order of `cells`' datasets; `f`: the spec's features;
+    `allowed`: the markers comparability records allow (None: all)."""
+    cols, excluded = imaging_columns(dictionaries, f.stat, f.objects, f.markers, allowed)
     if not cols:
         raise ValueError("no marker with an HGNC target is measured in every dataset")
     names = list(cols)

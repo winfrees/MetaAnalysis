@@ -772,12 +772,34 @@ class AnalysesSection(Section):
         self.tabs.addTab(emb, "Embedding")
         self.tabs.addTab(clus, "Clusters")
         self.tabs.addTab(lin, "Lineages")
+        self.map_ds = QComboBox()
+        self.map_ds.setToolTip("A spatial dataset of the run (Xenium, imaging)")
+        self.map_colour = QComboBox()
+        self.map_colour.setToolTip("Cluster, label, a state or a trajectory's pseudotime at the tissue")
+        self.map_plot = PlotView(size=(6.0, 5.4))
+        tis = QWidget()
+        _vbox(tis, hbox(QLabel("Dataset"), self.map_ds, QLabel("Colour"), self.map_colour,
+                        button("Show", "The run's cells at their positions in the section", self._tissue),
+                        stretch=False), self.map_plot, margins=0)
+        self.tabs.addTab(tis, "Tissue")
+        self.corr = QComboBox()
+        self.corr.setToolTip("An RNA–protein cluster correspondence (unsupervised.correspondence)")
+        self.corr.activated.connect(lambda _i: self.corr.currentData() and self.vm.correspondence(self.corr.currentData()))
+        self.corr_plot = PlotView(size=(5.0, 4.2))
+        self.corr_table = RecordsTable(["protein_cluster", "match", "score", "confidence", "disagree"])
+        self.corr_info = QLabel()
+        self.corr_info.setWordWrap(True)
+        cor = QWidget()
+        _vbox(cor, hbox(QLabel("Correspondence"), self.corr, stretch=False), self.corr_info,
+              hbox(self.corr_plot, self.corr_table), margins=0)
+        self.tabs.addTab(cor, "Correspondence")
         _vbox(self, hbox(QLabel("Run"), self.run, stretch=False), self.tabs, self.status_line)
         self.vm.subscribe(self._changed)
 
     def activate(self, **kw):
         if not self.run.count():
             self.vm.load()
+            self.vm.correspondences()
         if kw.get("analysis") and kw.get("run"):
             self.vm.open(kw["analysis"], kw["run"])
 
@@ -804,6 +826,11 @@ class AnalysesSection(Section):
         v = row.get("value")
         self.status_line.info(f"{self.vm.embedding.get('color')}: {v}" + (f" ({row['cells']} cells)" if row.get("cells")
                                                                           else ""))
+
+    def _tissue(self):
+        d = self.map_ds.currentText()
+        if d:
+            self.vm.tissue(d, self.map_colour.currentText() or "cluster")
 
     def _lineage(self):
         t = self.traj.currentText()
@@ -843,11 +870,30 @@ class AnalysesSection(Section):
             self.stab_plot.show_spec(s["specs"]["stability"])
             self.mk_plot.show_spec(s["specs"]["markers"])
             self.clusters.set_rows(s["clusters"])
+            self.map_ds.clear()
+            self.map_ds.addItems(s.get("spatial_datasets") or [])
+            self.map_colour.clear()
+            self.map_colour.addItems([c for c in s["colors"] if c not in ("donor", "cohort", "dataset")])
             self._colour("cluster")
         elif what == "embedding" and self.vm.embedding:
             self.emb_plot.show_spec(self.vm.embedding["spec"])
             self.ctx.last_plot = self.vm.embedding["spec"]
             self.status_line.info(f"{self.vm.embedding['cells']} cells, {self.vm.embedding['mode']}")
+        elif what == "map" and self.vm.map:
+            self.map_plot.show_spec(self.vm.map["spec"])
+            self.ctx.last_plot = self.vm.map["spec"]
+            self.status_line.info(f"{self.vm.map['dataset']}: {self.vm.map['cells']} cells, {self.vm.map['mode']}")
+        elif what == "correspondences":
+            self.corr.clear()
+            for c in self.vm.pairs:
+                self.corr.addItem(f"{c['protein']} ↔ {c['rna']} ({', '.join(c['links'] or [])})", c["id"])
+        elif what == "correspondence" and self.vm.match:
+            m = self.vm.match
+            self.corr_plot.show_spec(m["spec"])
+            self.corr_table.set_rows(m["matches"])
+            s = m["summary"]
+            self.corr_info.setText(f"Links: {', '.join(s.get('links') or [])}; {s.get('linked_cells', 0)} linked cells; "
+                                   f"{s.get('disagree', 0)} protein cluster(s) where the links disagree.")
         elif what == "trajectory" and self.vm.trajectory:
             t = self.vm.trajectory
             self.prog_plot.show_spec(t["specs"]["progression"])

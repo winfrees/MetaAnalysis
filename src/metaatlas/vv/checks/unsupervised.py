@@ -22,10 +22,10 @@ from . import Context, Result
 STATES, TRAJECTORIES = T.ANALYSIS_STATES, T.ANALYSIS_TRAJECTORIES
 
 
-def _catalog(ctx, key, batch=True, technologies=("snrnaseq",), ingest=None):
+def _catalog(ctx, key, batch=True, technologies=("snrnaseq",), ingest=None, **synth):
     folder = ctx.scratch(f"{key}-truth")
     shutil.copytree(ctx.truth, folder, dirs_exist_ok=True)
-    summary = T.add(folder, batch=batch, technologies=technologies)
+    summary = T.add(folder, batch=batch, technologies=technologies, **synth)
     cat = ctx.new_catalog(key)
     shutil.copy(folder / "rrid_cache.tsv", cat.store_dir / "rrid_cache.tsv")    # with S5's antibodies
     rep = cat.import_manifest(folder / "manifest")
@@ -1504,5 +1504,195 @@ def uns13_proposals(ctx: Context) -> Result:
     return res
 
 
-CHECKS = {"uns12_states": uns12_states, "uns13_proposals": uns13_proposals, "uns09_progression": uns09_progression, "uns07_correspondence": uns07_correspondence, "uns15_transfer": uns15_transfer, "uns08_domains": uns08_domains, "uns11_views": uns11_views, "uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
+def uns14_markers(ctx: Context) -> Result:
+    """VV-UNS-14 (E4.17): marker comparability records. Evidence for every pooled imaging marker
+    across S5's two sites, with one planted marker that is specific at one site and not at the
+    other; the author cannot adjudicate their own record; an analysis that requires records pools
+    only accepted markers and lists the others with the reason."""
+    import json
+    from pathlib import Path
+
+    from ...curation import ReviewError
+    from ...unsupervised import Analyses
+    from ...unsupervised import comparability as C
+    res = Result()
+    folder, cat, summary = _catalog(ctx, "e4m", technologies=("snrnaseq", "imaging"), ingest="imaging",
+                                    noncomparable=True)
+    ds = summary["imaging"]["datasets"]
+    planted = summary["imaging"]["noncomparable"]["marker"]
+    markers = [m for m in T.IMAGING_MARKERS if m not in T.IMAGING_ONLY_AT] + [planted]
+    props, rows = {}, []
+    for m in markers:
+        p = C.propose(cat, ds, m, author="curator-a")
+        props[m] = p
+        rows.append({"marker": m, "min_r": p.evidence["min_r"], "max_type_difference": p.evidence["max_type_difference"],
+                     "suggested": p.evidence["suggested"], "levels": len(p.evidence["levels"])})
+    ev = pd.DataFrame(rows)
+    res.tables["uns14_evidence"] = ev
+    pr = ev.set_index("marker")
+    others = pr.drop(index=planted)
+    res.add("the planted non-comparable marker is shown as such by its evidence (its cell-type levels disagree "
+            "between the sites); every other pooled marker's evidence suggests comparable",
+            not bool(pr.at[planted, "suggested"]) and bool(others["suggested"].all()),
+            f"{planted}: lowest type-profile r {pr.at[planted, 'min_r']:.2f}; others from "
+            f"{others['min_r'].min():.2f} ({others['min_r'].idxmin()}); threshold {C.MIN_R}")
+    try:
+        C.adjudicate(cat, props["HNF4A"].id, "accepted", "curator-a")
+        own = False
+    except ReviewError:
+        own = True
+    res.add("a record cannot be adjudicated by its own author", own, f"refused: {own}")
+    held = "ICAM1"          # left undecided: no accepted record
+    for m, p in props.items():
+        if m == held:
+            continue
+        C.adjudicate(cat, p.id, "accepted" if p.evidence["suggested"] else "rejected", "adjudicator-b",
+                     note="by the evidence (V&V)")
+    stt = C.status(cat)
+    res.tables["uns14_records"] = stt
+    a = Analyses(cat)
+    base = tech_spec(summary, "imaging", "vv-s5-imaging-records", None, False,
+                     cluster={"resolution": [0.2], "stability": {"seeds": 0, "repeats": 0}})
+    spec_r = base.model_copy(update={"features": base.features.model_copy(update={"comparability": "records"})})
+    run_r = a.run(spec_r)
+    rj = json.loads((Path(run_r["folder"]) / "run.json").read_text(encoding="utf-8"))
+    used = set(rj["feature_settings"]["columns"])
+    excl = {e["feature"]: e["reason"] for e in rj["features_excluded"]}
+    want = set(stt.loc[stt["status"] == "accepted", "marker"])
+    run_a = a.run(base)
+    used_a = set(json.loads((Path(run_a["folder"]) / "run.json").read_text(encoding="utf-8"))["feature_settings"]["columns"])
+    res.add("requiring records, the analysis pools exactly the accepted markers; the rejected and the undecided are "
+            "left out with the reason; without the requirement every shared marker is pooled",
+            used == want & used_a and excl.get(planted) == "no accepted comparability record"
+            and excl.get(held) == "no accepted comparability record" and {planted, held} <= used_a,
+            f"pooled {len(used)} of {len(used_a)}; left out: "
+            + "; ".join(f"{k} ({v})" for k, v in sorted(excl.items())))
+    res.notes.append("The planted marker stains macrophages at the first site and every cell alike at the second "
+                     "(an antibody that failed there). Its evidence is the agreement of the cell types' levels "
+                     "between the sites after the feature space's normalisation.")
+    res.metrics.update({"evidence": rows, "pooled": sorted(used), "excluded": excl})
+    return res
+
+
+def _scale_test(n, sketch, dims, types, batches, seed=0) -> dict:
+    """Sketch and project `n` synthetic cells (Gaussian types with batch shifts, float32) through
+    the same functions an analysis uses; time, peak memory and the projected clusters' ARI."""
+    import resource
+    import time
+
+    from sklearn.metrics import adjusted_rand_score
+
+    from ...unsupervised import methods as M
+    from ...unsupervised import sketch as SK
+    rng = np.random.default_rng([seed, 10])
+    centres = rng.normal(0, 3, (types, dims)).astype(np.float32)
+    shifts = rng.normal(0, 1.0, (batches, dims)).astype(np.float32)
+    truth = rng.integers(0, types, n).astype(np.int32)
+    batch = rng.integers(0, batches, n).astype(np.int32)
+    X = np.empty((n, dims), np.float32)
+    for a in range(0, n, SK.CHUNK):
+        b = min(a + SK.CHUNK, n)
+        X[a:b] = centres[truth[a:b]] + shifts[batch[a:b]] + rng.normal(0, 1, (b - a, dims)).astype(np.float32)
+    t0 = time.perf_counter()
+    sk = SK.sketch_indices(batch, sketch, seed)
+    Xs = X[sk].astype(float)
+    Z = M.scale(Xs)
+    P, load, _ = M.pca(Z, 10)
+    keys = pd.DataFrame({"batch": batch[sk].astype(str)})
+    H = M.harmony(P, keys, seed=seed)
+    lab_s = M.leiden(M.graph_edges(M.knn(H, 15)), len(H), 0.1, seed)
+    t_fit = time.perf_counter() - t0
+    mu, sd = SK.scaling(Xs)
+    Pa = SK.project_scores(X, mu, sd, Z.mean(0), load, scale=True)
+    allkeys = pd.DataFrame({"batch": batch.astype(str)})
+    Ha = Pa + SK.batch_shift(P, H, keys, allkeys)
+    del Pa
+    nn = SK.neighbours(H, Ha, 15)
+    lab, conf = SK.vote(lab_s, nn)
+    seconds = time.perf_counter() - t0
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2   # GB (Linux: kB)
+    sub = rng.choice(n, min(n, 1_000_000), replace=False)
+    return {"cells": n, "sketch": len(sk), "seconds": seconds, "fit_seconds": t_fit, "peak_gb": peak,
+            "ari": float(adjusted_rand_score(truth[sub], lab[sub])), "clusters": int(lab_s.max() + 1),
+            "median_confidence": float(np.median(conf))}
+
+
+def uns10_scale(ctx: Context) -> Result:
+    """VV-UNS-10 (E4.0): the same spec, release and seed give identical results and every result
+    names its version; a sketched analysis projects every cell and agrees with the full one; and
+    sketch-and-project handles millions of cells per technology within the budget."""
+    import json
+    from pathlib import Path
+
+    from scipy.stats import spearmanr
+    from sklearn.metrics import adjusted_rand_score
+
+    from ...unsupervised import Analyses
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    a = Analyses(cat)
+    again = a.run(spec(summary))
+    fa, fb = Path(run["folder"]), Path(again["folder"])
+    same = (pd.read_parquet(fa / "cells.parquet").equals(pd.read_parquet(fb / "cells.parquet")) and _same(run, again))
+    ea, eb = np.load(fa / "embedding.npz", allow_pickle=True), np.load(fb / "embedding.npz", allow_pickle=True)
+    same &= all(np.array_equal(ea[k], eb[k]) for k in ("pca", "integrated", "loadings"))
+    qa, qb = _quality(run), _quality(again)
+    same &= qa == qb
+    rj = json.loads((fb / "run.json").read_text(encoding="utf-8"))
+    names = {"ref", "version", "spec_hash", "release", "seed", "datasets", "software"}
+    hashed = all(d.get("objects") for d in rj["datasets"])
+    res.add("the same spec, release and seed give identical results (cells, clusters, embedding, quality, states, "
+            "trajectories); the run names its spec version, hash, release, seed, datasets (with their object "
+            "tables' hashes) and software", same and names <= set(rj) and hashed and fa != fb,
+            f"identical: {same}; {rj['ref']}, spec {rj['spec_hash'][:12]}, release {rj['release']}, "
+            f"{len(rj['datasets'])} datasets hashed: {hashed}")
+    # a sketched run of the same cells
+    n_all = int(rj["cells"])
+    n_sk = max(int(n_all * lim["uns10_sketch_share"]), 500)
+    sk_spec = spec(summary, name="vv-s5-sketch", sketch={"cells": n_sk})
+    s1, s2 = a.run(sk_spec), a.run(sk_spec)
+    c1 = pd.read_parquet(Path(s1["folder"]) / "cells.parquet")
+    c2 = pd.read_parquet(Path(s2["folder"]) / "cells.parquet")
+    full = cells_of(run)
+    q1 = _quality(s1)
+    ch = f"cluster@{q1['chosen']:g}"
+    ari = float(adjusted_rand_score(full["cluster"], c1[ch]))
+    lab = truth_label(c1.merge(truth, on=["dataset", "row"], how="left"))
+    from collections import Counter
+    major = c1.assign(t=lab).groupby(ch)["t"].agg(lambda s: Counter(s).most_common(1)[0][0])
+    acc = float((c1[ch].map(major).to_numpy() == lab)[~c1["sketched"].to_numpy()].mean())
+    t1, _ = trajectory_of(s1, "pt")
+    m = t1.merge(truth, on=["dataset", "row"])
+    ok = m["s"].notna()
+    rho_p = float(spearmanr(m.loc[ok & m["projected"], "pseudotime"], m.loc[ok & m["projected"], "s"]).statistic)
+    res.add(f"a sketch of {n_sk} of {n_all} cells: every cell in the results, the same results twice; the projected "
+            f"clusters agree with the full run (ARI ≥ {lim['uns10_ari']}) and ≥ {lim['uns10_accuracy']:.0%} of the "
+            f"projected cells sit in their planted population's cluster; projected PT pseudotime Spearman ≥ "
+            f"{lim['uns10_rho']}",
+            len(c1) == n_all and c1.equals(c2) and ari >= lim["uns10_ari"] and acc >= lim["uns10_accuracy"]
+            and rho_p >= lim["uns10_rho"],
+            f"{len(c1)} cells ({int(c1['sketched'].sum())} sketched), identical twice: {c1.equals(c2)}; ARI {ari:.3f}; "
+            f"projected cells in their population's cluster {acc:.1%}; projected pseudotime ρ {rho_p:.3f} over "
+            f"{int((ok & m['projected']).sum())} cells; median projection confidence "
+            f"{json.loads((Path(s1['folder']) / 'run.json').read_text())['sketch']['median_confidence']:.2f}")
+    # scale: millions of cells
+    sc = _scale_test(int(lim["uns10_cells"]), int(lim["uns10_sketch"]), 20, 8, 4)
+    res.tables["uns10_scale"] = pd.DataFrame([sc])
+    res.add(f"{sc['cells']:,} cells of one technology, sketched to {sc['sketch']:,} and projected, within "
+            f"{lim['uns10_budget_s']:.0f} s and {lim['uns10_memory_gb']:g} GB, the projected clusters right "
+            f"(ARI ≥ {lim['uns10_ari']})",
+            sc["seconds"] <= lim["uns10_budget_s"] and sc["peak_gb"] <= lim["uns10_memory_gb"] and sc["ari"] >= lim["uns10_ari"],
+            f"{sc['seconds']:.0f} s (fit on the sketch {sc['fit_seconds']:.0f} s), peak {sc['peak_gb']:.1f} GB, "
+            f"ARI {sc['ari']:.3f}, {sc['clusters']} clusters, median confidence {sc['median_confidence']:.2f}")
+    res.notes.append("The scale test uses synthetic cells in memory (Gaussian types with batch shifts) and the "
+                     "same sketch, PCA, Harmony, Leiden and projection functions as an analysis; reading 5×10⁶ "
+                     "cells from the stores is the I/O path's concern (M8.1). Runs go to SLURM (and a GPU node) "
+                     "through `metaatlas analyses submit` (unsupervised.submit), with the same code.")
+    res.metrics.update({"identical": same, "sketch_ari": ari, "sketch_accuracy": acc, "projected_rho": rho_p,
+                        "scale": sc})
+    return res
+
+
+CHECKS = {"uns10_scale": uns10_scale, "uns14_markers": uns14_markers, "uns12_states": uns12_states, "uns13_proposals": uns13_proposals, "uns09_progression": uns09_progression, "uns07_correspondence": uns07_correspondence, "uns15_transfer": uns15_transfer, "uns08_domains": uns08_domains, "uns11_views": uns11_views, "uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
           "uns04_flags": uns04_flags, "uns05_trajectories": uns05_trajectories}
