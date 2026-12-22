@@ -130,9 +130,12 @@ def project_trajectory(table_s: pd.DataFrame, nn: np.ndarray, cells: pd.DataFram
     num = [c for c in table_s.columns if c == "pseudotime" or c.startswith(("pseudotime_", "weight_"))]
     vals = table_s[num].to_numpy(float)
     out = {}
+    import warnings
     for j, c in enumerate(num):
         v = np.where(m >= 0, vals[np.maximum(m, 0), j], np.nan)
-        out[c] = np.nanmean(v, 1)
+        with warnings.catch_warnings():       # a lineage's pseudotime is NaN off the lineage
+            warnings.simplefilter("ignore", RuntimeWarning)
+            out[c] = np.nanmean(v, 1)
     extra = pd.DataFrame({"dataset": cells["dataset"].to_numpy()[proj], "row": cells["row"].to_numpy()[proj],
                           "donor": cells["donor"].to_numpy()[proj], **out})
     wcols = [c for c in num if c.startswith("weight_")]

@@ -30,7 +30,7 @@ between cohorts is made on donor-level summaries**, with the models of M5 and E1
 pseudobulk model) and parts of E2 (the Visium import and the embedding views), and uses E3
 (niches) where available.
 
-**Built so far (E4 step 1, 2026-12-12):** see [../unsupervised.md](../unsupervised.md).
+**Built (E4 complete on synthetic data, 2026-12-22):** see [../unsupervised.md](../unsupervised.md).
 - **Built:**
   - E4.0: the spec, versioned specs and run folders;
   - E4.2: PCA, Harmony and diffusion maps;
@@ -52,15 +52,24 @@ pseudobulk model) and parts of E2 (the Visium import and the embedding views), a
     (planted regions, an injury gradient, noisy spots) and post-Xenium IF;
   - E4.15: states from labels, clusters and marker rules, as versioned records;
   - E4.11: the progression, cluster and along-pseudotime outcomes;
-  - E4.12, first views: the Analyses section (embedding, clusters and stability, lineages);
+  - E4.12: the Analyses section (embedding, clusters and stability, lineages, tissue maps of
+    states, the correspondence view);
+  - E4.0 (rest): sketching and projection; job submission (local, SLURM, GPU);
+  - E4.2 (rest): scVI as an optional integration;
+  - E4.5, E4.16: clusters and IBIF napari clusters as annotation sources; node proposals with
+    review; the hierarchy as versioned records;
+  - E4.10: one trajectory across technologies, progression concordance, trajectory × niche;
+  - E4.15 (rest): states from hierarchy nodes and annotation sources;
+  - E4.17: marker comparability records;
   - VV-UNS-01 to 06 and 11 on snRNA-seq; VV-UNS-03 and 05 also on Xenium and imaging; VV-UNS-08
     (domains, gradients and states) on Visium; VV-UNS-15 (label transfer) on snRNA-seq with
     Xenium; VV-UNS-07 (correspondence) on post-Xenium IF and 3D cytometry against Xenium and
-    snRNA-seq.
-- **Still to come:**
-  - sketching and SLURM/GPU engines;
-  - scVI;
-  - the remaining tasks.
+    snRNA-seq; VV-UNS-09 (progression across technologies), 10 (reproducibility, sketching and
+    scale), 12 (states of every kind), 13 (node proposals) and 14 (marker comparability).
+- **Waiting on real data:** see [../real-data.md](../real-data.md). This covers the post-Xenium
+  export format with IBIF napari (E1.12), the first real marker comparability records, and
+  replicate sections for the technical variance in progression concordance. The R and Python
+  reference fixtures (E4.14) cover Harmony, Leiden and Slingshot; tradeSeq is not ported.
 
 ## 0. Answers that shape this plan (2026-12-06)
 
