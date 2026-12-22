@@ -108,6 +108,15 @@ class Analyses:
 
     # ---- data ------------------------------------------------------------------------------
 
+    def _hashes(self, ostore, d) -> dict:
+        """A dataset's content hashes: its object table, and its counts in the expression store."""
+        out = {"id": d, "objects": (ostore.meta(d) or {}).get("sha256")}
+        from ..expression import ExpressionStore
+        es = ExpressionStore.of(self.catalog)
+        if es.has(d):
+            out["counts"] = es.digest(d)
+        return out
+
     def datasets(self, spec: AnalysisSpec) -> pd.DataFrame:
         from ..experiments.select import select
         from ..experiments.spec import ExperimentSpec
@@ -452,7 +461,7 @@ class Analyses:
         used = ds[ds["selected"]].sort_values("id")
         record = {"analysis": spec.name, "version": int(ref.split("@")[1]), "ref": ref, "run_id": run_id,
                   "spec_hash": spec.hash(), "release": spec.release, "seed": spec.seed,
-                  "datasets": [{"id": d, "objects": (ostore.meta(d) or {}).get("sha256")} for d in used["id"]],
+                  "datasets": [self._hashes(ostore, d) for d in used["id"]],
                   "excluded": ds[~ds["selected"]][["id", "reasons"]].to_dict("records"),
                   "space": space.kind, "feature_settings": space.settings, "features_excluded": space.excluded,
                   "cells": int(len(cells)), "genes": len(genes), "hvg": int(len(hv)), "chosen_resolution": chosen,

@@ -1641,10 +1641,10 @@ def uns10_scale(ctx: Context) -> Result:
     same &= qa == qb
     rj = json.loads((fb / "run.json").read_text(encoding="utf-8"))
     names = {"ref", "version", "spec_hash", "release", "seed", "datasets", "software"}
-    hashed = all(d.get("objects") for d in rj["datasets"])
+    hashed = all(d.get("objects") or d.get("counts") for d in rj["datasets"])
     res.add("the same spec, release and seed give identical results (cells, clusters, embedding, quality, states, "
             "trajectories); the run names its spec version, hash, release, seed, datasets (with their object "
-            "tables' hashes) and software", same and names <= set(rj) and hashed and fa != fb,
+            "tables' or counts' hashes) and software", same and names <= set(rj) and hashed and fa != fb,
             f"identical: {same}; {rj['ref']}, spec {rj['spec_hash'][:12]}, release {rj['release']}, "
             f"{len(rj['datasets'])} datasets hashed: {hashed}")
     # a sketched run of the same cells

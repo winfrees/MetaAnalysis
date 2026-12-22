@@ -1181,7 +1181,7 @@ REQUIREMENTS += [
       "validation", "A", "E4", ("G4", "G5"), "uns09_progression", needs=("leidenalg",)),
     R("VV-UNS-10", "Unsupervised", "Analyses are reproducible and traceable, and scale",
       "The same analysis spec, release and seed shall give identical results, and every run shall name its spec "
-      "version and hash, release, seed, datasets (with their object tables' hashes) and software; with a sketch, "
+      "version and hash, release, seed, datasets (with their object tables' or counts' hashes) and software; with a sketch, "
       "the pipeline shall run on a stratified sketch and project every other cell (PCA, the integration shift, "
       "clusters and pseudotime by neighbours); 5×10⁶ cells of one technology shall be sketched and projected "
       "within the budget; a run shall be submittable to a local process or SLURM (GPU) with the same code (E4.0).",
