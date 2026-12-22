@@ -100,6 +100,11 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-UNS-05 | Unsupervised | Trajectories recover pseudotime and branches | validation | A | E4 | G5 | checked |
 | VV-UNS-06 | Unsupervised | Cohort tests along trajectories are calibrated and powered | validation | A | E4 | G4 | checked |
 | VV-UNS-08 | Unsupervised | Spatial domains, gradients and spot states are recovered | validation | A | E4 | G4, G5 | checked |
+| VV-UNS-09 | Unsupervised | Technologies agree on donor progression | validation | A | E4 | G4, G5 | checked |
+| VV-UNS-10 | Unsupervised | Analyses are reproducible and traceable, and scale | verification | A | E4 | G4, G5 | checked |
+| VV-UNS-12 | Unsupervised | Trajectories work between any user-defined states | validation | A | E4 | G4, G5 | checked |
+| VV-UNS-13 | Unsupervised | Clusters propose the right new nodes | validation | A | E4 | G4, G5 | checked |
+| VV-UNS-14 | Unsupervised | Only adjudicated markers are pooled | verification | A | E4 | G4, G5 | checked |
 | VV-UNS-07 | Unsupervised | RNA and protein clusters are matched | validation | A | E4 | G4, G5 | checked |
 | VV-UNS-15 | Unsupervised | An atlas RNA reference labels Xenium cells by transfer | validation | A | E4 | G4, G5 | checked |
 | VV-UNS-11 | Unsupervised | The Analyses views keep their web path | verification | B | E4 | G2 | checked |
@@ -117,8 +122,8 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | G1 One catalogue for the whole atlas | VV-CAT-01, VV-CAT-02, VV-CAT-03, VV-CAT-04, VV-CAT-05, VV-CAT-06, VV-XEN-01, VV-XEN-03, VV-XEN-08, VV-PERF-01 |
 | G2 Two linked levels | VV-CAT-05, VV-IO-01, VV-IO-02, VV-IO-05, VV-AGG-02, VV-GUI-01, VV-GUI-02, VV-GUI-03, VV-GUI-04, VV-XEN-12, VV-VIZ-01, VV-VIZ-02, VV-VIZ-03, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-VIZ-10, VV-VIZ-12, VV-VIZ-06, VV-VIZ-07, VV-NBH-09, VV-UNS-11, VV-UX-01 |
 | G3 Pipelines apply across cohorts | VV-PIPE-01, VV-PIPE-02, VV-PIPE-04, VV-PIPE-05, VV-EXEC-01, VV-EXEC-02, VV-EXEC-03, VV-EXP-01, VV-EXP-02, VV-PIPE-03, VV-PERF-03 |
-| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-NBH-06, VV-UNS-04, VV-UNS-06, VV-UNS-08, VV-UNS-07, VV-UNS-15, VV-PERF-02 |
-| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-07, VV-NBH-12, VV-NBH-10, VV-NBH-14, VV-NBH-11, VV-UNS-02, VV-UNS-03, VV-UNS-05, VV-UNS-08, VV-UNS-07, VV-UNS-15 |
+| G4 Sound comparisons | VV-EXP-03, VV-AGG-01, VV-AGG-02, VV-AGG-03, VV-STAT-01, VV-STAT-02, VV-STAT-03, VV-STAT-04, VV-STAT-05, VV-STAT-06, VV-STAT-07, VV-STAT-08, VV-STAT-09, VV-PIPE-03, VV-XEN-02, VV-XEN-04, VV-XEN-05, VV-XEN-10, VV-VIZ-04, VV-VIZ-05, VV-VIZ-11, VV-VIZ-08, VV-VIZ-09, VV-NBH-06, VV-UNS-04, VV-UNS-06, VV-UNS-08, VV-UNS-09, VV-UNS-10, VV-UNS-12, VV-UNS-13, VV-UNS-14, VV-UNS-07, VV-UNS-15, VV-PERF-02 |
+| G5 Multimodal integration | VV-CAT-07, VV-CAT-08, VV-IO-03, VV-IO-04, VV-INT-01, VV-INT-02, VV-INT-03, VV-INT-04, VV-XEN-01, VV-XEN-02, VV-XEN-05, VV-XEN-06, VV-XEN-11, VV-XEN-10, VV-NBH-01, VV-NBH-02, VV-NBH-03, VV-NBH-04, VV-NBH-05, VV-NBH-13, VV-NBH-07, VV-NBH-12, VV-NBH-10, VV-NBH-14, VV-NBH-11, VV-UNS-02, VV-UNS-03, VV-UNS-05, VV-UNS-08, VV-UNS-09, VV-UNS-10, VV-UNS-12, VV-UNS-13, VV-UNS-14, VV-UNS-07, VV-UNS-15 |
 | G6 Reproducible and citable | VV-CAT-03, VV-CAT-04, VV-CAT-06, VV-SEC-01, VV-PIPE-05, VV-EXEC-04, VV-EXEC-05, VV-XEN-08, VV-NBH-08, VV-UNS-01, VV-SEC-02, VV-PUB-01 |
 | G7 Trusted with evidence | VV-H-01, VV-H-02, VV-XEN-03, VV-XEN-04 |
 
@@ -1678,6 +1683,90 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the failed lineage's share of PT over neighbourhoods follows the planted share (r ≥ 0.8)
 
 *kind: validation; risk class A; gate E4; goals G4, G5*
+
+## VV-UNS-09: Technologies agree on donor progression
+
+**Requirement.** One trajectory (PT repair), fitted in each technology on its own states, shall give each donor a progression (mean pseudotime; share past the branch point on each lineage) from snRNA-seq, Xenium and imaging cells and from Visium spot states; technology pairs shall be compared by Lin's CCC and Bland–Altman against the agreement expected under sampling; and the trajectory shall be summarised per donor and spatial region (E4.10).
+
+**Feature.** unsupervised.progression (donor_progression, cells_progression, spots_progression, concordance, by_region); experiments.aggregate (progression)
+
+**Method.** Test: S5 with every technology (donor positions shared); each run's PT trajectory and the Visium spots' state fractions; the technical variance beyond sampling from the truth; then imaging's donors shuffled.
+
+**Acceptance criteria.**
+
+- each technology's donor mean pseudotime: Pearson ≥ 0.80 with the planted donor positions
+- failed-lineage share: Pearson ≥ 0.70 with the planted share (Visium ≥ 0.60)
+- with each technology's donor-level error: no pair disagrees (agree, or biased: same order, other level); mean pseudotime agrees
+- imaging's donors shuffled: found to disagree
+- injured-region PT further along than cortex PT in ≥ 80 % of donors
+
+*kind: validation; risk class A; gate E4; goals G4, G5*
+
+## VV-UNS-10: Analyses are reproducible and traceable, and scale
+
+**Requirement.** The same analysis spec, release and seed shall give identical results, and every run shall name its spec version and hash, release, seed, datasets (with their object tables' or counts' hashes) and software; with a sketch, the pipeline shall run on a stratified sketch and project every other cell (PCA, the integration shift, clusters and pseudotime by neighbours); 5×10⁶ cells of one technology shall be sketched and projected within the budget; a run shall be submittable to a local process or SLURM (GPU) with the same code (E4.0).
+
+**Feature.** unsupervised.run (run.json; _project); unsupervised.sketch; unsupervised.submit; spec sketch, compute
+
+**Method.** Test: S5's snRNA-seq analysis run twice; a sketch of a quarter of its nuclei run twice and compared with the full run and the truth; 5×10⁶ synthetic cells (8 types, 4 batches) sketched to 50 000 and projected.
+
+**Acceptance criteria.**
+
+- identical results twice; the run names version, hash, release, seed, hashed datasets, software
+- sketch: every cell, identical twice, ARI ≥ 0.90 with the full run, ≥ 95 % in their population's cluster, projected pseudotime Spearman ≥ 0.85
+- 5×10⁶ cells within 1200 s and 8 GB, ARI ≥ 0.90
+
+*kind: verification; risk class A; gate E4; goals G4, G5*
+
+## VV-UNS-12: Trajectories work between any user-defined states
+
+**Requirement.** Cell states shall be definable by marker rules, labels (a cell's own, or an annotation source's), clusters of the analysis and atlas hierarchy nodes (through a registered hierarchy version and its mappings); trajectories shall run between states defined any of these ways, and the same cells shall give the same results whichever way defines them (E4.15).
+
+**Feature.** unsupervised.states (labels with source, node; members); unsupervised.run (_nodes, _annotations; run.json names the hierarchy); integrate.hierarchy (HierarchyRegistry, node_members); unsupervised.annotations
+
+**Method.** Test: S5's snRNA-seq analysed with the PT and endothelial states as marker rules, as a curator's labels (an annotation source holding the rule states' cells), as hierarchy nodes mapped from those labels, and as clusters of a finer clustering mostly in each state.
+
+**Acceptance criteria.**
+
+- each of the four ways: PT Spearman ≥ 0.90, branches ≥ 90 % right, endothelium Spearman ≥ 0.90
+- rules, labels and nodes (the same cells): identical states and trajectories
+- the node run names its hierarchy version
+
+*kind: validation; risk class A; gate E4; goals G4, G5*
+
+## VV-UNS-13: Clusters propose the right new nodes
+
+**Requirement.** An analysis' clusters shall be screened as candidate hierarchy nodes with an evidence pack (stability, donor and batch dominance, markers tested at donor level against the siblings, separation, donors and technologies, share of the parent); a proposal shall be accepted or rejected by a reviewer who is not its author, and acceptance shall make a new hierarchy version mapping the cluster to the node, which runs name (E4.16, E4.5).
+
+**Feature.** unsupervised.proposals (evidence, candidates, propose, accept, suggest_cl); curation (ProposalRegistry); integrate.hierarchy (HierarchyRegistry.add_node); unsupervised.annotations (from_run)
+
+**Method.** Test: S5's snRNA-seq analysis (planted myofibroblast sub-type and one donor's artefact) screened against S5's hierarchy; an unintegrated analysis for site-made clusters; the myofibroblast cluster proposed, accepted by its author (refused) and by a reviewer; a node state on the new version.
+
+**Acceptance criteria.**
+
+- myofibroblast cluster eligible under Fibroblast; artefact cluster not; no main-body cluster eligible
+- unintegrated: clusters dominated by a site not eligible
+- complete evidence pack; a Cell Ontology term suggested
+- own acceptance refused; new version with the node and mapping; the proposal names it
+- node state finds the cluster's cells (≥ 90 % planted myofibroblasts); the run names the version
+
+*kind: validation; risk class A; gate E4; goals G4, G5*
+
+## VV-UNS-14: Only adjudicated markers are pooled
+
+**Requirement.** An imaging marker shall be pooled across sites only with an accepted marker comparability record: a proposal with evidence (distributions after normalisation, the agreement of cell-type levels between sites, bridging samples where given), accepted or rejected by an adjudicator who is not its author; an analysis that requires records shall leave the other markers out and list them with the reason (E4.17).
+
+**Feature.** unsupervised.comparability (evidence, propose, adjudicate, accepted, status); unsupervised.features (imaging_columns: allowed); spec features.comparability; curation
+
+**Method.** Test: S5's imaging at two sites with a planted marker specific at one site only; a record proposed for every pooled marker; its author's adjudication; the others adjudicated by the evidence, one left undecided; an analysis requiring records and one not.
+
+**Acceptance criteria.**
+
+- the planted marker's evidence says not comparable; every other marker's says comparable
+- the author cannot adjudicate their own record
+- requiring records: exactly the accepted markers pooled; rejected and undecided listed as left out
+
+*kind: verification; risk class A; gate E4; goals G4, G5*
 
 ## VV-UNS-07: RNA and protein clusters are matched
 
