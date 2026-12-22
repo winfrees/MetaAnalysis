@@ -20,8 +20,10 @@ sums of its children's (requirement VV-INT-04).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -143,3 +145,161 @@ def apply(frame: pd.DataFrame, mappings: pd.DataFrame, hierarchy: Hierarchy) -> 
               .groupby(["source", "label", "atlas_type", "mapped", "reason"], dropna=False).size()
               .reset_index(name="objects"))
     return out, report
+
+
+# ---- the hierarchy as a versioned record (E4.16) --------------------------------------------
+
+ATLAS_TERM = "atlas"      # a node's `cl` when no Cell Ontology term fits (a node from a proposal)
+
+
+def descendants(h: Hierarchy, name) -> set[str]:
+    """The node and everything under it."""
+    out, todo = {name}, [name]
+    while todo:
+        for c in h.children(todo.pop()):
+            if c not in out:
+                out.add(c)
+                todo.append(c)
+    return out
+
+
+def node_members(h: Hierarchy, mappings: pd.DataFrame, labels, sources, node, extra=()) -> np.ndarray:
+    """Cells whose label (from its source) maps to `node` or a node under it. `extra`: more
+    (sources, labels) per cell, e.g. the clusters a cell is in (E4.5); a cell is in the node when
+    any of its labels maps under it."""
+    if node not in h.nodes:
+        raise ValueError(f"no node {node!r} in the hierarchy")
+    under = descendants(h, node)
+    m = mappings[mappings["to"].isin(under)]
+    keys = set(zip(m["source"].astype(str), m["label"].astype(str), strict=True))
+
+    def clean(v):
+        return ["" if x is None or (isinstance(x, float) and np.isnan(x)) else str(x) for x in v]
+    out = np.zeros(len(labels), bool)
+    for src, lab in [(sources, labels), *extra]:
+        out |= np.array([(s, x) in keys for s, x in zip(clean(src), clean(lab), strict=True)], dtype=bool)
+    return out
+
+
+@dataclass
+class HierarchyRecord:
+    name: str
+    version: int
+    nodes: list[dict]
+    mappings: list[dict]
+    note: str = ""
+    parent: str | None = None        # the version it was made from
+    change: dict = field(default_factory=dict)   # e.g. {"added": "Myofibroblast", "proposal": "ab12…"}
+
+    @property
+    def ref(self) -> str:
+        return f"{self.name}@{self.version}"
+
+    def hierarchy(self, ontologies=None) -> Hierarchy:
+        return build_nodes(self.nodes, ontologies)
+
+    def mapping_table(self) -> pd.DataFrame:
+        return build_mappings(self.mappings, self.hierarchy())
+
+
+def build_nodes(nodes, ontologies=None) -> Hierarchy:
+    """Hierarchy.build, letting atlas-term nodes (from accepted proposals) through the CL checks."""
+    plain = [n for n in nodes if n.get("cl") != ATLAS_TERM]
+    atlas = [n for n in nodes if n.get("cl") == ATLAS_TERM]
+    if not atlas:
+        return Hierarchy.build(nodes, ontologies)
+    h = Hierarchy.build(plain, ontologies) if plain else None
+    out = dict(h.nodes) if h else {}
+    for raw in atlas:
+        n = Node(**raw)
+        if n.name in out:
+            raise ValueError(f"the hierarchy has two nodes called {n.name!r}")
+        out[n.name] = n
+    for n in atlas:
+        if n["parent"] not in out:
+            raise ValueError(f"{n['name']}: unknown parent {n['parent']!r}")
+    return Hierarchy(out, (h.issues if h else []) + [f"{n['name']} is an atlas term (no Cell Ontology term)"
+                                                      for n in atlas])
+
+
+def _digest(nodes, mappings) -> str:
+    import hashlib
+    import json
+    return hashlib.sha256(json.dumps({"nodes": nodes, "mappings": mappings}, sort_keys=True).encode()).hexdigest()
+
+
+class HierarchyRegistry:
+    """`<store>/hierarchies/<name>/v<N>.json`. The same nodes and mappings are never stored twice."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+
+    @classmethod
+    def of(cls, catalog):
+        if not catalog.store_dir:
+            raise ValueError("this catalogue has no store folder")
+        return cls(Path(catalog.store_dir) / "hierarchies")
+
+    def versions(self, name) -> list[int]:
+        d = self.root / name
+        return sorted(int(p.stem[1:]) for p in d.glob("v*.json")) if d.exists() else []
+
+    def names(self) -> list[str]:
+        return sorted(p.name for p in self.root.iterdir() if p.is_dir()) if self.root.exists() else []
+
+    def register(self, name, nodes, mappings=(), note="", parent=None, change=None) -> HierarchyRecord:
+        import json
+        nodes, mappings = [dict(n) for n in nodes], [dict(m) for m in mappings]
+        build_mappings(mappings, build_nodes(nodes))       # valid before it is stored
+        dig = _digest(nodes, mappings)
+        for v in self.versions(name):
+            old = self.get(f"{name}@{v}")
+            if _digest(old.nodes, old.mappings) == dig:
+                return old
+        v = (self.versions(name) or [0])[-1] + 1
+        rec = HierarchyRecord(name=name, version=v, nodes=nodes, mappings=mappings, note=note, parent=parent,
+                              change=change or {})
+        (self.root / name).mkdir(parents=True, exist_ok=True)
+        (self.root / name / f"v{v}.json").write_text(json.dumps({**asdict(rec), "digest": dig}, indent=1,
+                                                                sort_keys=True) + "\n", encoding="utf-8")
+        return rec
+
+    def get(self, ref) -> HierarchyRecord:
+        import json
+        name, _, v = str(ref).partition("@")
+        vs = self.versions(name)
+        if not vs:
+            raise KeyError(f"no hierarchy {name!r}")
+        v = int(v) if v else vs[-1]
+        if v not in vs:
+            raise KeyError(f"no hierarchy {name}@{v} (versions {vs})")
+        d = json.loads((self.root / name / f"v{v}.json").read_text(encoding="utf-8"))
+        d.pop("digest", None)
+        return HierarchyRecord(**d)
+
+    def add_node(self, ref, node: dict, mappings=(), change=None) -> HierarchyRecord:
+        """A new version of `ref` with `node` added and `mappings` added (replacing the same source
+        and label)."""
+        old = self.get(ref)
+        if node["name"] in {n["name"] for n in old.nodes}:
+            raise ValueError(f"{old.ref} already has a node {node['name']!r}")
+        new = {(m["source"], m["label"]) for m in mappings}
+        maps = [m for m in old.mappings if (m["source"], m["label"]) not in new] + [dict(m) for m in mappings]
+        return self.register(old.name, old.nodes + [dict(node)], maps, parent=old.ref,
+                             change={"added": node["name"], **(change or {})})
+
+
+def resolve(hierarchy, catalog=None) -> tuple[Hierarchy, pd.DataFrame, str | None]:
+    """A spec's hierarchy: inline ({nodes, mappings} or an object with them) or a registry ref
+    `name@version`. Returns (hierarchy, mappings, the ref or None)."""
+    if isinstance(hierarchy, str):
+        if catalog is None:
+            raise ValueError(f"hierarchy {hierarchy!r} is a registered record: a catalogue is needed")
+        rec = HierarchyRegistry.of(catalog).get(hierarchy)
+        if "@" not in hierarchy:
+            raise ValueError(f"name the hierarchy's version ({rec.ref})")
+        return rec.hierarchy(), rec.mapping_table(), rec.ref
+    nodes = hierarchy["nodes"] if isinstance(hierarchy, dict) else hierarchy.nodes
+    maps = hierarchy.get("mappings", []) if isinstance(hierarchy, dict) else hierarchy.mappings
+    h = build_nodes(nodes)
+    return h, build_mappings(maps, h), None

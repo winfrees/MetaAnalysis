@@ -376,34 +376,12 @@ def progression(objects_store, units: pd.DataFrame, pg) -> tuple[pd.DataFrame, p
         raise ValueError(f"run {f.name} has no trajectory {pg.trajectory!r}")
     t = pd.read_parquet(tp)
     info = json.loads((f / f"trajectory_{pg.trajectory}.json").read_text(encoding="utf-8"))
+    from ..unsupervised.progression import donor_progression
     unit_of = dict(zip(units["dataset_id"], units["unit"], strict=True))
     t = t[t["dataset"].isin(unit_of) & t["pseudotime"].notna()].assign(unit=lambda d: d["dataset"].map(unit_of))
-    notes = []
-    n = t.groupby("unit").size()
-    few = sorted(n[n < pg.min_cells].index)
-    if few:
-        notes.append(f"{len(few)} unit(s) with fewer than {pg.min_cells} cells in the trajectory are left out")
+    out, notes = donor_progression(t, info, min_cells=pg.min_cells)
+    few = set(t["unit"]) - set(out["unit"])
     t = t[~t["unit"].isin(few)]
-    rows = [{"unit": u, "measure": "mean pseudotime", "value": float(g["pseudotime"].mean()), "cells": len(g)}
-            for u, g in t.groupby("unit")]
-    lin = info.get("lineage_of_end") or {}
-    if info.get("method") == "slingshot" and len(lin) > 1:
-        # past the trunk: cells whose main lineage is a declared one and which are not on every declared
-        # lineage at once (weights for each declared lineage clearly above the others)
-        decl = {e: j for e, j in lin.items() if j}
-        wcols = {e: f"weight_{j}" for e, j in decl.items() if f"weight_{j}" in t.columns}
-        if wcols:
-            W = t[list(wcols.values())].to_numpy()
-            top = W.max(1)
-            off = (W < top[:, None] - 0.5).any(1)      # one declared lineage clearly ahead of another
-            main = np.array(list(wcols))[W.argmax(1)]
-            for u, g in t.assign(_off=off, _main=main).groupby("unit"):
-                past = g[g["_off"]]
-                for e in wcols:
-                    rows.append({"unit": u, "measure": f"share {e}",
-                                 "value": float((past["_main"] == e).mean()) if len(past) else np.nan,
-                                 "cells": len(past)})
-    out = pd.DataFrame(rows, columns=["unit", "measure", "value", "cells"])
     out["analysis_run"] = f"{f.parent.parent.name}/{f.name}"
     cells = t[["dataset", "row", "unit", "pseudotime", "lineage"]].copy()
     return out, cells, notes

@@ -225,6 +225,8 @@ class AnalysisSpec(BaseModel):
     trajectories: list[Trajectory] = []
     domains: Domains | None = None
     transfer: Transfer | None = None
+    hierarchy: str | dict | None = None     # for `node` states: a registered hierarchy (name@version) or inline
+    annotations: list[str] = []             # more label sources for `node` states (E4.5), e.g. cluster:<analysis>/<run>@0.2
     seed: int = 0
 
     @model_validator(mode="after")
@@ -232,7 +234,11 @@ class AnalysisSpec(BaseModel):
         from .states import CellState
         for name, d in self.states.items():
             if not (isinstance(d, str) and "@" in d):
-                CellState(name=name, definition=d)          # raises on a bad definition
+                s = CellState(name=name, definition=d)      # raises on a bad definition
+                if s.kind == "node" and self.hierarchy is None:
+                    raise ValueError(f"state {name!r} is a hierarchy node: give the analysis a `hierarchy`")
+        if isinstance(self.hierarchy, str) and "@" not in self.hierarchy:
+            raise ValueError(f"hierarchy {self.hierarchy!r}: name its version (name@version)")
         names = set(self.states)
         seen = set()
         for t in self.trajectories:
@@ -248,6 +254,10 @@ class AnalysisSpec(BaseModel):
         d = self.model_dump(mode="json")
         d.pop("name")
         d.pop("description")
+        if d.get("hierarchy") is None:     # added in E4.15: older specs keep their hash
+            d.pop("hierarchy", None)
+        if not d.get("annotations"):
+            d.pop("annotations", None)
         return digest(d)
 
 

@@ -78,6 +78,13 @@ LIMITS = {
     "uns08_gradient": 0.80,      # cortex → injury gradient against the spots' planted mean PT pseudotime
     "uns08_pseudotime": 0.80,    # a spot's mean PT pseudotime from its state fractions, against the planted
     "uns08_lineage": 0.80,       # the failed lineage's share of PT over neighbourhoods, against the planted
+    "uns09_truth": 0.80,         # a technology's donor mean pseudotime against the planted donor positions
+    "uns09_share": 0.70,         # … its failed-lineage share against the planted share (cells)
+    "uns09_share_spots": 0.60,   # … from Visium spot state fractions
+    "uns09_region": 0.80,        # donors whose injured-region PT is further along than their cortex PT
+    "uns09_boot": 200,           # bootstrap draws per donor (sampling variance)
+    "uns09_reps": 1000,          # simulated draws for the expected CCC
+    "uns13_precision": 0.90,     # a node state on the accepted node: share planted myofibroblasts
     "uns07_pairs": 0.95,         # protein cells whose cluster is matched to an RNA cluster of its type
     "uns07_bridge": 0.95,        # … by the same cells alone (post-Xenium IF)
     "uns07_markers": 0.85,       # … by shared markers alone (different cells)
@@ -1147,6 +1154,54 @@ REQUIREMENTS += [
        "each spot's mean PT pseudotime from its state fractions follows the planted one (r ≥ 0.8)",
        "the failed lineage's share of PT over neighbourhoods follows the planted share (r ≥ 0.8)"),
       "validation", "A", "E4", ("G4", "G5"), "uns08_domains", needs=("leidenalg",)),
+    R("VV-UNS-09", "Unsupervised", "Technologies agree on donor progression",
+      "One trajectory (PT repair), fitted in each technology on its own states, shall give each donor a "
+      "progression (mean pseudotime; share past the branch point on each lineage) from snRNA-seq, Xenium and "
+      "imaging cells and from Visium spot states; technology pairs shall be compared by Lin's CCC and "
+      "Bland–Altman against the agreement expected under sampling; and the trajectory shall be summarised per "
+      "donor and spatial region (E4.10).",
+      "unsupervised.progression (donor_progression, cells_progression, spots_progression, concordance, "
+      "by_region); experiments.aggregate (progression)",
+      "Test: S5 with every technology (donor positions shared); each run's PT trajectory and the Visium spots' "
+      "state fractions; the technical variance beyond sampling from the truth; then imaging's donors shuffled.",
+      ("each technology's donor mean pseudotime: Pearson ≥ 0.80 with the planted donor positions",
+       "failed-lineage share: Pearson ≥ 0.70 with the planted share (Visium ≥ 0.60)",
+       "with each technology's donor-level error: no pair disagrees (agree, or biased: same order, other level); "
+       "mean pseudotime agrees",
+       "imaging's donors shuffled: found to disagree",
+       "injured-region PT further along than cortex PT in ≥ 80 % of donors"),
+      "validation", "A", "E4", ("G4", "G5"), "uns09_progression", needs=("leidenalg",)),
+    R("VV-UNS-12", "Unsupervised", "Trajectories work between any user-defined states",
+      "Cell states shall be definable by marker rules, labels (a cell's own, or an annotation source's), "
+      "clusters of the analysis and atlas hierarchy nodes (through a registered hierarchy version and its "
+      "mappings); trajectories shall run between states defined any of these ways, and the same cells shall give "
+      "the same results whichever way defines them (E4.15).",
+      "unsupervised.states (labels with source, node; members); unsupervised.run (_nodes, _annotations; run.json "
+      "names the hierarchy); integrate.hierarchy (HierarchyRegistry, node_members); unsupervised.annotations",
+      "Test: S5's snRNA-seq analysed with the PT and endothelial states as marker rules, as a curator's labels "
+      "(an annotation source holding the rule states' cells), as hierarchy nodes mapped from those labels, and as "
+      "clusters of a finer clustering mostly in each state.",
+      ("each of the four ways: PT Spearman ≥ 0.90, branches ≥ 90 % right, endothelium Spearman ≥ 0.90",
+       "rules, labels and nodes (the same cells): identical states and trajectories",
+       "the node run names its hierarchy version"),
+      "validation", "A", "E4", ("G4", "G5"), "uns12_states", needs=("leidenalg",)),
+    R("VV-UNS-13", "Unsupervised", "Clusters propose the right new nodes",
+      "An analysis' clusters shall be screened as candidate hierarchy nodes with an evidence pack (stability, "
+      "donor and batch dominance, markers tested at donor level against the siblings, separation, donors and "
+      "technologies, share of the parent); a proposal shall be accepted or rejected by a reviewer who is not its "
+      "author, and acceptance shall make a new hierarchy version mapping the cluster to the node, which runs name "
+      "(E4.16, E4.5).",
+      "unsupervised.proposals (evidence, candidates, propose, accept, suggest_cl); curation (ProposalRegistry); "
+      "integrate.hierarchy (HierarchyRegistry.add_node); unsupervised.annotations (from_run)",
+      "Test: S5's snRNA-seq analysis (planted myofibroblast sub-type and one donor's artefact) screened against "
+      "S5's hierarchy; an unintegrated analysis for site-made clusters; the myofibroblast cluster proposed, "
+      "accepted by its author (refused) and by a reviewer; a node state on the new version.",
+      ("myofibroblast cluster eligible under Fibroblast; artefact cluster not; no main-body cluster eligible",
+       "unintegrated: clusters dominated by a site not eligible",
+       "complete evidence pack; a Cell Ontology term suggested",
+       "own acceptance refused; new version with the node and mapping; the proposal names it",
+       "node state finds the cluster's cells (≥ 90 % planted myofibroblasts); the run names the version"),
+      "validation", "A", "E4", ("G4", "G5"), "uns13_proposals", needs=("leidenalg",)),
     R("VV-UNS-07", "Unsupervised", "RNA and protein clusters are matched",
       "Each imaging (protein) cluster shall be matched to an RNA cluster from shared markers (by HGNC target), "
       "the cells' labels (through the hierarchy) and, on post-Xenium IF sections, the same cells, with a "

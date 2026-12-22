@@ -133,8 +133,9 @@ class Analyses:
         return ds
 
     def _table(self, spec, view, d, r, n, labels) -> pd.DataFrame:
+        labels, sources = labels
         t = pd.DataFrame({"dataset": d, "row": np.arange(n), "donor": r["donor"], "cohort": r.get("group"),
-                          "label": labels[:n]})
+                          "label": labels[:n], "label_source": sources[:n]})
         for key in sorted(set(spec.integrate.batch) | set(spec.quality.keys)
                           | ({spec.features.scale_by} - {"none"})):
             colname = BATCH_COLUMNS.get(key, key)
@@ -145,8 +146,11 @@ class Analyses:
 
     @staticmethod
     def _labels(o):
-        return o["cell_type"].astype(object).where(o["cell_type"].notna(), None).to_numpy() \
-            if "cell_type" in o.columns else np.full(len(o), None, dtype=object)
+        """The cells' labels and their sources (the object table's cell_type and cell_type_source)."""
+        def col(c):
+            return o[c].astype(object).where(o[c].notna(), None).to_numpy() if c in o.columns \
+                else np.full(len(o), None, dtype=object)
+        return col("cell_type"), col("cell_type_source")
 
     def space(self, spec, ds):
         """The feature space (features.py) and the cells' table."""
@@ -220,6 +224,28 @@ class Analyses:
             cells.append(self._table(spec, view, d, r, m.shape[0], self._labels(ostore.read(d))))
         X = sp.vstack(mats).tocsr()
         return X, shared, pd.concat(cells, ignore_index=True)
+
+    def _nodes(self, spec, cells):
+        """For `node` states: node -> the cells under it (E4.15), and the hierarchy's ref."""
+        if spec.hierarchy is None:
+            return None, None
+        from ..integrate.hierarchy import node_members, resolve
+        h, maps, href = resolve(spec.hierarchy, self.catalog)
+        from .annotations import cell_labels
+        lab, src = cells["label"].to_numpy(dtype=object), cells["label_source"].to_numpy(dtype=object)
+        extra = cell_labels(self.catalog, spec.annotations, cells) if spec.annotations else []
+        return (lambda node: node_members(h, maps, lab, src, node, extra)), href
+
+    def _annotations(self, cells):
+        """source -> label per cell, from the annotation store (E4.5), read once per source."""
+        from .annotations import cell_labels
+        memo = {}
+
+        def get(source):
+            if source not in memo:
+                memo[source] = cell_labels(self.catalog, [source], cells)[0][1]
+            return memo[source]
+        return get
 
     def _states(self, spec):
         reg = StateRegistry.of(self.catalog)
@@ -313,7 +339,9 @@ class Analyses:
             lap("transfer")
         # states and trajectories
         states = self._states(spec)
-        member = {n: members(s, cells["label"].to_numpy(), space.feature, clusters, chosen, states)
+        nodes, href = self._nodes(spec, cells)
+        annot = self._annotations(cells)
+        member = {n: members(s, cells["label"].to_numpy(), space.feature, clusters, chosen, states, nodes, annot)
                   for n, s in states.items()}
         trajs = {}
         for tr in spec.trajectories:
@@ -365,6 +393,7 @@ class Analyses:
                                                                ("n", "smoothing", "converged", "iterations")},
                   "transfer": None if transfer_info is None else {k: transfer_info[1][k] for k in
                                                                   ("reference_cells", "query_cells", "status")},
+                  "hierarchy": href if href else ("inline" if spec.hierarchy is not None else None),
                   "timings_s": timings,
                   "software": _versions(), "finished": _now()}
         (folder / "run.json").write_text(json.dumps(record, indent=1, default=float) + "\n", encoding="utf-8")
