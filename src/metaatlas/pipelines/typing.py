@@ -7,16 +7,17 @@
     requires: {modality: [codex], qc: [passed]}
     steps:
       - method: tacit                      # a method of celltype-runner (celltype-runner list)
-        markers: kidney-markers.csv        # a marker table, or  reference: atlas-snrna@1
+        markers: kidney-markers.csv        # a marker table; or  reference: atlas-snrna@1
+                                           # or  labelled: kidney-codex-labelled.csv
         settings: {resolution: 10}         # passed to the method
         objects: cells                     # whose intensities (when the table has several object sets)
         cl: {macrophage: "CL:0000235"}     # optional: Cell Ontology terms of the types
         env: celltype-tacit                # optional: the method's environment (celltype-runner --env)
 
 The step reads the dataset's **ingested object table** (and its counts), so it also types cells
-that were segmented elsewhere and came with measurements only. A method that uses a marker table
-gets the cells' marker intensities; one that uses a reference gets their counts, for the genes
-the reference measures too. Methods run in their own environments through celltype-runner
+that were segmented elsewhere and came with measurements only. A method that uses a marker table,
+or learns from a table of labelled cells, gets the cells' marker intensities; one that uses a
+reference gets their counts, for the genes the reference measures too. Methods run in their own environments through celltype-runner
 (https://github.com/winfrees/celltype-runner), as separate programs.
 
 The result is
@@ -37,9 +38,11 @@ Spots are mixtures of cells: use the `deconvolution` adapter for them. See docs/
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -49,7 +52,8 @@ import pandas as pd
 
 UNASSIGNED = "unassigned"
 MIN_GENES = 20
-KEYS = {"name", "method", "markers", "markers_file", "reference", "settings", "objects", "stat", "cl", "env",
+LABELLED = "labelled"        # the store's folder for tables of labelled cells
+KEYS = {"name", "method", "markers", "markers_file", "labelled", "labelled_sha256", "reference", "settings", "objects", "stat", "cl", "env",
         "runner", "timeout"}
 
 
@@ -73,6 +77,29 @@ def read_markers(path) -> list[dict]:
     return out
 
 
+def file_digest(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while block := f.read(1 << 20):
+            h.update(block)
+    return h.hexdigest()
+
+
+def keep_labelled(spec, folder, store_dir) -> None:
+    """Copy the tables of labelled cells a spec names from the spec's folder to the store. They are
+    too large to be part of the pipeline, which holds their names and SHA-256."""
+    for s in spec.steps if spec.adapter == "cell-typing" and store_dir else []:
+        if not s.get("labelled"):
+            continue
+        src, dst = Path(folder) / s["labelled"], Path(store_dir) / LABELLED / s["labelled"]
+        if dst.exists():
+            if file_digest(dst) != s.get("labelled_sha256"):
+                raise ValueError(f"the store has another {LABELLED}/{s['labelled']}: give this one its own name")
+        elif src.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+
+
 def _markers_of(rows) -> list[str]:
     return list(dict.fromkeys(k for r in rows for k in r if k not in ("type", "parent")))
 
@@ -93,10 +120,16 @@ class CellTypingAdapter:
             raise StepError(f"unknown key(s) {', '.join(sorted(unknown))} (a step has: {', '.join(sorted(KEYS))})")
         if not re.fullmatch(r"[A-Za-z0-9_\-]+", str(s.get("method") or "")):
             raise StepError("method: the name of a celltype-runner method")
-        if bool(s.get("markers")) == bool(s.get("reference")):
-            raise StepError("give markers (a marker table) or reference (name@version), and not both")
+        if sum(bool(s.get(k)) for k in ("markers", "reference", "labelled")) != 1:
+            raise StepError("give one of markers (a marker table), reference (name@version) and labelled (a table of "
+                            "labelled cells)")
         if s.get("reference") and "@" not in s["reference"]:
             raise StepError("reference: name@version (the version keeps results reproducible)")
+        if s.get("labelled"):
+            if Path(str(s["labelled"])).name != s["labelled"] or not str(s["labelled"]).endswith(".csv"):
+                raise StepError("labelled: the name of a .csv file beside the pipeline's file")
+            if not re.fullmatch(r"[0-9a-f]{64}", str(s.get("labelled_sha256"))):
+                raise StepError("labelled_sha256: the file's SHA-256 (filled in when the pipeline is read from its file)")
         if s.get("markers"):
             m = s["markers"]
             if not isinstance(m, list) or not all(isinstance(r, dict) and r.get("type") for r in m):
@@ -146,8 +179,17 @@ class CellTypingAdapter:
         work = ctx.out / "input"
         work.mkdir()
         if s.get("markers"):
-            given, types, info = self._proteins(s, frame, dictionary, work, ds)
-            guide = ["--markers", str(work / "markers.csv")]
+            rows, markers = s["markers"], _markers_of(s["markers"])
+            given, info = self._proteins(s, markers, frame, dictionary, work, ds)
+            types, guide = [r["type"] for r in rows], ["--markers", str(work / "markers.csv")]
+            with open(work / "markers.csv", "w", newline="", encoding="utf-8") as f:
+                w = csv.writer(f)
+                w.writerow(["type", "parent", *markers])
+                w.writerows([r["type"], r.get("parent") or "", *[r.get(m, "") for m in markers]] for r in rows)
+        elif s.get("labelled"):
+            path, types, markers = self._labelled(s, ctx.store)
+            given, info = self._proteins(s, markers, frame, dictionary, work, ds)
+            guide = ["--labelled", str(path)]
         else:
             given, types, info, ref = self._cells(s, ctx, len(frame), work, ds)
             guide = ["--reference", str(ref)]
@@ -178,18 +220,33 @@ class CellTypingAdapter:
         n = label.value_counts()
         (ctx.out / "typing.json").write_text(json.dumps(
             {"dataset": ds, "source": f"typing:{spec.ref}", "method": s["method"], "versions": versions,
-             "guide": {"reference": s["reference"]} if s.get("reference") else {"markers": s.get("markers_file")},
+             "guide": {"reference": s["reference"]} if s.get("reference") else {"labelled": s["labelled"]}
+             if s.get("labelled") else {"markers": s.get("markers_file")},
              "settings": s.get("settings") or {}, "ingest_key": meta["ingest_key"], "cells": len(frame),
              "not_given": int(len(frame) - len(given)), "labels": {k: int(v) for k, v in n.items()}, **info},
             indent=1) + "\n", encoding="utf-8", newline="\n")
-        import shutil
         shutil.rmtree(work)
         shutil.rmtree(ctx.out / "output")
 
-    def _proteins(self, s, frame, dictionary, work, ds):
-        """proteins/ and markers.csv. Returns (rows given, types, what to record)."""
+    def _labelled(self, s, store):
+        """The table of labelled cells, if it is still the one the pipeline was registered with.
+        Returns (path, types, markers)."""
         from .adapters import StepError
-        rows, markers, stat = s["markers"], _markers_of(s["markers"]), s.get("stat", "mean")
+        path = Path(store).resolve() / LABELLED / s["labelled"]
+        if not path.exists():
+            raise StepError(f"the store has no {LABELLED}/{s['labelled']}: copy the table of labelled cells there")
+        if file_digest(path) != s["labelled_sha256"]:
+            raise StepError(f"{LABELLED}/{s['labelled']} is not the file the pipeline was registered with")
+        head = list(pd.read_csv(path, nrows=0).columns)
+        if head[:3] != ["cell", "type", "sample"] or len(head) < 4:
+            raise StepError(f"{s['labelled']} needs the columns cell, type and sample, then one per marker")
+        types = pd.read_csv(path, usecols=["type"], dtype=str, keep_default_na=False)["type"].unique()
+        return path, sorted(t for t in types if t != UNASSIGNED), head[3:]
+
+    def _proteins(self, s, markers, frame, dictionary, work, ds):
+        """proteins/. Returns (rows given, what to record)."""
+        from .adapters import StepError
+        stat = s.get("stat", "mean")
         d = dictionary[(dictionary["kind"] == "intensity") & (dictionary["stat"] == stat)]
         if s.get("objects"):
             d = d[d["objects"] == s["objects"]]
@@ -203,7 +260,7 @@ class CellTypingAdapter:
         missing = [m for m in markers if m not in col.index]
         if missing:
             raise StepError(f"{ds} has no {stat} intensity for {', '.join(missing)}. Channels need marker records "
-                            "with the names in the marker table")
+                            "with the names in the table")
         x = frame[[col[m] for m in markers]].apply(pd.to_numeric, errors="coerce").set_axis(markers, axis=1)
         given = np.flatnonzero(np.isfinite(x.to_numpy(float)).all(1))
         if not len(given):
@@ -220,11 +277,7 @@ class CellTypingAdapter:
             pd.DataFrame({"cell": given, "x_um": xy.iloc[:, 0].to_numpy(), "y_um": xy.iloc[:, 1].to_numpy()}
                          ).to_csv(p / "positions.csv", index=False)
             info["positions"] = True
-        with open(work / "markers.csv", "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
-            w.writerow(["type", "parent", *markers])
-            w.writerows([r["type"], r.get("parent") or "", *[r.get(m, "") for m in markers]] for r in rows)
-        return given, [r["type"] for r in rows], info
+        return given, info
 
     def _cells(self, s, ctx, n, work, ds):
         """cells/, for the genes the reference has too. Returns (rows given, types, what to record, reference)."""

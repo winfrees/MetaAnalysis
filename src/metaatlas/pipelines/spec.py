@@ -126,7 +126,8 @@ def digest(value) -> str:
 def load(path) -> PipelineSpec:
     """A spec from a YAML or JSON file. A vtea-core step may name a protocol file
     (`protocol: x.vtea.json`), and a cell-typing step a marker table (`markers: x.csv`); they are
-    inlined, so the hash covers their content."""
+    inlined, so the hash covers their content. A table of labelled cells (`labelled: x.csv`) is
+    too large for that, so its SHA-256 is added."""
     path = Path(path)
     text = path.read_text(encoding="utf-8")
     data = json.loads(text) if path.suffix.lower() == ".json" else yaml.safe_load(text)
@@ -148,4 +149,9 @@ def load(path) -> PipelineSpec:
             p = p if p.is_absolute() else path.parent / p
             step["markers"] = read_markers(p)
             step.setdefault("markers_file", p.name)
+        if isinstance(step, dict) and isinstance(step.get("labelled"), str):    # labelled cells (cell-typing)
+            from .typing import file_digest
+            p = path.parent / step["labelled"]
+            if p.exists():
+                step["labelled_sha256"] = file_digest(p)
     return PipelineSpec(**data)

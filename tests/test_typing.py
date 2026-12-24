@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import metaatlas.pipelines.typing as T
 from metaatlas.engine import Engine
 from metaatlas.experiments import Experiments, ExperimentSpec
 from metaatlas.expression import ExpressionStore
@@ -36,7 +37,12 @@ say = json.loads((inp / "job.json").read_text())["settings"].get("say", "")
 if say == "fail": sys.exit("something broke")
 if (inp / "proteins").exists():
     x = pd.read_csv(inp / "proteins" / "intensities.csv", index_col="cell")
-    m = pd.read_csv(opt["--markers"], index_col="type")
+    if "--labelled" in opt:                 # a type's own marker is the one its labelled cells have most of
+        m = pd.read_csv(opt["--labelled"]).drop(columns=["cell", "sample"]).groupby("type").mean().drop("unassigned")
+        m = m.eq(m.max(axis=1), axis=0).astype(int)
+        m.insert(0, "parent", "")
+    else:
+        m = pd.read_csv(opt["--markers"], index_col="type")
     own = {t: m.columns[1:][m.loc[t].iloc[1:] == 1][0] for t in m.index}
     z = x / x.quantile(0.99)
     s = z[[own[t] for t in m.index]].set_axis(list(m.index), axis=1)
@@ -122,10 +128,12 @@ def test_step_is_checked():
     def steps(**kw):
         return a.steps(PipelineSpec(name="x", version=1, adapter="cell-typing", steps=[{**ok, **kw}]))
     assert steps() == ["type"]
-    for kw, why in (({"reference": "r@1"}, "not both"), ({"markers": None}, "not both"), ({"method": "a b"}, "method"),
+    for kw, why in (({"reference": "r@1"}, "one of"), ({"markers": None}, "one of"), ({"method": "a b"}, "method"),
                     ({"markers": None, "reference": "r"}, "name@version"), ({"seetings": {}}, "unknown key"),
                     ({"markers": [{"type": "PT", "LRP2": 2}]}, "1 \\(expected\\)"),
                     ({"markers": [{"type": "PT"}, {"type": "PT"}]}, "own name"),
+                    ({"markers": None, "labelled": "../x.csv"}, "beside the pipeline"),
+                    ({"markers": None, "labelled": "x.csv"}, "SHA-256"),
                     ({"cl": {"TAL": "CL:0000000"}}, "not in the marker table"), ({"cl": {"PT": "PT"}}, "Cell Ontology")):
         with pytest.raises(StepError, match=why):
             steps(**kw)
@@ -200,6 +208,31 @@ def test_missing_markers_and_values(cat, tmp_path):
     assert b["cell_type"][3] == "unassigned" and np.isnan(b["typing: score"][3]) and (b["cell_type"] == "PT").any()
 
 
+def test_labelled_cells_type_cells(cat, tmp_path):
+    ds = _ingest(cat, _imaging(cat, 1))
+    f = tmp_path / "known.csv"
+    f.write_text("cell,type,sample,LRP2,NPHS1,CD68,CD3E\n1,PT,a,9,0,0,0\n2,Podocyte,a,0,9,0,0\n3,Macrophage,a,0,0,9,0\n"
+                 "4,T cell,a,0,0,0,9\n5,unassigned,a,0,0,0,0\n")
+    s = _pipe(cat, tmp_path, labelled="known.csv")
+    # the table is not part of the pipeline, but its digest is
+    assert s.steps[0]["labelled_sha256"] == T.file_digest(f)
+    r = _run(cat, s, ds)
+    assert "copy the table" in r["results"][0]["error"]
+    T.keep_labelled(s, tmp_path, cat.store_dir)
+    T.keep_labelled(s, tmp_path, cat.store_dir)                       # again: nothing to do
+    assert _run(cat, s, ds)["summary"]["ok"] == 1
+    a, b = ObjectStore.of(cat).read(ds[0]), Engine(cat).objects(s.ref).read(ds[0])
+    known = a["cell_type"].isin(["PT", "Podocyte", "Macrophage"])
+    assert (a["cell_type"] == b["cell_type"])[known].mean() > 0.9 and "unassigned" in set(b["cell_type"])
+    # a changed table is another pipeline version, and cannot replace the first one in the store
+    f.write_text(f.read_text().replace("9", "8"))
+    s2 = _pipe(cat, tmp_path, version=2, labelled="known.csv")
+    assert s2.hash() != s.hash()
+    with pytest.raises(ValueError, match="its own name"):
+        T.keep_labelled(s2, tmp_path, cat.store_dir)
+    assert "not the file" in _run(cat, s2, ds)["results"][0]["error"]
+
+
 def test_datasets_that_do_not_fit(cat, tmp_path):
     ds = _imaging(cat, 1)
     vis = next(d["id"] for d in cat.records("dataset") if d["modality"] == "visium" and d["qc"] == "passed")
@@ -215,7 +248,6 @@ def test_reference_types_cells_and_counts_are_found(cat, tmp_path):
     ReferenceRegistry.of(cat).build(cat, ReferenceSpec(
         name="sn", release="r1", select={"modality": ["snrnaseq"], "datasets": rest},
         hierarchy={"nodes": omics.HIERARCHY, "mappings": list(omics.MAPPINGS)}))
-    import metaatlas.pipelines.typing as T
     T_MIN, T.MIN_GENES = T.MIN_GENES, 3                     # this atlas has ten genes
     try:
         s = _pipe(cat, tmp_path, modality=("snrnaseq",), reference="sn@1")

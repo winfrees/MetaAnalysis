@@ -7,6 +7,7 @@ The methods are run by [celltype-runner](https://github.com/winfrees/celltype-ru
 | Method | Data | Needs |
 |---|---|---|
 | `celesta`, `tacit` | Protein images | A marker table |
+| `trees` | Protein images | A table of labelled cells, to learn from |
 | `singler`, `rctd`, `rctd_py` | Single-cell and single-nucleus RNA, Xenium | A registered reference |
 
 Visium spots are mixtures of cells. Use [deconvolution](deconvolution.md) for them.
@@ -30,7 +31,7 @@ adapter: cell-typing
 requires: {modality: [codex], qc: [passed]}
 steps:
   - method: celesta
-    markers: kidney-markers.csv          # or  reference: atlas-snrna@1
+    markers: kidney-markers.csv          # or  reference: atlas-snrna@1,  or  labelled: known-cells.csv
     settings: {high_anchor: 0.8}         # celltype-runner list shows each method's settings
 ```
 
@@ -38,11 +39,20 @@ steps:
 |---|---|
 | `markers` | A `.csv` file: `type`, `parent`, then one column per marker with 1, 0 or nothing. Its content becomes part of the pipeline, so a changed table needs a new version. See [the format](https://github.com/winfrees/celltype-runner/blob/main/docs/contract.md) |
 | `reference` | `name@version`, built with `metaatlas reference build`. A dataset that is in the reference is refused |
+| `labelled` | A `.csv` file beside the pipeline's file: `cell`, `type`, `sample`, then one column per marker. See below |
 | `objects`, `stat` | Whose intensities to use, when cells and nuclei are both measured, and which statistic (default `mean`) |
 | `cl` | Cell Ontology terms for the types, such as `{macrophage: "CL:0000235"}` |
 | `env` | The method's environment, if not `celltype-<method>` |
 | `runner` | How to start celltype-runner, if it is not on the path, such as `[conda, run, -n, tools, celltype-runner]` |
 | `timeout` | Seconds (default 14400) |
+
+### Learning from labelled cells
+
+`trees` learns from cells that already have a type, such as those published with a paper. `metaatlas pipeline register` copies the table to the store's `labelled` folder. The pipeline holds only its SHA-256, so a changed table needs a new name and a new pipeline version. When a pipeline is registered another way, copy the table there yourself.
+
+celltype-runner's `examples/kidney_codex_labels.R` makes such a table for kidney CODEX from published data.
+
+Do not type a dataset whose own cells are in the table. MetaAnalysis cannot detect that.
 
 Marker names must match the dataset's channel records. A dataset whose panel lacks one of the table's markers is refused, and the message names the marker. Panels that differ need a table each.
 

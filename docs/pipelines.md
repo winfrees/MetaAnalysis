@@ -82,7 +82,7 @@ RCTD, cell2location or ENIGMA through shipped wrappers. See
 ### `cell-typing`
 
 Types the cells of ingested object tables, with a marker table (CELESTA, TACIT) or a reference
-(SingleR, RCTD). See [cell-typing.md](cell-typing.md).
+(SingleR, RCTD), or labelled cells to learn from (trees). See [cell-typing.md](cell-typing.md).
 
 ### `external-command`
 

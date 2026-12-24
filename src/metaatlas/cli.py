@@ -500,7 +500,10 @@ def _run_pipeline(a, cat):
             print(f"removed {eng.cache.gc(keep)} entries not used by any run")
             return 0
         if a.pcmd == "register":
-            rec, new = cat.register_pipeline(load(a.spec), a.note)
+            from .pipelines.typing import keep_labelled
+            spec = load(a.spec)
+            keep_labelled(spec, Path(a.spec).parent, cat.store_dir)
+            rec, new = cat.register_pipeline(spec, a.note)
             print(f"{'registered' if new else 'already registered'} {rec.name}@{rec.version} ({rec.spec_hash[:16]})")
             return 0
         if a.pcmd == "list":
