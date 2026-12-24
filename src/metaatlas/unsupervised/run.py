@@ -601,9 +601,12 @@ class Analyses:
                             "donor": sc["donor"].to_numpy(), "cluster": lab})
         if tr.method == "dpt":
             st = member[tr.start][idx]
-            centre = np.median(Y, 0)
             cand = np.flatnonzero(st)
-            root = int(cand[np.argmax(((Y[cand] - centre) ** 2).sum(1))])
+            # the start-state cell furthest on the start's side: the marker rule also picks some cells
+            # at the far end (noise), and the furthest cell in any direction can be one of those
+            other = Y[~st].mean(0) if (~st).any() else np.median(Y, 0)
+            towards = Y[cand].mean(0) - other
+            root = int(cand[np.argmax((Y[cand] - other) @ towards)])
             t = M.dpt(dc, lam, root)
             out["pseudotime"] = t
             out["lineage"] = 1

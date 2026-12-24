@@ -398,3 +398,29 @@ def test_an_undeclared_side_branch_does_not_take_cells_of_the_trunk():
     traj, inside = M.declared_trajectory(P, lab, 0, [2, 3])
     assert traj.n_lineages == 2 and inside[:1200].all() and not inside[1200:].any()
     assert np.isfinite(M.declared_pseudotime(traj.pseudotime, traj.weights, [0, 1])).all()
+
+
+def test_pseudotime_slopes_do_not_differ_for_a_shared_curve():
+    """Groups placed differently along a gene's bell-shaped curve, with levels of their own and not
+    every unit in every bin: no difference in slope, but a planted one is found."""
+    from scipy import stats
+
+    from metaatlas.experiments.aggregate import pseudotime_slopes
+    rng = np.random.default_rng(8)
+    rows = []
+    for u in range(40):
+        late = u >= 20
+        pt = np.clip(rng.beta(3, 3 if late else 6, 700), 0, 1)
+        b = np.minimum((pt * 5).astype(int), 4)
+        level = rng.normal(0, 0.4, 60)
+        for j in range(5):
+            x = pt[b == j]
+            if not len(x):
+                continue
+            bell = (1 + 5 * np.exp(-0.5 * ((x - 0.45) / 0.2) ** 2))[:, None] * np.exp(level) * 3e-4
+            bell[:, 0] *= np.exp(1.5 * late * x)
+            rows.append(pd.DataFrame({"unit": f"u{u:02d}", "bin": j, "centre": x.mean(), "gene": [f"g{k:02d}" for k in range(60)],
+                                      "count": rng.poisson(bell.sum(0) * 5000), "library": 5000.0 * len(x), "cells": len(x)}))
+    s = pseudotime_slopes(pd.concat(rows)).pivot(index="unit", columns="gene", values="slope")
+    p = stats.ttest_ind(s.to_numpy()[s.index >= "u20"], s.to_numpy()[s.index < "u20"]).pvalue
+    assert p[0] < 1e-6 and (p[1:] < 0.05).mean() <= 0.10

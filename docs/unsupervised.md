@@ -98,7 +98,7 @@ reason.
     4. the start cluster is the one with the largest **share** of start-state cells, and each
        end likewise;
     5. **Slingshot** (vtea-core) fits a lineage per end, or **diffusion pseudotime** is taken
-       from the start state's most extreme cell (`method: dpt`).
+       from the start state's cell furthest on the start's side (`method: dpt`).
 
     Slingshot gives a lineage to every leaf of its tree, also to a leaf made by a few outlying
     cells. Clusters that lie on no lineage to a declared end state (side branches) are therefore
@@ -510,10 +510,16 @@ cohort × pseudotime interaction), with the donor as the unit:
    ≥ 0.5, trunk included, pseudotime along it).
 2. **Bins:** the cells are binned by pseudotime (`bins`, default 5). Per unit and bin, a
    pseudobulk of `genes` (default: every measured gene) and of the whole library.
-3. **Slope per unit:** log2 CPM, minus the mean over units of the same bin. Taking out the
-   shared curve means units placed differently along pseudotime do not differ for a gene whose
-   curve is not a line. The slope over the bins' centres is weighted by cells. Bins with fewer
-   than `min_cells` cells are left out, and a unit needs `min_bins` bins.
+3. **Slope per unit:** how the unit's log2 CPM departs from a curve all units share, as a slope
+   over the bins' centres. The curve is a smooth function of pseudotime (4 degrees of freedom),
+   fitted together with a level per unit, weighted by cells. Bins with fewer than `min_cells`
+   cells are left out, and a unit needs `min_bins` bins. So units placed differently along pseudotime do not
+   differ for a gene whose curve is not a line. In simulations with a gene that rises and falls 6-fold
+   and groups placed differently, 3 % of tests without a real difference were significant at 5 %;
+   taking off each bin's mean instead gave nearly all. With a very sharp curve (20-fold within a
+   fifth of the axis) it was 8 % with 5 bins and none with 10: use more bins for such genes. A
+   strong real difference in one group bends the shared curve, so check the direction of a weak
+   difference in the other groups on the plot.
 4. **Test:** the slopes are compared between groups with an OLS fit, gene by gene, then
    corrected for multiple testing.
 
