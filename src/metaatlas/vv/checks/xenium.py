@@ -698,12 +698,14 @@ def xen11_rna_protein(ctx: Context) -> Result:
     rows = s[[(g in shared and planted.get(g) == n) for g, n in zip(s["gene"], s["node"], strict=True)]]
     enough = rows[rows["donors"] >= 8]
     ok = len(enough) > 0 and (enough["pearson_low"] > 0).all() and \
-        ((enough["slope_low"] <= 1) & (enough["slope_high"] >= 1)).all()
+        ((enough["adjusted_low"] <= 1) & (enough["adjusted_high"] >= 1)).all()
     res.add("for each marker in its own cell type (≥ 8 donors), RNA and protein are associated across donors, "
-            "with a log–log slope consistent with 1",
+            "with an adjusted log–log slope consistent with 1",
             ok, "; ".join(f"{r.gene}/{r.node}: n={r.donors}, r={r.pearson_log:.2f} [{r.pearson_low:.2f}, "
-                          f"{r.pearson_high:.2f}], slope [{r.slope_low:.2f}, {r.slope_high:.2f}]" for r in enough.itertuples()),
-            "r CI > 0; slope CI covers 1")
+                          f"{r.pearson_high:.2f}], adjusted slope {r.adjusted_slope:.2f} "
+                          f"[{r.adjusted_low:.2f}, {r.adjusted_high:.2f}], plain [{r.slope_low:.2f}, {r.slope_high:.2f}]"
+                          for r in enough.itertuples()),
+            "r CI > 0; adjusted slope CI covers 1")
     # a negative control: protein of other donors
     long = pd.read_csv(run_dir / "rna_protein.csv")
     rng = np.random.default_rng([ctx.spec.seed, 11])

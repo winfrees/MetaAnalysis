@@ -168,7 +168,17 @@ For each gene and node, `rna_protein_summary.csv` gives:
 - the donors that have both (each with at least `min_cells`, default 20, cells of the type);
 - the Pearson r of the logs, with its 95% interval;
 - the Spearman ρ;
-- the log–log slope, with its 95% interval.
+- the log–log slope, with its 95% interval;
+- the **adjusted slope**, with its 95% interval and the `reliability` it was corrected with.
+
+Read the adjusted slope when the question is whether RNA and protein change in proportion. The
+plain slope is pulled below 1 by three things that are not biology:
+- an abundant gene raises its own library, so its CPM rises less than its RNA. The adjusted
+  slope compares the gene with the *other* genes' counts;
+- a donor group can shift one of the two alone. The adjusted slope compares donors within their
+  groups;
+- the protein mean has sampling noise. The slope is divided by the share of the donors'
+  variance that is not that noise (`reliability`). Below 0.5, no adjusted slope is given.
 
 Donors measured in only one modality are counted, not used. RNA CPM uses the library over the
 genes **every** RNA dataset measures, so v1 and 5K sections are on one scale.
@@ -545,7 +555,9 @@ circular. Each registered pair reports:
 
 **Per spot.** The adjacent cells are mapped into the Visium frame and typed at the
 integration's depth. Each spot counts the cells within its radius (27.5 µm). Its `coverage`
-is the share of the spot's footprint inside the adjacent tissue. The adjacent proportions are
+is the share of the spot's footprint inside the adjacent tissue: where the cells are at least
+half as dense as is usual there. Gaps smaller than one spot's footprint count as tissue, because
+cells are not evenly spaced and leave small thin places all over a section. The adjacent proportions are
 compared with the deconvolution's, at the same depth. Spots with too little coverage, or too
 few cells, are left out.
 

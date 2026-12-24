@@ -18,7 +18,7 @@ A run folder (`<store>/integrations/<name>/<run id>/`) holds:
 | `missingness.csv` | per donor and modality: present, or why not |
 | `donor_table.csv` / `.parquet` | one row per donor: group, then per modality its status, objects, datasets, and per node count and proportion (and feature means) at the table's depth |
 | `concordance.csv` | per modality pair and node: CCC, Pearson r, Bland–Altman bias, limits, test |
-| `rna_protein.csv`, `rna_protein_summary.csv` | RNA against protein per gene, donor and node; per gene and node: Pearson r of the logs (with CI), Spearman ρ, log–log slope (E1.7) |
+| `rna_protein.csv`, `rna_protein_summary.csv` | RNA against protein per gene, donor and node; per gene and node: Pearson r of the logs (with CI), Spearman ρ, log–log slope, and the slope within donor groups corrected for sampling noise (E1.7) |
 | `plugins/<name>/` | each plug-in's output |
 | `report.md` | the summary |
 
@@ -732,17 +732,20 @@ def _report(record, t, conc, rp_sum=None) -> str:
                   f"{conc['scale'].iloc[0]} scale."]
     if rp_sum is not None and len(rp_sum):
         lines += ["", "## RNA against protein (donor level)", "",
-                  "| RNA | Protein | Gene | Node | Donors | Pearson r of logs (95% CI) | Spearman ρ | log–log slope (95% CI) |",
-                  "|---|---|---|---|---|---|---|---|"]
+                  "| RNA | Protein | Gene | Node | Donors | Pearson r of logs (95% CI) | Spearman ρ | log–log slope (95% CI) | Adjusted slope (95% CI) |",
+                  "|---|---|---|---|---|---|---|---|---|"]
         for r in rp_sum.itertuples():
             if pd.isna(r.pearson_log):
-                lines.append(f"| {r.rna} | {r.protein} | {r.gene} | {r.node} | {r.donors} | {r.note} | | |")
+                lines.append(f"| {r.rna} | {r.protein} | {r.gene} | {r.node} | {r.donors} | {r.note} | | | |")
                 continue
             lines.append(f"| {r.rna} | {r.protein} | {r.gene} | {r.node} | {r.donors} | {_fmt(r.pearson_log)} "
                          f"({_fmt(r.pearson_low)}, {_fmt(r.pearson_high)}) | {_fmt(r.spearman)} | {_fmt(r.slope_log)} "
-                         f"({_fmt(r.slope_low)}, {_fmt(r.slope_high)}) |")
+                         f"({_fmt(r.slope_low)}, {_fmt(r.slope_high)}) | "
+                         + (f"{_fmt(r.adjusted_slope)} ({_fmt(r.adjusted_low)}, {_fmt(r.adjusted_high)}) |"
+                            if pd.notna(r.adjusted_slope) else "not estimated |"))
         lines += ["", "RNA and protein come from different sections and cells: this is an association across donors, "
-                  "not a per-cell comparison."]
+                  "not a per-cell comparison. The adjusted slope compares donors within their groups, leaves the gene out "
+                  "of its own RNA library, and is corrected for the sampling noise of the protein means."]
     notes = list(record.get("modality_notes") or []) + list(record["known_biases"] or [])
     if notes:
         lines += ["", "## Known biases", ""] + [f"- {b}" for b in notes]
