@@ -583,18 +583,18 @@ multiplex-IF section (`vv.synth.adjacent`):
 - distances of 10, 40 and 150 µm;
 - one section in five ships its affine.
 
-| Measure | Result |
+| Measure (full atlas) | Result |
 |---|---|
-| Sections mapped through a given transform | 3, unchanged |
-| Registration residual beyond the warp (8 sections) | mean 7.0 µm, worst 10.0 µm (limit: a spot radius / 3, 9.2 µm) |
-| Residual ÷ reported uncertainty | at most 0.95 |
-| Per-spot error ÷ the error with the cells' true positions | 0.99 (337 spots) |
-| Niche agreement per spot, away from borders and the change | 100 % (291 spots) |
-| Error inside the changed disc against outside | 0.263 against 0.120 |
-| Spots well inside the tissue flagged as edge spots | 8 of 252 |
+| Sections mapped through a given transform | 9, unchanged |
+| Registration residual beyond the warp (26 sections) | mean 8.3 µm, worst 11.5 µm (limit: a spot radius / 3, 9.2 µm) |
+| Residual ÷ reported uncertainty | at most 0.98 |
+| Per-spot error ÷ the error with the cells' true positions | 1.00 (3,131 spots) |
+| Niche agreement per spot, away from borders and the change | 100 % (2,364 spots) |
+| Error inside the changed disc against outside | 0.253 against 0.117 |
+| Spots well inside the tissue flagged as edge spots | 62 of 2,970 (limit 5 %) |
 | Statuses at 10 / 40 / 150 µm with limits 20 / 100 µm, and 50 / 200 µm | as set |
 
-The plan asked for a residual within a spot radius / 4 (6.9 µm); 7.0 µm misses it. The
+The plan asked for a residual within a spot radius / 4 (6.9 µm); 8.3 µm misses it. The
 synthetic tissue has uniform density inside, so only its outline and niche borders steer the
 fit. The residual does not reach the per-spot comparison, which matches that with the true
 positions.

@@ -441,3 +441,20 @@ def dpt(dc, lam, root) -> np.ndarray:
     Y = np.asarray(dc, float) * (lam / (1 - lam))
     t = np.sqrt(((Y - Y[root]) ** 2).sum(1))
     return t / t.max() if t.max() > 0 else t
+
+
+def start_cell(dc, lam, dims, start, seed=0) -> int:
+    """The cell of the start state (`start`: a mask) to count diffusion pseudotime from: of the 20 that
+    lie furthest from the middle and 60 taken at random, the one whose pseudotime best puts the
+    start state's cells first (the largest AUC against the other cells). The furthest cell alone is not
+    safe: a marker rule also picks a few cells at the far end, and from one of those the order is reversed."""
+    from scipy.stats import rankdata
+    start = np.asarray(start, bool)
+    cand, Y = np.flatnonzero(start), np.asarray(dc, float)[:, :dims]
+    far = cand[np.argsort(-((Y[cand] - np.median(Y, 0)) ** 2).sum(1), kind="stable")]
+    if start.all():
+        return int(far[0])
+    some = np.random.default_rng(seed).choice(cand, min(60, len(cand)), replace=False)
+    pool = list(dict.fromkeys([*far[:20].tolist(), *some.tolist()]))
+    mean_rank = [rankdata(dpt(dc, lam, i))[start].mean() for i in pool]          # the AUC, up to a constant
+    return int(pool[int(np.argmin(mean_rank))])

@@ -424,3 +424,16 @@ def test_pseudotime_slopes_do_not_differ_for_a_shared_curve():
     s = pseudotime_slopes(pd.concat(rows)).pivot(index="unit", columns="gene", values="slope")
     p = stats.ttest_ind(s.to_numpy()[s.index >= "u20"], s.to_numpy()[s.index < "u20"]).pvalue
     assert p[0] < 1e-6 and (p[1:] < 0.05).mean() <= 0.10
+
+
+def test_start_cell_is_not_a_mislabelled_cell_at_the_far_end():
+    rng = np.random.default_rng(4)
+    s = np.sort(rng.uniform(0, 1, 800))
+    P = np.c_[4 * s, rng.normal(0, 0.15, (800, 2))]
+    start = s < 0.4
+    start[-1] = True                                       # the marker rule also picks the very last cell
+    P[-1, 0] = 6
+    dc, lam = M.diffusion_map(P, 15, 5)
+    i = M.start_cell(dc, lam, 2, start)
+    assert s[i] < 0.4 and np.corrcoef(M.dpt(dc, lam, i), s)[0, 1] > 0.9
+    assert i == M.start_cell(dc, lam, 2, start)

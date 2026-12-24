@@ -566,7 +566,7 @@ class Analyses:
     def _trajectory(self, tr, space, cells, member, seed, batch=()):
         """Re-embed the scope's cells (their own variable genes, PCA, the same integration), take
         diffusion components, cluster them (k-means), and fit Slingshot from the cluster richest in
-        the start state (or diffusion pseudotime from the start state's most extreme cell)."""
+        the start state (or diffusion pseudotime from a cell of the start state, `methods.start_cell`)."""
         from ..integrate.niches import kmeans
         scope = member[tr.scope]
         idx = np.flatnonzero(scope)
@@ -582,7 +582,7 @@ class Analyses:
             hv = space.variable(idx, sc["dataset"].astype(str), tr.hvg)
         P, _, _ = M.pca(space.matrix(hv, idx), min(tr.pcs, len(hv) - 1))
         H = M.harmony(P, sc[list(batch)].astype(str), seed=seed) if batch else P
-        dc, lam = M.diffusion_map(H, 15, max(tr.dcs, 3) + 2)
+        dc, lam = M.diffusion_map(H, tr.neighbours, max(tr.dcs, 3) + 2)
         Y = dc[:, : tr.dcs]
         _, lab, _ = kmeans(Y, tr.clusters, seed=seed)
         lab = lab.astype(int)
@@ -601,12 +601,7 @@ class Analyses:
                             "donor": sc["donor"].to_numpy(), "cluster": lab})
         if tr.method == "dpt":
             st = member[tr.start][idx]
-            cand = np.flatnonzero(st)
-            # the start-state cell furthest on the start's side: the marker rule also picks some cells
-            # at the far end (noise), and the furthest cell in any direction can be one of those
-            other = Y[~st].mean(0) if (~st).any() else np.median(Y, 0)
-            towards = Y[cand].mean(0) - other
-            root = int(cand[np.argmax((Y[cand] - other) @ towards)])
+            root = M.start_cell(dc, lam, tr.dcs, st, seed)
             t = M.dpt(dc, lam, root)
             out["pseudotime"] = t
             out["lineage"] = 1
