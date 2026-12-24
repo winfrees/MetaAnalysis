@@ -36,10 +36,9 @@ def test_projection_reproduces_the_sketch_and_recovers_blobs():
     lab_s = M.leiden(M.graph_edges(M.knn(H, 15)), len(H), 0.2, 0)
     nn = SK.neighbours(H, Ha, 15)
     lab, conf = SK.vote(lab_s, nn)
-    from sklearn.metrics import adjusted_rand_score
-    assert adjusted_rand_score(truth, lab) > 0.95
+    assert M.ari(truth, lab) > 0.95
     assert np.median(conf) > 0.9
-    assert adjusted_rand_score(lab[sk], lab_s) > 0.95
+    assert M.ari(lab[sk], lab_s) > 0.95
 
 
 def test_project_trajectory_averages_neighbours():

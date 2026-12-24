@@ -58,6 +58,9 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[dev,postgres,omics,pipelines,bayes,report,gui,server,unsupervised]"
+      - name: Harmony (Windows; see docs/unsupervised.md)
+        if: runner.os == 'Windows'
+        run: pip install "harmonypy==0.0.10"
       # Qt's offscreen platform still needs EGL, OpenGL and xkbcommon on Linux (the GUI tests, M7)
       - name: Qt libraries (Linux)
         if: runner.os == 'Linux'
