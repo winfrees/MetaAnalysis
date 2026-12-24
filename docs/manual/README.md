@@ -570,6 +570,27 @@ $ metaatlas experiment analyse store pt-progression
 
 ![Lineages: each donor's progression, and a gene along pseudotime](../../src/metaatlas/gui/manual/images/analyses-lineages.png)
 
+**4. Curate what the clusters found.** Suppose cluster 6 is a population the hierarchy lacks,
+such as myofibroblasts within Fibroblast (S5 plants one). Screen the clusters, propose the cluster
+as a node, and have a second person review it:
+
+```console
+$ metaatlas analyses candidates store kidney-states --hierarchy kidney@1
+$ metaatlas analyses propose store kidney-states 6 --node Myofibroblast --parent Fibroblast \
+      --hierarchy kidney@1 --author curator-a
+$ metaatlas analyses review store <proposal> accept --reviewer reviewer-b
+accepted <proposal>: new hierarchy kidney@2
+```
+
+A state `{node: Myofibroblast}` in a spec with `hierarchy: kidney@2` now selects those cells. For
+imaging, `features: {comparability: records}` pools only markers that a second person has
+accepted as comparable across sites (`metaatlas markers propose / review / status`).
+
+**5. At atlas scale.** Add `sketch: {cells: 200000}` to run on a stratified sketch and project
+every other cell. Add `compute: {executor: slurm, device: gpu}` and run
+`metaatlas analyses submit store spec.yaml --slurm-config slurm.yaml` to send it to the cluster.
+The results are the same wherever it runs.
+
 ## Workflow 8: an atlas reference, label transfer and RNA–protein correspondence
 
 **Goal:**
@@ -726,10 +747,16 @@ and [vv/requirements.md](../vv/requirements.md).
 | `deconvolution import / list` | deconvolution results of spots |
 | `reference build / list / show` | deconvolution references |
 | `xenium qc` | Xenium bundle QC |
+| `analyses run / submit / runs / jobs` | unsupervised analyses, here or as local / SLURM jobs |
+| `analyses candidates / propose / review / proposals` | clusters as new hierarchy nodes, with review |
+| `hierarchy register / list / show` | the versioned atlas hierarchy |
+| `markers propose / review / status` | imaging marker comparability records |
+| `annotations from-run / import-napari / list` | clusters and IBIF napari clusters as label sources |
 | `gui`, `serve` | the desktop application and the HTTP service |
 
-Unsupervised analyses, niches and correspondence are Python APIs: `metaatlas.unsupervised`
-(`Analyses`, `load`, `correspondence.correspond`) and `metaatlas.integrate.niches`.
+Niches, correspondence and progression concordance are Python APIs:
+`metaatlas.integrate.niches`, `metaatlas.unsupervised.correspondence.correspond` and
+`metaatlas.unsupervised.progression`.
 
 **A PostgreSQL catalogue:** any `STORE` can be a database URL. Give the folder for files with
 `--store-dir`:

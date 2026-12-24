@@ -118,6 +118,25 @@ def harmony(P, batch: pd.DataFrame, seed=0, **kw) -> np.ndarray:
     return Z.T if Z.shape[0] != len(P) else Z
 
 
+def scvi(counts, batch: pd.DataFrame, latent=10, epochs=None, seed=0, device="cpu") -> np.ndarray:
+    """scVI's latent space (cells × `latent`) of raw counts, with the batch keys joined into one
+    categorical covariate (E4.2; the `scvi` extra, scvi-tools with PyTorch)."""
+    try:
+        import anndata
+        import scvi as _scvi
+    except ImportError as e:
+        raise MissingExtra("scVI needs the `scvi` extra (scvi-tools): pip install 'metaatlas[scvi]'") from e
+    _scvi.settings.seed = int(seed)
+    meta = batch.reset_index(drop=True).astype(str)
+    obs = pd.DataFrame({"batch": meta.agg("|".join, axis=1) if len(meta.columns) else "all"})
+    obs.index = obs.index.astype(str)
+    ad = anndata.AnnData(X=sp.csr_matrix(counts, dtype=np.float32), obs=obs)
+    _scvi.model.SCVI.setup_anndata(ad, batch_key="batch")
+    model = _scvi.model.SCVI(ad, n_latent=int(latent))
+    model.train(max_epochs=epochs, accelerator="gpu" if device == "gpu" else "cpu", enable_progress_bar=False)
+    return np.asarray(model.get_latent_representation(), float)
+
+
 # KD-tree queries in an embedding use every core (the same neighbours as one core; set
 # METAATLAS_WORKERS to cap them, e.g. under a scheduler's CPU allocation)
 WORKERS = int(__import__("os").environ.get("METAATLAS_WORKERS", "-1"))

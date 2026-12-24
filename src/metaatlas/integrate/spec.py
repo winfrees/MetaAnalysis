@@ -6,7 +6,8 @@
     modalities:                       # integration modality -> catalogue modalities
       imaging: [3d-cytometry, multiplex-if]
       snrna: [snrnaseq]
-    hierarchy: kidney-hierarchy.yaml  # or inline: {nodes: [...], mappings: [...]}
+    hierarchy: kidney-hierarchy.yaml  # or inline: {nodes: [...], mappings: [...]}, or a registered
+                                      # version: kidney@3 (E4.16; results name it)
     depth: 2                          # the donor table's level (default: the deepest)
     features:
       - {name: "objects: CD68 mean", modality: imaging, types: [Macrophage]}
@@ -152,7 +153,7 @@ class IntegrationSpec(BaseModel):
     release: str = Field(min_length=1)
     select: Selection
     modalities: dict[str, list[str]] = Field(min_length=1)
-    hierarchy: HierarchySpec
+    hierarchy: HierarchySpec | str
     depth: int | None = Field(None, ge=1)
     features: list[FeatureSpec] = []
     concordance: Concordance = Concordance()
@@ -219,7 +220,7 @@ def load(path) -> IntegrationSpec:
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: not a YAML mapping")
     h = raw.get("hierarchy")
-    if isinstance(h, str):                 # a separate hierarchy file, relative to the spec
+    if isinstance(h, str) and h.lower().endswith((".yaml", ".yml")):   # a file, relative to the spec
         hp = (path.parent / h) if not Path(h).is_absolute() else Path(h)
         raw["hierarchy"] = yaml.safe_load(hp.read_text(encoding="utf-8"))
     return IntegrationSpec(**raw)

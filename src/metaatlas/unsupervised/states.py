@@ -2,15 +2,16 @@
 that experiments and Visium references can reuse (plan §2F).
 
 A state is defined by one of:
-- `labels`: the cells' labels (the object table's `cell_type`), e.g. `{labels: [PT]}`;
+- `labels`: the cells' labels (the object table's `cell_type`), e.g. `{labels: [PT]}`, or with
+  `source`, an annotation source's labels (E4.5): `{labels: ["3"], source: "cluster:a/r1@0.2"}`;
 - `clusters`: clusters of the analysis itself, `{clusters: [3, 5], resolution: 0.5}` (the
   analysis' chosen resolution when left out);
 - `rule`: a marker rule over log CP10k, `"LRP2 > 4 and HAVCR1 < 3"` (terms `GENE op number`,
   op one of > >= < <=, joined by `and`);
+- `node`: an atlas hierarchy node, `{node: Fibroblast}`: the cells whose label (from its
+  source) maps to the node or a node under it, through the analysis' `hierarchy` (a registered
+  version, `name@version`, or inline nodes and mappings);
 - `within`: another state the definition is restricted to, e.g. `{rule: "PROM1 > 4", within: PT}`.
-
-(`node`, an atlas hierarchy node through an integration's mappings, comes with the hierarchy
-as a versioned record, E4.16.)
 
 Records: `StateRegistry` (`<store>/states/<name>/v<N>.json`), the same content never twice.
 """
@@ -25,7 +26,7 @@ from pathlib import Path
 import numpy as np
 
 _TERM = re.compile(r"^\s*([A-Za-z0-9_.\-]+)\s*(>=|<=|>|<)\s*(-?[0-9.]+(?:[eE][-+]?[0-9]+)?)\s*$")
-KINDS = ("labels", "clusters", "rule")
+KINDS = ("labels", "clusters", "rule", "node")
 
 
 def parse_rule(rule: str) -> list[tuple[str, str, float]]:
@@ -51,7 +52,7 @@ class CellState:
     def __post_init__(self):
         d = self.definition
         if not isinstance(d, dict):
-            raise ValueError(f"state {self.name!r}: a definition is a mapping (labels, clusters or rule)")
+            raise ValueError(f"state {self.name!r}: a definition is a mapping (labels, clusters, rule or node)")
         kinds = [k for k in KINDS if k in d]
         if len(kinds) != 1:
             raise ValueError(f"state {self.name!r}: give exactly one of {', '.join(KINDS)}")
@@ -64,6 +65,8 @@ class CellState:
             raise ValueError(f"state {self.name!r}: no labels")
         elif "clusters" in d and not d["clusters"]:
             raise ValueError(f"state {self.name!r}: no clusters")
+        elif "node" in d and not str(d["node"]).strip():
+            raise ValueError(f"state {self.name!r}: no node")
 
     @property
     def kind(self) -> str:
@@ -82,16 +85,25 @@ class CellState:
         return hashlib.sha256(json.dumps(self.content(), sort_keys=True).encode()).hexdigest()
 
 
-def members(state: CellState, labels, expression=None, clusters=None, resolution=None, others=None) -> np.ndarray:
+def members(state: CellState, labels, expression=None, clusters=None, resolution=None, others=None,
+            nodes=None, annotations=None) -> np.ndarray:
     """Which cells belong to the state (bool per cell).
     - labels: the cells' labels;
     - expression: a callable gene -> log CP10k per cell (NaN where the gene is not measured);
     - clusters: {resolution: labels per cell} of the analysis, `resolution` its chosen one;
-    - others: {name: CellState} for `within`."""
+    - others: {name: CellState} for `within`;
+    - nodes: a callable node -> bool per cell (the hierarchy's mappings over the cells' labels);
+    - annotations: a callable source -> label per cell (None where unlabelled), for `labels` with a
+      `source`."""
     d = state.definition
     n = len(labels)
     if "labels" in d:
-        m = np.isin(np.asarray(labels, dtype=object), np.array([str(x) for x in d["labels"]], dtype=object))
+        lab = labels
+        if d.get("source"):
+            if annotations is None:
+                raise ValueError(f"state {state.name!r}: labels from {d['source']!r} need the annotation store")
+            lab = annotations(str(d["source"]))
+        m = np.isin(np.asarray(lab, dtype=object), np.array([str(x) for x in d["labels"]], dtype=object))
     elif "clusters" in d:
         if clusters is None:
             raise ValueError(f"state {state.name!r} is defined by clusters: run it within an analysis")
@@ -99,6 +111,10 @@ def members(state: CellState, labels, expression=None, clusters=None, resolution
         if r not in clusters:
             raise ValueError(f"state {state.name!r}: the analysis has no clustering at resolution {r:g}")
         m = np.isin(np.asarray(clusters[r]), np.asarray(d["clusters"], int))
+    elif "node" in d:
+        if nodes is None:
+            raise ValueError(f"state {state.name!r} is a hierarchy node: the analysis needs a hierarchy")
+        m = np.asarray(nodes(str(d["node"])), bool)
     else:
         if expression is None:
             raise ValueError(f"state {state.name!r} is a marker rule: it needs expression")
@@ -112,7 +128,7 @@ def members(state: CellState, labels, expression=None, clusters=None, resolution
     if d.get("within"):
         if not others or d["within"] not in others:
             raise ValueError(f"state {state.name!r}: within {d['within']!r}, which is not defined")
-        m &= members(others[d["within"]], labels, expression, clusters, resolution, others)
+        m &= members(others[d["within"]], labels, expression, clusters, resolution, others, nodes, annotations)
     return m
 
 

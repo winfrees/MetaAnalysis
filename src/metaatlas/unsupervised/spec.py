@@ -59,6 +59,23 @@ class Features(BaseModel):
     cofactor: float | dict[str, float] = 150.0    # arcsinh cofactor, or per marker ("*": the default)
     morphology: list[Literal["volume_um3", "area_um2"]] = []
     scale_by: str = "site"                # a batch key, or "none"
+    comparability: Literal["assume", "records"] = "assume"   # records: pool only markers with an accepted
+                                                            # comparability record (E4.17) covering the sites
+
+
+class Sketch(BaseModel):
+    """Run on a stratified sketch of `cells` cells and project the rest (E4.0, `sketch.py`)."""
+    model_config = ConfigDict(extra="forbid")
+    cells: int = Field(200_000, ge=100)
+    floor: int = Field(50, ge=1)          # at least this many cells per dataset (or all it has)
+    k: int = Field(15, ge=1, le=100)      # neighbours that project a cell
+
+
+class Compute(BaseModel):
+    """Where the run goes (E4.0): `metaatlas analyses submit` uses it; the results do not depend on it."""
+    model_config = ConfigDict(extra="forbid")
+    executor: Literal["local", "slurm"] = "local"
+    device: Literal["cpu", "gpu"] = "cpu"   # gpu: plug-ins that can use one (scVI); SLURM asks for a GPU
 
 
 class Reduce(BaseModel):
@@ -70,9 +87,14 @@ class Reduce(BaseModel):
 
 
 class Integrate(BaseModel):
+    """Harmony on the PCA (default); scVI on the counts (E4.2, the `scvi` extra: a latent space
+    of `latent` dimensions replaces the PCA, trained for `epochs` (None: scvi-tools' default)
+    on the spec's `compute.device`); or none."""
     model_config = ConfigDict(extra="forbid")
-    method: Literal["harmony", "none"] = "harmony"
+    method: Literal["harmony", "scvi", "none"] = "harmony"
     batch: list[str] = ["site"]
+    latent: int = Field(10, ge=2, le=100)
+    epochs: int | None = Field(None, ge=1)
 
 
 class Stability(BaseModel):
@@ -225,6 +247,10 @@ class AnalysisSpec(BaseModel):
     trajectories: list[Trajectory] = []
     domains: Domains | None = None
     transfer: Transfer | None = None
+    hierarchy: str | dict | None = None     # for `node` states: a registered hierarchy (name@version) or inline
+    annotations: list[str] = []
+    sketch: Sketch | None = None
+    compute: Compute = Compute()             # more label sources for `node` states (E4.5), e.g. cluster:<analysis>/<run>@0.2
     seed: int = 0
 
     @model_validator(mode="after")
@@ -232,7 +258,15 @@ class AnalysisSpec(BaseModel):
         from .states import CellState
         for name, d in self.states.items():
             if not (isinstance(d, str) and "@" in d):
-                CellState(name=name, definition=d)          # raises on a bad definition
+                s = CellState(name=name, definition=d)      # raises on a bad definition
+                if s.kind == "node" and self.hierarchy is None:
+                    raise ValueError(f"state {name!r} is a hierarchy node: give the analysis a `hierarchy`")
+        if self.sketch is not None and (self.domains is not None or self.transfer is not None):
+            raise ValueError("sketch: not with domains or transfer (run those on every spot or cell)")
+        if self.sketch is not None and self.integrate.method == "scvi":
+            raise ValueError("sketch: not with scVI (project with scvi-tools' own query mapping instead)")
+        if isinstance(self.hierarchy, str) and "@" not in self.hierarchy:
+            raise ValueError(f"hierarchy {self.hierarchy!r}: name its version (name@version)")
         names = set(self.states)
         seen = set()
         for t in self.trajectories:
@@ -248,6 +282,18 @@ class AnalysisSpec(BaseModel):
         d = self.model_dump(mode="json")
         d.pop("name")
         d.pop("description")
+        if d.get("hierarchy") is None:     # added in E4.15: older specs keep their hash
+            d.pop("hierarchy", None)
+        if not d.get("annotations"):
+            d.pop("annotations", None)
+        if d.get("sketch") is None:
+            d.pop("sketch", None)
+        d.pop("compute", None)             # where it runs does not change the results
+        if d.get("integrate", {}).get("method") != "scvi":   # added in E4.2
+            d["integrate"].pop("latent", None)
+            d["integrate"].pop("epochs", None)
+        if d.get("features", {}).get("comparability") == "assume":
+            d["features"].pop("comparability", None)
         return digest(d)
 
 

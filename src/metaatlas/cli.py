@@ -43,6 +43,9 @@
     metaatlas integrate plan STORE INTEGRATION.yaml [--csv FILE]
     metaatlas integrate run STORE INTEGRATION.yaml                donor table, concordance, plug-ins
     metaatlas integrate runs STORE [NAME] | integrate plugins
+    metaatlas analyses run|submit|runs|jobs|candidates|propose|review|proposals STORE …   (E4; see below)
+    metaatlas hierarchy register|list|show STORE …   metaatlas markers propose|review|status STORE …
+    metaatlas annotations from-run|import-napari|list STORE …
     metaatlas gui [STORE] [--server URL] [--release TAG]        the desktop application (M7)
     metaatlas serve STORE [--host H] [--port P]                 the REST server for the GUI and web (M7)
     metaatlas power feature|composition --n 8 15 30 --effect 0.2 --sd 0.15 [--reps 500] [--model M]
@@ -270,6 +273,8 @@ def main(argv=None):
     sp.add_argument("--limits", help="a JSON file overriding the QC limits")
     sp.add_argument("--csv", help="write the metrics table to a CSV file")
     sp.add_argument("--json", action="store_true", help="print the full results as JSON")
+    from .unsupervised.cli import add_parsers as _e4_parsers
+    e4 = _e4_parsers(sub, store)
     pw = sub.add_parser("power", help="power of a design by simulation (M5)")
     pw.add_argument("kind", choices=["feature", "composition"])
     pw.add_argument("--n", type=int, nargs="+", default=[8, 15, 30], help="donors per group")
@@ -279,7 +284,7 @@ def main(argv=None):
     pw.add_argument("--alpha", type=float, default=0.05)
     pw.add_argument("--model", default="propeller", choices=["propeller", "dirichlet-multinomial", "bayesian"])
     for sp in list(psub.choices.values()) + list(csub.choices.values()) + list(esub.choices.values()) + \
-            [isub.choices[n] for n in ("plan", "run", "runs")]:
+            [isub.choices[n] for n in ("plan", "run", "runs")] + e4:
         sp.add_argument("--store-dir", help="folder for the cache and results when STORE is a database URL")
 
     a = p.parse_args(argv)
@@ -315,6 +320,9 @@ def _run(a):
             return _run_deconvolution(a, cat)
         if a.cmd == "reference":
             return _run_reference(a, cat)
+        if a.cmd in ("analyses", "hierarchy", "markers", "annotations"):
+            from .unsupervised.cli import run as _e4_run
+            return _e4_run(a, cat, _out)
         return _run_catalog(a, cat)
 
 

@@ -22,10 +22,10 @@ from . import Context, Result
 STATES, TRAJECTORIES = T.ANALYSIS_STATES, T.ANALYSIS_TRAJECTORIES
 
 
-def _catalog(ctx, key, batch=True, technologies=("snrnaseq",), ingest=None):
+def _catalog(ctx, key, batch=True, technologies=("snrnaseq",), ingest=None, **synth):
     folder = ctx.scratch(f"{key}-truth")
     shutil.copytree(ctx.truth, folder, dirs_exist_ok=True)
-    summary = T.add(folder, batch=batch, technologies=technologies)
+    summary = T.add(folder, batch=batch, technologies=technologies, **synth)
     cat = ctx.new_catalog(key)
     shutil.copy(folder / "rrid_cache.tsv", cat.store_dir / "rrid_cache.tsv")    # with S5's antibodies
     rep = cat.import_manifest(folder / "manifest")
@@ -1133,5 +1133,566 @@ def uns07_correspondence(ctx: Context) -> Result:
     return res
 
 
-CHECKS = {"uns07_correspondence": uns07_correspondence, "uns15_transfer": uns15_transfer, "uns08_domains": uns08_domains, "uns11_views": uns11_views, "uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
+
+
+def _donor_of(folder) -> dict:
+    t = pd.read_csv(folder / "truth" / "s5.csv")
+    return dict(zip(t["dataset"], t["donor"], strict=True))
+
+
+def progression_long(ctx: Context, seed=0):
+    """Per donor and technology (E4.10): the PT trajectory's mean pseudotime and lineage shares
+    from snRNA-seq, Xenium and imaging cells and from Visium spot states; with the bootstrap
+    variances. Returns (long table, planted donors, Visium spot states with domains)."""
+    if "e4p" in ctx.memo:
+        return ctx.memo["e4p"]
+
+    from ...deconvolution import DeconvolutionStore, spot_states
+    from ...unsupervised import progression as P
+    reps = ctx.limits["uns09_boot"]
+    folder, cat, summary, run, _ = setup(ctx)
+    _, runs, _ = tech_runs(ctx)
+    parts = []
+    for tech, r in (("snrnaseq", run), ("xenium", runs["xenium"]), ("imaging", runs["imaging"])):
+        t, info = trajectory_of(r, "pt")
+        parts.append(P.cells_progression(t, info, tech, reps=reps, seed=seed))
+    vfolder, vcat, vsummary, vrun = visium(ctx)
+    _, rec, _ = visium_states(ctx)
+    st = DeconvolutionStore.of(vcat)
+    donor = _donor_of(vfolder)
+    spots = []
+    for d in vsummary["visium"]["datasets"]:
+        s = spot_states(st, d, f"nnls@{rec['ref']}", rec).assign(dataset=d, donor=donor[d])
+        tr = pd.read_csv(vfolder / "truth" / "s5" / f"{d}.spots.csv")[["barcode", "domain"]]
+        spots.append(s.merge(tr.rename(columns={"domain": "planted_domain"}), on="barcode", how="left"))
+    spots = pd.concat(spots, ignore_index=True)
+    parts.append(P.spots_progression(spots, rec, reps=reps, seed=seed))
+    long = pd.concat(parts, ignore_index=True)
+    planted = pd.read_csv(folder / "truth" / "s5_donors.csv").set_index("donor")
+    ctx.memo["e4p"] = (long, planted, spots)
+    return ctx.memo["e4p"]
+
+
+def _oracle_technical(long, planted) -> dict:
+    """Per technology and measure, the donor-level error variance beyond sampling that the truth
+    shows: the residual variance of the donors' values about their line on the planted values, less
+    the mean bootstrap variance (at least 0)."""
+    from ...unsupervised import progression as P
+    col = {P.PSEUDOTIME: "mean_s"}
+    out = {}
+    for (tech, meas), g in long.groupby(["technology", "measure"]):
+        g = g.dropna(subset=["value"])
+        c = col.get(meas, "failed")
+        if len(g) < 4:
+            continue
+        x, y = planted.loc[g["unit"], c].to_numpy(float), g["value"].to_numpy(float)
+        resid = y - np.polyval(np.polyfit(x, y, 1), x)
+        out.setdefault(tech, {})[meas] = max(float(resid.var(ddof=2) - g["var"].mean()), 0.0)
+    return out
+
+
+def uns09_progression(ctx: Context) -> Result:
+    """VV-UNS-09 (E4.10): the technologies agree on each donor's progression along PT repair,
+    within what sampling allows; each follows the planted donor positions; a technology with its
+    donors shuffled is found to disagree; and the trajectory reads in the tissue (Visium domains)."""
+    from ...unsupervised import progression as P
+    res = Result()
+    lim = ctx.limits
+    long, planted, spots = progression_long(ctx)
+    techs = list(dict.fromkeys(long["technology"]))
+    # each technology against the planted donor means
+    rows = []
+    for tech in techs:
+        for meas, col in ((P.PSEUDOTIME, "mean_s"), ("share PT failed", "failed")):
+            v = long[(long["technology"] == tech) & (long["measure"] == meas)].set_index("unit")["value"].dropna()
+            if len(v) < 3:
+                continue
+            rows.append({"technology": tech, "measure": meas, "donors": len(v),
+                         "pearson_r": float(np.corrcoef(v, planted.loc[v.index, col])[0, 1])})
+    tt = pd.DataFrame(rows)
+    res.tables["uns09_truth"] = tt
+    pt = tt[tt["measure"] == P.PSEUDOTIME]
+    res.add(f"each technology's donor mean pseudotime follows the planted donor positions (Pearson ≥ "
+            f"{lim['uns09_truth']})", len(pt) == len(techs) and (pt["pearson_r"] >= lim["uns09_truth"]).all(),
+            "; ".join(f"{r.technology}: r {r.pearson_r:.3f} ({r.donors} donors)" for r in pt.itertuples()))
+    sh = tt[tt["measure"] == "share PT failed"]
+    lim_of = {tch: lim["uns09_share_spots"] if tch == "visium" else lim["uns09_share"] for tch in techs}
+    res.add(f"each technology's share of PT past the branch point on the failed-repair lineage follows the planted "
+            f"share (Pearson ≥ {lim['uns09_share']}; Visium, from spot state fractions, ≥ {lim['uns09_share_spots']})",
+            len(sh) == len(techs) and all(r.pearson_r >= lim_of[r.technology] for r in sh.itertuples()),
+            "; ".join(f"{r.technology}: r {r.pearson_r:.3f}" for r in sh.itertuples()))
+    # concordance between technologies, against the range expected with each technology's donor-level
+    # error: the bootstrap's sampling variance plus the technical variance the truth shows (S5 has one
+    # section per donor and technology, so replicate_variance has nothing to estimate it from)
+    tech_var = _oracle_technical(long, planted)
+    cc = P.concordance(long, reps=lim["uns09_reps"], technical=tech_var)
+    res.tables["uns09_concordance"] = cc
+    core = cc[cc["measure"].isin([P.PSEUDOTIME, "share PT failed"])]
+    n_pairs = len(techs) * (len(techs) - 1) // 2
+    res.add("with each technology's donor-level error (sampling and technical), no pair of technologies disagrees on "
+            "the donors' mean pseudotime or failed-repair share: each agrees (CCC in its expected range) or orders the "
+            "donors alike on a different level (biased: Pearson in its range)",
+            len(core) == 2 * n_pairs and (core["verdict"] != "disagree").all()
+            and (core[core["measure"] == P.PSEUDOTIME]["verdict"] == "agree").all(),
+            "; ".join(f"{r.a}–{r.b} {r.measure}: {r.verdict}, CCC {r.ccc:.2f} (range from {r.expected_low:.2f}), "
+                      f"r {r.pearson_r:.2f} (from {r.expected_r_low:.2f}), bias {r.bias:+.2f}" for r in core.itertuples()))
+    cc0 = P.concordance(long, reps=lim["uns09_reps"])
+    res.tables["uns09_concordance_sampling"] = cc0
+    c0 = cc0[cc0["measure"].isin([P.PSEUDOTIME, "share PT failed"])]
+    res.notes.append("With the cells' sampling variance alone, " + f"{int((c0['verdict'] == 'disagree').sum())} of "
+                     f"{len(c0)} pair × measure rows would be called disagreeing: a cell bootstrap cannot see what a "
+                     "section's cells share (its batch, where its trajectory placed it). On real data, give each "
+                     "technology replicate sections of some donors (replicate_variance), or the technical variance.")
+    # power: one technology with its donors shuffled
+    rng = np.random.default_rng(1)
+    sh_long = long.copy()
+    m = sh_long["technology"] == "imaging"
+    units = sorted(set(sh_long.loc[m, "unit"]))
+    perm = dict(zip(units, rng.permutation(units), strict=True))
+    sh_long.loc[m, "unit"] = sh_long.loc[m, "unit"].map(perm)
+    neg = P.concordance(sh_long, pairs=[("snrnaseq", "imaging")], reps=lim["uns09_reps"], technical=tech_var)
+    neg = neg[neg["measure"] == P.PSEUDOTIME]
+    res.add("with imaging's donors shuffled, the snRNA-seq–imaging pair is found to disagree",
+            len(neg) == 1 and (neg["verdict"] == "disagree").all(),
+            "; ".join(f"CCC {r.ccc:.2f}, r {r.pearson_r:.2f} against the expected r from {r.expected_r_low:.2f}"
+                      for r in neg.itertuples()))
+    # trajectories in the tissue: Visium spots by planted domain
+    reg = P.by_region(spots, region="planted_domain", weight="PT")
+    w = reg.pivot_table(index="donor", columns="planted_domain", values=P.PSEUDOTIME)
+    both = w[["cortex", "injury"]].dropna() if {"cortex", "injury"} <= set(w.columns) else pd.DataFrame()
+    share = float((both["injury"] > both["cortex"]).mean()) if len(both) else np.nan
+    res.tables["uns09_regions"] = reg
+    res.add(f"per donor, PT in the injured region is further along the trajectory than PT in the cortex (in ≥ "
+            f"{lim['uns09_region']:.0%} of the donors with both)", len(both) > 0 and share >= lim["uns09_region"],
+            f"{share:.0%} of {len(both)} donors; mean pseudotime cortex {both['cortex'].mean():.3f}, injury "
+            f"{both['injury'].mean():.3f}" if len(both) else "no donor has both regions")
+    res.notes.append("Mean pseudotime has no common unit across technologies (each run scales it 0–1 over its own "
+                     "cells; a Visium spot averages several), so it is compared standardised across donors; lineage "
+                     "shares are compared as they are. The expected range comes from each donor's bootstrap "
+                     "sampling variance (see unsupervised.progression).")
+    res.metrics.update({"truth": rows, "technical": tech_var,
+                        "concordance": core[["a", "b", "measure", "ccc", "pearson_r", "expected_low", "expected_r_low",
+                                             "bias", "verdict"]].to_dict("records"),
+                        "shuffled": neg[["ccc", "expected_low"]].to_dict("records"), "injury_over_cortex": share})
+    return res
+
+
+
+
+# ---- states four ways (E4.15) and node proposals (E4.16) ------------------------------------
+
+S5_HIERARCHY = "s5-kidney"
+CLUSTER_RESOLUTION = 2.0      # fine clusters for states defined by clusters (VV-UNS-12)
+
+
+def s5_hierarchy(cat, extra_nodes=(), extra_maps=()):
+    """S5's atlas hierarchy (the synthetic one, with S5's labels mapped) as a registered record."""
+    from ...integrate.hierarchy import HierarchyRegistry
+    from ..synth.omics import HIERARCHY, MAPPINGS
+    have = {(m["source"], m["label"]) for m in MAPPINGS}
+    maps = list(MAPPINGS) + [{"source": "anndata:cell_type", "label": x, "to": x} for x in T.TYPES
+                             if ("anndata:cell_type", x) not in have]
+    return HierarchyRegistry.of(cat).register(S5_HIERARCHY, list(HIERARCHY) + list(extra_nodes),
+                                              maps + list(extra_maps), note="S5 (V&V)")
+
+
+def _lineages(run, truth, lim) -> dict:
+    from scipy.stats import spearmanr
+    t, info = trajectory_of(run, "pt")
+    m = t.merge(truth, on=["dataset", "row"])
+    ok = m["s"].notna()
+    lin = info["lineage_of_end"]
+    past = ok & (m["s"] > T.BRANCH + lim["uns05_margin"]) & (m["branch"] >= 0)
+    want = np.where(m.loc[past, "branch"] == 1, lin.get("PT failed"), lin.get("PT repaired"))
+    te, _ = trajectory_of(run, "ec")
+    me = te.merge(truth, on=["dataset", "row"])
+    oke = me["a"].notna()
+    return {"pt_rho": float(spearmanr(m.loc[ok, "pseudotime"], m.loc[ok, "s"]).statistic),
+            "pt_branch": float((m.loc[past, "lineage"].to_numpy() == want).mean()),
+            "ec_rho": float(spearmanr(me.loc[oke, "pseudotime"], me.loc[oke, "a"]).statistic),
+            "lineages": info["lineages"]}
+
+
+def _same(a, b) -> bool:
+    """Two runs' states and trajectories identical."""
+    from pathlib import Path
+    fa, fb = Path(a["folder"]), Path(b["folder"])
+    if not pd.read_csv(fa / "states.csv").equals(pd.read_csv(fb / "states.csv")):
+        return False
+    for name in ("pt", "ec"):
+        ta, tb = pd.read_parquet(fa / f"trajectory_{name}.parquet"), pd.read_parquet(fb / f"trajectory_{name}.parquet")
+        if not ta.equals(tb):
+            return False
+    return True
+
+
+def uns12_states(ctx: Context) -> Result:
+    """VV-UNS-12 (E4.15): both planted lineages are recovered from states defined each of the four
+    ways (marker rules, labels from a source, hierarchy nodes, clusters); the same cells give the
+    same results whichever way defines them."""
+    from pathlib import Path
+
+    from ...integrate.hierarchy import ATLAS_TERM
+    from ...unsupervised import Analyses
+    from ...unsupervised.annotations import AnnotationStore
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    a = Analyses(cat)
+    cells = cells_of(run)
+    member = pd.read_csv(Path(run["folder"]) / "states.csv").astype(bool)
+    st = AnnotationStore.of(cat)
+    src = {}
+    for s in STATES:
+        src[s] = st.write(f"curated:{s}", cells.loc[member[s].to_numpy(), ["dataset", "row"]].assign(label="in"),
+                          {"kind": "curated", "note": "VV-UNS-12: the rule states' cells as a curator's labels"})
+    labels_states = {s: {"labels": ["in"], "source": src[s]} for s in STATES}
+    parent = {"PT": "PT", "EC": "Endothelial"}
+    sub = {s: d["within"] for s, d in STATES.items() if d.get("within")}
+    nodes = [{"name": s, "cl": ATLAS_TERM, "parent": parent[w]} for s, w in sub.items()]
+    rec = s5_hierarchy(cat, nodes, [{"source": src[s], "label": "in", "to": s} for s in sub])
+    node_states = {s: {"node": parent[s] if s in parent else s} for s in STATES}
+    runs = {"rules": run,
+            "labels": a.run(spec(summary, name="vv-s5-labels", states=labels_states)),
+            "nodes": a.run(spec(summary, name="vv-s5-nodes", states=node_states, hierarchy=rec.ref,
+                                annotations=[src[s] for s in sub]))}
+    # clusters: a finer clustering, then each state the clusters mostly in it (scope: mostly its type)
+    fine = a.run(spec(summary, name="vv-s5-fine", trajectories=[], states={},
+                      cluster={"resolution": [0.1, 0.2, 0.4, CLUSTER_RESOLUTION]}))
+    fc = cells_of(fine)[f"cluster@{CLUSTER_RESOLUTION:g}"].to_numpy()
+    cl_states, picked = {}, {}
+    for s in STATES:
+        m = member[s].to_numpy()
+        share = pd.Series(m).groupby(fc).mean()
+        size = pd.Series(m).groupby(fc).sum()
+        chosen = [int(c) for c in share.index if share[c] > 0.5 and size[c] >= 10]
+        if not chosen:
+            chosen = [int(share.idxmax())]
+        picked[s] = chosen
+        cl_states[s] = {"clusters": chosen, "resolution": CLUSTER_RESOLUTION}
+    runs["clusters"] = a.run(spec(summary, name="vv-s5-clusters", states=cl_states,
+                                  cluster={"resolution": [0.1, 0.2, 0.4, CLUSTER_RESOLUTION]}))
+    rows = []
+    for way, r in runs.items():
+        rows.append({"way": way, **_lineages(r, truth, lim),
+                     "hierarchy": r.get("hierarchy") or ""})
+    tab = pd.DataFrame(rows).set_index("way")
+    res.tables["uns12_ways"] = tab.reset_index()
+    for way in runs:
+        x = tab.loc[way]
+        res.add(f"states as {way}: PT Spearman ≥ {lim['uns05_rho']}, branches ≥ {lim['uns05_branch']:.0%} right, "
+                f"endothelium Spearman ≥ {lim['uns05_rho']}",
+                x["pt_rho"] >= lim["uns05_rho"] and x["pt_branch"] >= lim["uns05_branch"] and x["ec_rho"] >= lim["uns05_rho"],
+                f"PT {x['pt_rho']:.3f}, branches {x['pt_branch']:.1%} ({x['lineages']} lineages), EC {x['ec_rho']:.3f}"
+                + (f"; clusters {picked}" if way == "clusters" else ""))
+    same_l, same_n = _same(run, runs["labels"]), _same(run, runs["nodes"])
+    res.add("the same cells give identical states and trajectories, whether marker rules, labels from a source or "
+            "hierarchy nodes define them", same_l and same_n, f"labels: {same_l}; nodes: {same_n}")
+    import json
+    rj = json.loads((Path(runs["nodes"]["folder"]) / "run.json").read_text(encoding="utf-8"))
+    res.add("a run with node states names its hierarchy version", rj.get("hierarchy") == rec.ref,
+            f"run.json hierarchy: {rj.get('hierarchy')!r}; registered {rec.ref}")
+    res.notes.append("Labels from a source and nodes are built from the rule states' cells (a curator's labels, "
+                     "mapped to state nodes), so they define the same cells; clusters at resolution "
+                     f"{CLUSTER_RESOLUTION:g} only approximate them, so they are checked for recovery only.")
+    res.metrics.update({"ways": rows, "clusters": picked})
+    return res
+
+
+def uns13_proposals(ctx: Context) -> Result:
+    """VV-UNS-13 (E4.16): screening the run's clusters, the planted myofibroblasts are eligible
+    with a complete evidence pack and the artefact and site clusters are not; the author cannot
+    accept their own proposal; acceptance makes a new hierarchy version that maps the cluster to
+    the node, which a node state uses and its run names."""
+    import json
+    from pathlib import Path
+
+    from ...curation import ReviewError
+    from ...unsupervised import Analyses
+    from ...unsupervised import proposals as PR
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    rec = s5_hierarchy(cat)
+    cand = PR.candidates(cat, run["folder"], rec.ref)
+    res.tables["uns13_candidates"] = cand
+    c = cells_of(run).merge(truth, on=["dataset", "row"])
+    col = f"cluster@{_quality(run)['chosen']:g}" if f"cluster@{_quality(run)['chosen']:g}" in c.columns else "cluster"
+    lab = truth_label(c)
+    comp = pd.crosstab(c[col], lab)
+    major = comp.idxmax(axis=1)
+    purity = comp.max(axis=1) / comp.sum(axis=1)
+    myo = [int(k) for k in major.index if major[k] == "Myofibroblast"]
+    art = [int(k) for k in major.index if major[k] == "(artefact)"]
+    el = set(cand.loc[cand["eligible"], "cluster"].astype(int))
+    res.add("the planted myofibroblasts are one cluster, and it is eligible as a new node under Fibroblast",
+            len(myo) == 1 and myo[0] in el
+            and cand.set_index("cluster").loc[myo[0], "parent"] == "Fibroblast",
+            f"myofibroblast cluster(s) {myo} (purity {', '.join(f'{purity[k]:.0%}' for k in myo)}); eligible {sorted(el)}")
+    res.add("the planted artefact's cluster is not eligible (one donor's)", len(art) == 1 and art[0] not in el,
+            "; ".join(f"cluster {k}: " + ", ".join(f"{n}={cand.set_index('cluster').loc[k, n]}"
+                                                    for n in ("stable", "not_dominated", "donors", "distinct",
+                                                              "part_of_parent")) for k in art))
+    res.add("no cluster that is its type's main body is eligible (only sub-populations are)",
+            el <= set(myo), f"eligible {sorted(el)}, myofibroblast {myo}")
+    # site clusters: without integration, a finer clustering splits types by site
+    a = Analyses(cat)
+    raw = a.run(spec(summary, name="vv-s5-unintegrated", trajectories=[], states={},
+                     integrate={"method": "none", "batch": ["site"]}, quality={"keys": ["donor", "dataset", "site"]},
+                     cluster={"resolution": [0.4, 1.0]}))
+    rc = PR.candidates(cat, raw["folder"], rec.ref, resolution=1.0)
+    res.tables["uns13_unintegrated"] = rc
+    q = _quality(raw)
+    site_flag = {int(f["cluster"]) for f in q["dominated"] if f["key"] == "site" and f["share"] > 0.5}
+    rcells = cells_of(raw).merge(truth, on=["dataset", "row"])
+    rcomp = pd.crosstab(rcells["cluster@1"], truth_label(rcells))
+    by_site = {int(k) for k in rc["cluster"] if rc.set_index("cluster").loc[k, "max_share"] > 0.5
+               and rcomp.loc[k].idxmax() != "Myofibroblast"}
+    res.add("without integration, clusters made by a site are not eligible",
+            not (by_site & set(rc.loc[rc["eligible"], "cluster"].astype(int))),
+            f"clusters with > 50 % from one level of a key (not myofibroblasts): {sorted(by_site)}; eligible "
+            f"{sorted(rc.loc[rc['eligible'], 'cluster'].astype(int))}; site-dominated by the quality report at "
+            f"{q['chosen']:g}: {sorted(site_flag)}")
+    # propose, review, accept
+    pid = None
+    if myo:
+        p = PR.propose(cat, run["folder"], myo[0], "Myofibroblast", author="curator-a", hierarchy=rec.ref,
+                       description="planted sub-type (S5)")
+        pid = p.id
+        ev = p.evidence
+        need = ("stability", "dominance", "markers", "silhouette_vs_siblings", "donors", "technologies",
+                "share_of_parent", "checks")
+        complete = all(k in ev and ev[k] not in (None, [], {}) for k in need)
+        top = [m["gene"] for m in ev["markers"][:5]]
+        planted = set(T.genes()["marker:Myofibroblast"]) if "marker:Myofibroblast" in T.genes() else set()
+        res.add("the proposal carries the complete evidence pack (stability, dominance, markers tested at donor "
+                "level, separation, donors and technologies, share of the parent) and suggests a Cell Ontology term",
+                complete and p.content["cl"].startswith("CL:") and (not planted or bool(set(top) & planted)),
+                f"evidence keys {sorted(ev)}; top markers {top}; CL {p.content['cl']}; donors {ev['donors']}; "
+                f"silhouette {ev['silhouette_vs_siblings']:.2f}")
+        try:
+            PR.accept(cat, p.id, reviewer="curator-a")
+            own = False
+        except ReviewError:
+            own = True
+        p2, new = PR.accept(cat, p.id, reviewer="reviewer-b", note="V&V")
+        src = p.content["source"]
+        maps = new.mapping_table()
+        mapped = bool(((maps["source"] == src) & (maps["label"] == str(myo[0])) & (maps["to"] == "Myofibroblast")).any())
+        res.add("the author cannot accept their own proposal; another reviewer's acceptance makes a new hierarchy "
+                "version with the node and the cluster's mapping, and the proposal names it",
+                own and new.version == rec.version + 1 and mapped and p2.outcome.get("hierarchy") == new.ref
+                and new.parent == rec.ref,
+                f"own acceptance refused: {own}; {rec.ref} → {new.ref} (change {new.change}); mapped: {mapped}")
+        nr = a.run(spec(summary, name="vv-s5-myo", trajectories=[], hierarchy=new.ref, annotations=[src],
+                        states={"Myofibroblast": {"node": "Myofibroblast"}, "Fibroblast": {"node": "Fibroblast"}}))
+        rj = json.loads((Path(nr["folder"]) / "run.json").read_text(encoding="utf-8"))
+        sm = pd.read_csv(Path(nr["folder"]) / "states.csv").astype(bool)
+        inc = cells_of(nr)[f"cluster@{_quality(run)['chosen']:g}"].to_numpy() == myo[0]
+        nc = cells_of(nr).merge(truth, on=["dataset", "row"], how="left")
+        prec = float((truth_label(nc)[sm["Myofibroblast"].to_numpy()] == "Myofibroblast").mean())
+        res.add("a node state on the new version finds the cluster's cells (and Fibroblast includes them); the run "
+                f"names the version; ≥ {lim['uns13_precision']:.0%} of them planted myofibroblasts",
+                rj.get("hierarchy") == new.ref and bool((sm["Myofibroblast"].to_numpy() == inc).all())
+                and bool(sm.loc[sm["Myofibroblast"], "Fibroblast"].all()) and prec >= lim["uns13_precision"],
+                f"run names {rj.get('hierarchy')!r}; {int(sm['Myofibroblast'].sum())} cells, {prec:.1%} planted "
+                f"myofibroblasts")
+    res.notes.append("Eligibility: stable across seeds and with donors left out (ARI ≥ 0.8), no key level over half "
+                     "of the cells, found in ≥ 3 donors (≥ 5 cells each), silhouette against its siblings ≥ 0.1 with "
+                     "≥ 1 marker raised ≥ 2-fold at q < 0.05 over donors, and under half of its parent's cells.")
+    res.metrics.update({"myofibroblast": myo, "artefact": art, "eligible": sorted(el), "proposal": pid})
+    return res
+
+
+def uns14_markers(ctx: Context) -> Result:
+    """VV-UNS-14 (E4.17): marker comparability records. Evidence for every pooled imaging marker
+    across S5's two sites, with one planted marker that is specific at one site and not at the
+    other; the author cannot adjudicate their own record; an analysis that requires records pools
+    only accepted markers and lists the others with the reason."""
+    import json
+    from pathlib import Path
+
+    from ...curation import ReviewError
+    from ...unsupervised import Analyses
+    from ...unsupervised import comparability as C
+    res = Result()
+    folder, cat, summary = _catalog(ctx, "e4m", technologies=("snrnaseq", "imaging"), ingest="imaging",
+                                    noncomparable=True)
+    ds = summary["imaging"]["datasets"]
+    planted = summary["imaging"]["noncomparable"]["marker"]
+    markers = [m for m in T.IMAGING_MARKERS if m not in T.IMAGING_ONLY_AT] + [planted]
+    props, rows = {}, []
+    for m in markers:
+        p = C.propose(cat, ds, m, author="curator-a")
+        props[m] = p
+        rows.append({"marker": m, "min_r": p.evidence["min_r"], "max_type_difference": p.evidence["max_type_difference"],
+                     "suggested": p.evidence["suggested"], "levels": len(p.evidence["levels"])})
+    ev = pd.DataFrame(rows)
+    res.tables["uns14_evidence"] = ev
+    pr = ev.set_index("marker")
+    others = pr.drop(index=planted)
+    res.add("the planted non-comparable marker is shown as such by its evidence (its cell-type levels disagree "
+            "between the sites); every other pooled marker's evidence suggests comparable",
+            not bool(pr.at[planted, "suggested"]) and bool(others["suggested"].all()),
+            f"{planted}: lowest type-profile r {pr.at[planted, 'min_r']:.2f}; others from "
+            f"{others['min_r'].min():.2f} ({others['min_r'].idxmin()}); threshold {C.MIN_R}")
+    try:
+        C.adjudicate(cat, props["HNF4A"].id, "accepted", "curator-a")
+        own = False
+    except ReviewError:
+        own = True
+    res.add("a record cannot be adjudicated by its own author", own, f"refused: {own}")
+    held = "ICAM1"          # left undecided: no accepted record
+    for m, p in props.items():
+        if m == held:
+            continue
+        C.adjudicate(cat, p.id, "accepted" if p.evidence["suggested"] else "rejected", "adjudicator-b",
+                     note="by the evidence (V&V)")
+    stt = C.status(cat)
+    res.tables["uns14_records"] = stt
+    a = Analyses(cat)
+    base = tech_spec(summary, "imaging", "vv-s5-imaging-records", None, False,
+                     cluster={"resolution": [0.2], "stability": {"seeds": 0, "repeats": 0}})
+    spec_r = base.model_copy(update={"features": base.features.model_copy(update={"comparability": "records"})})
+    run_r = a.run(spec_r)
+    rj = json.loads((Path(run_r["folder"]) / "run.json").read_text(encoding="utf-8"))
+    used = set(rj["feature_settings"]["columns"])
+    excl = {e["feature"]: e["reason"] for e in rj["features_excluded"]}
+    want = set(stt.loc[stt["status"] == "accepted", "marker"])
+    run_a = a.run(base)
+    used_a = set(json.loads((Path(run_a["folder"]) / "run.json").read_text(encoding="utf-8"))["feature_settings"]["columns"])
+    res.add("requiring records, the analysis pools exactly the accepted markers; the rejected and the undecided are "
+            "left out with the reason; without the requirement every shared marker is pooled",
+            used == want & used_a and excl.get(planted) == "no accepted comparability record"
+            and excl.get(held) == "no accepted comparability record" and {planted, held} <= used_a,
+            f"pooled {len(used)} of {len(used_a)}; left out: "
+            + "; ".join(f"{k} ({v})" for k, v in sorted(excl.items())))
+    res.notes.append("The planted marker stains macrophages at the first site and every cell alike at the second "
+                     "(an antibody that failed there). Its evidence is the agreement of the cell types' levels "
+                     "between the sites after the feature space's normalisation.")
+    res.metrics.update({"evidence": rows, "pooled": sorted(used), "excluded": excl})
+    return res
+
+
+def _scale_test(n, sketch, dims, types, batches, seed=0) -> dict:
+    """Sketch and project `n` synthetic cells (Gaussian types with batch shifts, float32) through
+    the same functions an analysis uses; time, peak memory and the projected clusters' ARI."""
+    import resource
+    import time
+
+    from sklearn.metrics import adjusted_rand_score
+
+    from ...unsupervised import methods as M
+    from ...unsupervised import sketch as SK
+    rng = np.random.default_rng([seed, 10])
+    centres = rng.normal(0, 3, (types, dims)).astype(np.float32)
+    shifts = rng.normal(0, 1.0, (batches, dims)).astype(np.float32)
+    truth = rng.integers(0, types, n).astype(np.int32)
+    batch = rng.integers(0, batches, n).astype(np.int32)
+    X = np.empty((n, dims), np.float32)
+    for a in range(0, n, SK.CHUNK):
+        b = min(a + SK.CHUNK, n)
+        X[a:b] = centres[truth[a:b]] + shifts[batch[a:b]] + rng.normal(0, 1, (b - a, dims)).astype(np.float32)
+    t0 = time.perf_counter()
+    sk = SK.sketch_indices(batch, sketch, seed)
+    Xs = X[sk].astype(float)
+    Z = M.scale(Xs)
+    P, load, _ = M.pca(Z, 10)
+    keys = pd.DataFrame({"batch": batch[sk].astype(str)})
+    H = M.harmony(P, keys, seed=seed)
+    lab_s = M.leiden(M.graph_edges(M.knn(H, 15)), len(H), 0.1, seed)
+    t_fit = time.perf_counter() - t0
+    mu, sd = SK.scaling(Xs)
+    Pa = SK.project_scores(X, mu, sd, Z.mean(0), load, scale=True)
+    allkeys = pd.DataFrame({"batch": batch.astype(str)})
+    Ha = Pa + SK.batch_shift(P, H, keys, allkeys)
+    del Pa
+    nn = SK.neighbours(H, Ha, 15)
+    lab, conf = SK.vote(lab_s, nn)
+    seconds = time.perf_counter() - t0
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2   # GB (Linux: kB)
+    sub = rng.choice(n, min(n, 1_000_000), replace=False)
+    return {"cells": n, "sketch": len(sk), "seconds": seconds, "fit_seconds": t_fit, "peak_gb": peak,
+            "ari": float(adjusted_rand_score(truth[sub], lab[sub])), "clusters": int(lab_s.max() + 1),
+            "median_confidence": float(np.median(conf))}
+
+
+def uns10_scale(ctx: Context) -> Result:
+    """VV-UNS-10 (E4.0): the same spec, release and seed give identical results and every result
+    names its version; a sketched analysis projects every cell and agrees with the full one; and
+    sketch-and-project handles millions of cells per technology within the budget."""
+    import json
+    from pathlib import Path
+
+    from scipy.stats import spearmanr
+    from sklearn.metrics import adjusted_rand_score
+
+    from ...unsupervised import Analyses
+    res = Result()
+    lim = ctx.limits
+    folder, cat, summary, run, truth = setup(ctx)
+    a = Analyses(cat)
+    again = a.run(spec(summary))
+    fa, fb = Path(run["folder"]), Path(again["folder"])
+    same = (pd.read_parquet(fa / "cells.parquet").equals(pd.read_parquet(fb / "cells.parquet")) and _same(run, again))
+    ea, eb = np.load(fa / "embedding.npz", allow_pickle=True), np.load(fb / "embedding.npz", allow_pickle=True)
+    same &= all(np.array_equal(ea[k], eb[k]) for k in ("pca", "integrated", "loadings"))
+    qa, qb = _quality(run), _quality(again)
+    same &= qa == qb
+    rj = json.loads((fb / "run.json").read_text(encoding="utf-8"))
+    names = {"ref", "version", "spec_hash", "release", "seed", "datasets", "software"}
+    hashed = all(d.get("objects") or d.get("counts") for d in rj["datasets"])
+    res.add("the same spec, release and seed give identical results (cells, clusters, embedding, quality, states, "
+            "trajectories); the run names its spec version, hash, release, seed, datasets (with their object "
+            "tables' or counts' hashes) and software", same and names <= set(rj) and hashed and fa != fb,
+            f"identical: {same}; {rj['ref']}, spec {rj['spec_hash'][:12]}, release {rj['release']}, "
+            f"{len(rj['datasets'])} datasets hashed: {hashed}")
+    # a sketched run of the same cells
+    n_all = int(rj["cells"])
+    n_sk = max(int(n_all * lim["uns10_sketch_share"]), 500)
+    sk_spec = spec(summary, name="vv-s5-sketch", sketch={"cells": n_sk})
+    s1, s2 = a.run(sk_spec), a.run(sk_spec)
+    c1 = pd.read_parquet(Path(s1["folder"]) / "cells.parquet")
+    c2 = pd.read_parquet(Path(s2["folder"]) / "cells.parquet")
+    full = cells_of(run)
+    q1 = _quality(s1)
+    ch = f"cluster@{q1['chosen']:g}"
+    ari = float(adjusted_rand_score(full["cluster"], c1[ch]))
+    lab = truth_label(c1.merge(truth, on=["dataset", "row"], how="left"))
+    from collections import Counter
+    major = c1.assign(t=lab).groupby(ch)["t"].agg(lambda s: Counter(s).most_common(1)[0][0])
+    acc = float((c1[ch].map(major).to_numpy() == lab)[~c1["sketched"].to_numpy()].mean())
+    t1, _ = trajectory_of(s1, "pt")
+    m = t1.merge(truth, on=["dataset", "row"])
+    ok = m["s"].notna()
+    rho_p = float(spearmanr(m.loc[ok & m["projected"], "pseudotime"], m.loc[ok & m["projected"], "s"]).statistic)
+    res.add(f"a sketch of {n_sk} of {n_all} cells: every cell in the results, the same results twice; the projected "
+            f"clusters agree with the full run (ARI ≥ {lim['uns10_ari']}) and ≥ {lim['uns10_accuracy']:.0%} of the "
+            f"projected cells sit in their planted population's cluster; projected PT pseudotime Spearman ≥ "
+            f"{lim['uns10_rho']}",
+            len(c1) == n_all and c1.equals(c2) and ari >= lim["uns10_ari"] and acc >= lim["uns10_accuracy"]
+            and rho_p >= lim["uns10_rho"],
+            f"{len(c1)} cells ({int(c1['sketched'].sum())} sketched), identical twice: {c1.equals(c2)}; ARI {ari:.3f}; "
+            f"projected cells in their population's cluster {acc:.1%}; projected pseudotime ρ {rho_p:.3f} over "
+            f"{int((ok & m['projected']).sum())} cells; median projection confidence "
+            f"{json.loads((Path(s1['folder']) / 'run.json').read_text())['sketch']['median_confidence']:.2f}")
+    # scale: millions of cells
+    sc = _scale_test(int(lim["uns10_cells"]), int(lim["uns10_sketch"]), 20, 8, 4)
+    res.tables["uns10_scale"] = pd.DataFrame([sc])
+    res.add(f"{sc['cells']:,} cells of one technology, sketched to {sc['sketch']:,} and projected, within "
+            f"{lim['uns10_budget_s']:.0f} s and {lim['uns10_memory_gb']:g} GB, the projected clusters right "
+            f"(ARI ≥ {lim['uns10_ari']})",
+            sc["seconds"] <= lim["uns10_budget_s"] and sc["peak_gb"] <= lim["uns10_memory_gb"] and sc["ari"] >= lim["uns10_ari"],
+            f"{sc['seconds']:.0f} s (fit on the sketch {sc['fit_seconds']:.0f} s), peak {sc['peak_gb']:.1f} GB, "
+            f"ARI {sc['ari']:.3f}, {sc['clusters']} clusters, median confidence {sc['median_confidence']:.2f}")
+    res.notes.append("The scale test uses synthetic cells in memory (Gaussian types with batch shifts) and the "
+                     "same sketch, PCA, Harmony, Leiden and projection functions as an analysis; reading 5×10⁶ "
+                     "cells from the stores is the I/O path's concern (M8.1). Runs go to SLURM (and a GPU node) "
+                     "through `metaatlas analyses submit` (unsupervised.submit), with the same code.")
+    res.metrics.update({"identical": same, "sketch_ari": ari, "sketch_accuracy": acc, "projected_rho": rho_p,
+                        "scale": sc})
+    return res
+
+
+CHECKS = {"uns10_scale": uns10_scale, "uns14_markers": uns14_markers, "uns12_states": uns12_states, "uns13_proposals": uns13_proposals, "uns09_progression": uns09_progression, "uns07_correspondence": uns07_correspondence, "uns15_transfer": uns15_transfer, "uns08_domains": uns08_domains, "uns11_views": uns11_views, "uns06_cohorts": uns06_cohorts, "uns01_exact": uns01_exact, "uns02_integration": uns02_integration, "uns03_clusters": uns03_clusters,
           "uns04_flags": uns04_flags, "uns05_trajectories": uns05_trajectories}

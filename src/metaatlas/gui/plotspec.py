@@ -438,3 +438,15 @@ def along_pseudotime(rows, gene, trajectory="", title=None) -> dict:
                                      "tooltip": [n("donor"), n("cohort"), q("pseudotime"), q("value"), q("cells")]}},
                        {"data": {"values": means}, "mark": {"type": "line", "strokeWidth": 2},
                         "encoding": {"x": q("pseudotime"), "y": q("value"), "color": color}}])
+
+
+def correspondence(rows, title="Cluster correspondence") -> dict:
+    """Protein clusters × RNA clusters, coloured by the combined link score (E4.9/E4.12)."""
+    links = [k for k in ("markers", "labels", "cells") if rows and k in rows[0]]
+    return spec(rows, title, mark="rect", width=360, height=300,
+                encoding={"x": n("rna_cluster", "RNA cluster", sort=None),
+                          "y": n("protein_cluster", "protein cluster", sort=None),
+                          "color": q("score", "score", scale={"domain": [0, 1]}),
+                          "tooltip": [n("protein_cluster", "protein"), n("rna_cluster", "RNA"),
+                                      q("score", "score", format=".2f"),
+                                      *[q(k, k, format=".2f") for k in links]]})

@@ -174,10 +174,12 @@ def _nb(rng, mu):
     return rng.poisson(lam)
 
 
-def add(folder, seed=None, quick=None, batch=True, technologies=("snrnaseq",)) -> dict:
+def add(folder, seed=None, quick=None, batch=True, technologies=("snrnaseq",), noncomparable=False) -> dict:
     """Write tier S5 into an S1 folder. Returns the summary (also `truth/s5.json`). `batch=False`:
     the same nuclei without the site and dataset effects (the batch-free control of VV-UNS-02).
-    `technologies`: snrnaseq (always), xenium, imaging, visium, post-xenium-if (with xenium)."""
+    `technologies`: snrnaseq (always), xenium, imaging, visium, post-xenium-if (with xenium).
+    `noncomparable`: imaging gets one more marker (NONCOMPARABLE), specific at one site and not at
+    the others (VV-UNS-14), from its own random stream, so the other values are unchanged."""
     unknown = set(technologies) - {"snrnaseq", "xenium", "imaging", "visium", "post-xenium-if"}
     if unknown:
         raise ValueError(f"unknown technologies {sorted(unknown)}")
@@ -274,7 +276,7 @@ def add(folder, seed=None, quick=None, batch=True, technologies=("snrnaseq",)) -
     if "xenium" in technologies:
         extra["xenium"] = _xenium(folder, seed, n_cells, dr, donors, tds, dsv, profile, sets, quick, batch)
     if "imaging" in technologies:
-        extra["imaging"] = _imaging(folder, seed, n_cells, dr, donors, tds, dsv, batch)
+        extra["imaging"] = _imaging(folder, seed, n_cells, dr, donors, tds, dsv, batch, noncomparable)
     if "visium" in technologies:
         extra["visium"] = _visium(folder, seed, quick, dr, donors, tds, dsv, profile, sets, batch)
     xcells = extra["xenium"].pop("_cells") if "xenium" in extra else {}
@@ -338,6 +340,7 @@ IMAGING_SITE_SD, IMAGING_RUN_SD = 0.25, 0.1
 IMAGING_VOLUME = (600.0, 0.2)   # median µm³ and log-sd
 IMAGING_SWELL = 0.8             # PT volume × (1 + this × injury level)
 IMAGING_RUNS = 2                # staining runs per site
+NONCOMPARABLE = "CD44"          # with `noncomparable`: specific (macrophages) at the first site only
 
 
 def _positions(rng, n, dr, p):
@@ -532,7 +535,7 @@ def imaging_level(marker, types, s, branch, a, myo) -> np.ndarray:
     return np.where(types == "Endothelial", (1 + (PROGRAMME_FOLD - 1) * up) / PROGRAMME_FOLD, off)
 
 
-def _imaging(folder, seed, n_cells, dr, donors, tds, dsv, batch) -> dict:
+def _imaging(folder, seed, n_cells, dr, donors, tds, dsv, batch, noncomparable=False) -> dict:
     from ...ontology import Ontologies
     man, truth = folder / "manifest", folder / "truth"
     rng = np.random.default_rng([seed, 52])
@@ -545,7 +548,7 @@ def _imaging(folder, seed, n_cells, dr, donors, tds, dsv, batch) -> dict:
     order = {s_: [markers[j] for j in rng.permutation(len(markers))] for s_ in sites}
     # reagents: one antibody per marker, with a second CD3 clone at odd sites; RRIDs into the cache
     reagents, rrids = [], []
-    for j, m in enumerate(markers + ["CD3E-2"]):
+    for j, m in enumerate(markers + ["CD3E-2"] + ([NONCOMPARABLE] if noncomparable else [])):
         rid = f"aS5-{m}"
         rr = f"RRID:AB_1095{j:04d}"
         reagents.append((rid, "antibody", f"anti-{m.split('-')[0]} (S5)", f"S5C{j}", rr, ""))
@@ -582,6 +585,14 @@ def _imaging(folder, seed, n_cells, dr, donors, tds, dsv, batch) -> dict:
             level = imaging_level(m, types, s, branch, a, myo)
             cols[f"{name} mean"] = (IMAGING_BACKGROUND + IMAGING_SIGNAL * level * g) * \
                 np.exp(rng.normal(0, IMAGING_CELL_SD, n))
+        if noncomparable:
+            # its own stream: a macrophage marker at the first site, a non-specific stain elsewhere
+            r2 = np.random.default_rng([seed, 53, si, len(rows)])
+            m, c = NONCOMPARABLE, len(panel) + 1
+            channels.append((did, c, m, f"aS5-{m}", onto.gene_symbol(m)))
+            level = (types == "Macrophage").astype(float) if si == 0 else np.full(n, 0.5)
+            cols[f"{m} mean"] = (IMAGING_BACKGROUND + IMAGING_SIGNAL * np.maximum(level, IMAGING_OFF)) * \
+                np.exp(r2.normal(0, IMAGING_CELL_SD, n))
         cols["phenotype"] = types
         tname = f"data/{did}.objects.csv"
         pd.DataFrame(cols).to_csv(man / tname, index=False, lineterminator="\n", float_format="%.6g")
@@ -601,7 +612,8 @@ def _imaging(folder, seed, n_cells, dr, donors, tds, dsv, batch) -> dict:
             "alias": {m: [n_, sites[i]] for m, (n_, i) in IMAGING_ALIAS.items()},
             "site_gain": gain if batch else None, "site_sd": IMAGING_SITE_SD, "run_sd": IMAGING_RUN_SD,
             "background": IMAGING_BACKGROUND, "signal": IMAGING_SIGNAL, "off": IMAGING_OFF,
-            "cell_sd": IMAGING_CELL_SD, "swell": IMAGING_SWELL}
+            "cell_sd": IMAGING_CELL_SD, "swell": IMAGING_SWELL,
+            "noncomparable": {"marker": NONCOMPARABLE, "specific_at": sites[0]} if noncomparable else None}
 
 
 def _programme_genes(keys, panel="XEN-S5-V1") -> list[str]:

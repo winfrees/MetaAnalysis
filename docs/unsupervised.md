@@ -4,10 +4,11 @@ metaatlas can find structure in the cells themselves. It reduces and integrates 
 datasets, clusters the cells, checks that the integration and the clusters are sound, and fits
 trajectories between **cell states** that you define. The plan is
 [plans/unsupervised-trajectories.md](plans/unsupervised-trajectories.md); this page covers what
-is built: snRNA-seq and scRNA-seq counts (E4 step 1), and Xenium and imaging cytometry (E4.1).
+is built: every task of the plan (E4.0–E4.17), for snRNA-seq and scRNA-seq counts, Xenium,
+imaging cytometry and Visium.
 
 Embeddings, clusters and pseudotime describe cells. Cohort comparisons along them stay at the
-donor level (E4.11, to come).
+donor level (E4.11).
 
 ## Setup
 
@@ -16,6 +17,7 @@ pip install -e ".[unsupervised]"            # harmonypy, leidenalg, igraph
 # on Windows the extra leaves out harmonypy: version 2 has no Windows wheels and does not build with
 # MSVC. Install the pure-Python 0.0.10 by hand (pip install "harmonypy==0.0.10"); its corrections are
 # not the same numbers as version 2's, and the VV-UNS checks are run with version 2.
+# scVI as the integration (optional; PyTorch, large):  pip install -e ".[scvi]"
 # trajectories use vtea-core's Slingshot port (the one IBIF napari uses):
 pip install --no-deps "vtea-core @ git+https://github.com/winfrees/vtea-python#subdirectory=packages/vtea-core"
 ```
@@ -359,7 +361,90 @@ A state is one of:
 
 Any of them can be restricted with `within: <state>`. States are written inline or registered as
 versioned records (`StateRegistry.of(catalog).register(CellState(...))`) and named
-`name@version`. Hierarchy nodes as states come with E4.16.
+`name@version`. Two more kinds (E4.15):
+- `node`: a node of the atlas hierarchy and every node below it. The spec names the hierarchy
+  version (`hierarchy: kidney@3`), and the run records it. A cell belongs to a node when its
+  label, from any source, maps to the node or a descendant.
+- `labels` with `source`: labels from an annotation source, such as an earlier run's clusters
+  (`cluster:<analysis>/<run>@<resolution>`) or an IBIF napari clustering.
+
+The same cells give the same states, and the same trajectories, whichever kind defines them
+(VV-UNS-12).
+
+## Clusters as annotations, and new hierarchy nodes (E4.5, E4.16)
+
+A run's clusters become an annotation source with `metaatlas annotations from-run STORE NAME`.
+IBIF napari's Cytometry clusters come in with
+`metaatlas annotations import-napari STORE DATASET derived.csv [--workspace W] [--as-run NAME]`;
+with `--as-run`, they also become a run of the same kind as a metaatlas analysis.
+
+A cluster that is not yet in the hierarchy can be proposed as a new node:
+
+```bash
+metaatlas analyses candidates STORE kidney-states --hierarchy kidney@2        # the screen
+metaatlas analyses propose STORE kidney-states 6 --node Myofibroblast --parent Fibroblast \
+    --hierarchy kidney@2 --author curator-a
+metaatlas analyses review STORE <proposal> accept --reviewer reviewer-b        # not the author
+```
+
+The proposal carries an evidence pack:
+- stability across seeds and left-out donors;
+- the share of the cluster from any one donor, site or dataset;
+- the donors and technologies it covers;
+- its share of the parent;
+- its separation from sibling clusters (silhouette);
+- markers against the siblings, tested over donors (paired t, BH);
+- a suggested Cell Ontology term.
+
+A candidate must pass five checks: stable, not dominated by one level of a key, enough donors,
+distinct, and part of its parent. Accepting it writes a new hierarchy version, which adds the
+node and maps the cluster's source label to it. The author can't accept their own proposal.
+Integrations and analyses name the hierarchy version they used (VV-UNS-13).
+`metaatlas hierarchy register|list|show` manages the versions.
+
+## Marker comparability (E4.17)
+
+Imaging datasets pool a marker by its HGNC target. With `features.comparability: records`, only
+markers with an accepted comparability record are pooled; the rest are listed as excluded
+("no accepted comparability record"). The default, `assume`, pools every shared target.
+
+```bash
+metaatlas markers propose STORE CD44 --author site-lead-a --key site
+metaatlas markers review STORE <proposal> accept --adjudicator reviewer-b
+metaatlas markers status STORE
+```
+
+The evidence compares the marker's intensity quantiles and its profile across cell types between
+sites. It suggests acceptance when the per-type profiles correlate (r ≥ 0.8) between every pair
+of sites. A second person adjudicates; a proposal can also be held undecided (VV-UNS-14).
+
+## Sketching and where a run runs (E4.0)
+
+For millions of cells, `sketch: {cells: 200000}` runs the pipeline on a sketch stratified by
+dataset (at least `floor` cells each), then projects every other cell:
+- onto the sketch's PCA;
+- with each batch's integration shift;
+- into clusters, by its `k` nearest sketched neighbours, with a `projection_confidence`;
+- along pseudotime, the same way.
+
+The cells table marks the `sketched` cells. Sketching isn't available together with domains,
+transfer or scVI.
+
+`compute: {executor: local|slurm, device: cpu|gpu}` says where `metaatlas analyses submit`
+runs it:
+- `local`: a separate process;
+- `slurm`: an sbatch job built from a SLURM config, with `--gres=gpu:1` for `device: gpu`.
+
+Every route runs the same `python -m metaatlas.unsupervised.submit STORE REF`, so the results do
+not depend on where the run happened; `compute` is not part of the spec's hash. Jobs are listed
+by `metaatlas analyses jobs` (VV-UNS-10).
+
+## scVI (E4.2)
+
+`integrate: {method: scvi, latent: 10, epochs: null}` replaces the PCA + Harmony embedding with
+scVI's latent space, trained on the raw counts of the chosen genes. The batch keys are joined into
+one covariate, and training runs on `compute.device`. This is for RNA and Xenium only and needs
+the `scvi` extra. Trajectories within a scope still use Harmony on their own PCA.
 
 ## The run folder
 
@@ -430,7 +515,7 @@ The run's `run.json` names the analysis run each outcome used (`analysis_runs`).
 
 ## In the GUI (E4.12)
 
-The **Analyses** section opens a run and has three tabs:
+The **Analyses** section opens a run and has five tabs:
 - **Embedding:** the first two integrated (Harmony) or PCA dimensions, coloured by cluster, a
   resolution's clusters, label, donor, cohort, dataset, a state, a trajectory's pseudotime, or a
   gene (log1p CP10k). Above 50,000 cells, the cells are binned.
@@ -442,6 +527,11 @@ The **Analyses** section opens a run and has three tabs:
   - cluster sizes, with the clusters flagged as one donor's or dataset's.
 - **Lineages:** each donor's mean pseudotime by cohort, and a gene along pseudotime (one line per
   cohort over one point per donor and bin). Clicking a donor opens it in the Atlas.
+- **Tissue:** a spatial dataset of the run (Xenium, imaging), with its cells at their positions,
+  coloured by cluster, label, a state or pseudotime.
+- **Correspondence:** a stored RNA–protein correspondence (E4.9), shown as a heat map of protein
+  × RNA clusters by the combined link score, with each protein cluster's match, its confidence,
+  and whether the links disagree.
 
 The demo store (`metaatlas-vv demo`) includes S5 and an analysis run of it, `kidney-states`.
 Endpoints and plot specifications: `gui/web/analyses.md` (VV-UNS-11).

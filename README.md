@@ -66,6 +66,7 @@ through the workflows.
 | Document | What it covers |
 |---|---|
 | [docs/manual/README.md](docs/manual/README.md) | **The user manual:** concepts, installing, and nine worked workflows on the demo atlas, with screenshots. Start here |
+| [docs/real-data.md](docs/real-data.md) | The real data and people the plan waits on, what each unblocks, and the minimum needed |
 | [docs/PLAN.md](docs/PLAN.md) | Goals, architecture, data model, pipeline and experiment engine, GUI, milestones and tasks, risks, decisions |
 | [docs/VV_PLAN.md](docs/VV_PLAN.md) | Verification and validation program: requirements with acceptance criteria, the synthetic atlas with planted effects, statistical calibration, test levels, traceability and release gates |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | The accepted design decisions and their consequences |

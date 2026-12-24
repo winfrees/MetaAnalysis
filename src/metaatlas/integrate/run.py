@@ -52,7 +52,7 @@ from ..objects import ObjectStore
 from ..stats.multiple import hierarchical
 from . import plugins as _plugins
 from .concordance import concordance
-from .hierarchy import UNMAPPED, Hierarchy, apply, build_mappings
+from .hierarchy import UNMAPPED, apply, resolve
 from .spec import IntegrationSpec
 
 READ = ["dataset_id", "cell_type", "cell_type_source"]
@@ -101,8 +101,7 @@ class Integrations:
     # ---- the tables ---------------------------------------------------------------------
 
     def tables(self, spec: IntegrationSpec) -> dict:
-        h = Hierarchy.build(spec.hierarchy.nodes)
-        maps = build_mappings(spec.hierarchy.mappings, h)
+        h, maps, href = resolve(spec.hierarchy, self.catalog)
         depth = spec.depth or max(h.depth(n) for n in h.nodes)
         if depth > max(h.depth(n) for n in h.nodes):
             raise ValueError(f"depth {depth} is deeper than the hierarchy ({max(h.depth(n) for n in h.nodes)})")
@@ -152,7 +151,7 @@ class Integrations:
         long = self._proportions(h, counts, present, mapped_nodes)
         ftab = self._features(h, depth, feats, fvals, present)
         wide = self._wide(spec, h, depth, donors, miss, long, ftab, ds)
-        return {"hierarchy": h, "mappings": maps, "depth": depth, "datasets": ds, "labels": labels,
+        return {"hierarchy": h, "hierarchy_ref": href, "mappings": maps, "depth": depth, "datasets": ds, "labels": labels,
                 "proportions": long, "features": ftab, "missingness": miss, "donor_table": wide,
                 "frames": frames, "donors": donors}
 
@@ -342,6 +341,7 @@ class Integrations:
                   "donors": int(len(wide)), "datasets_used": int(t["datasets"]["selected"].sum()) if len(t["datasets"]) else 0,
                   "present": miss[miss["status"] == "present"].groupby("modality").size().to_dict(),
                   "unmapped_objects": int(unmapped["objects"].sum()) if len(unmapped) else 0,
+                  "hierarchy": t.get("hierarchy_ref") or "inline",
                   "hierarchy_issues": h.issues, "known_biases": spec.concordance.known_biases,
                   "modality_notes": _modality_notes(t, self._panel_families(spec, t)), "plugins": plug,
                   "rna_protein": int(len(rp_sum)), **({"niches": niche_info} if niche_info else {}),

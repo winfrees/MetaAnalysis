@@ -107,6 +107,7 @@ class ExpressionStore:
         info = {"dataset": dataset, "shape": [int(m.shape[0]), int(m.shape[1])], "nnz": int(m.nnz),
                 "genes": int(is_gene.sum()), "gene_total": float(col_sums[is_gene].sum()),
                 "total": float(col_sums.sum()), "meta": meta or {}, "embeddings": sorted(names)}
+        info["sha256"] = _digest(tmp)
         (tmp / "meta.json").write_text(json.dumps(info, indent=1, default=str) + "\n", encoding="utf-8")
         target = self.folder(dataset)
         if target.exists():
@@ -125,6 +126,12 @@ class ExpressionStore:
         if not p.exists():
             raise KeyError(f"no counts for dataset {dataset!r} in the expression store")
         return json.loads(p.read_text(encoding="utf-8"))
+
+    def digest(self, dataset) -> str:
+        """The SHA-256 of a dataset's counts, features and cell ids (recorded when written;
+        computed here for counts stored before E4.0 recorded it)."""
+        m = self.meta(dataset)
+        return m.get("sha256") or _digest(self.folder(dataset))
 
     def features(self, dataset) -> pd.DataFrame:
         self.meta(dataset)
@@ -229,3 +236,24 @@ class ExpressionStore:
             out = out[[(u, c) in present.index for u, c in zip(out["unit"], out["cell_type"], strict=True)]]
             out["datasets"] = out["datasets"].fillna(0).astype(int)
         return out.reset_index(drop=True)
+
+
+def _digest(folder) -> str:
+    """SHA-256 over the stored arrays (data, indices, indptr, chunk by chunk) and the feature and
+    cell tables, so equal counts give equal digests whatever the zarr chunking."""
+    import hashlib
+
+    import zarr
+    h = hashlib.sha256()
+    g = zarr.open_group(str(Path(folder) / "counts.zarr"), mode="r")
+    for name in ("data", "indices", "indptr"):
+        a = g[name]
+        step = max(1, 1 << 22)
+        h.update(f"{name}:{a.dtype}:{a.shape[0]}".encode())
+        for i in range(0, a.shape[0], step):
+            h.update(np.ascontiguousarray(a[i: i + step]).tobytes())
+    for tab in ("features.parquet", "cells.parquet"):
+        df = pd.read_parquet(Path(folder) / tab)
+        h.update(df.to_csv(index=False).encode())
+    return h.hexdigest()
+
