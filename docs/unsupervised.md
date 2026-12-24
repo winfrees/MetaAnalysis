@@ -100,9 +100,13 @@ reason.
     5. **Slingshot** (vtea-core) fits a lineage per end, or **diffusion pseudotime** is taken
        from the start state's most extreme cell (`method: dpt`).
 
-    Slingshot gives a lineage to every leaf of its tree. The reported `pseudotime` averages only
-    over lineages that end in a declared end state, so a side branch nobody asked for does not
-    set the clock of the cells near it. Per-lineage pseudotime and weights are kept as well.
+    Slingshot gives a lineage to every leaf of its tree, also to a leaf made by a few outlying
+    cells. Clusters that lie on no lineage to a declared end state (side branches) are therefore
+    left out, and the rest is fitted again. Without this, a side branch takes ordinary cells of
+    the trunk with it. The left-out cells have no `pseudotime` and lineage 0. The trajectory's
+    `.json` gives their clusters (`side_branches`) and the number of cells
+    (`cells_without_pseudotime`): look at them, because a side branch can also be a real state
+    you did not declare. Per-lineage pseudotime and weights are kept as well.
 
     Use Slingshot for branching lineages. For one unbranched lineage, diffusion pseudotime is
     the more stable choice.
@@ -199,6 +203,12 @@ Three choices make it work on spots. Each was needed on S5:
   own.
 - **Diagonal, not full, covariances.** A full covariance per domain lets the chance-pure spots
   claim a domain (on S5, ARI fell from 0.78 to 0.27, even when starting from the truth).
+
+**Two starts.** A mixture's fit depends on its start, and one start can end with a region split in
+two and another region lost (it did on the full S5 atlas, ARI 0.66). With smoothing, the fit
+therefore runs twice: from k-means on the spots, and from k-means on the spots averaged with
+their neighbours. The one with the higher objective is kept, and `domains.json` records its
+`start` and `objective`. No planted or known regions are used in the choice.
 
 **Outputs:**
 - **`domains.parquet`:** per spot, the dataset, row, donor, position, the most likely domain

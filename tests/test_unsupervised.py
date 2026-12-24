@@ -371,3 +371,30 @@ def test_correspondence_links_and_combination():
     assert (m["confidence"] >= 0).all()
     with pytest.raises(ValueError, match="no link"):
         C.combine({"markers": None})
+
+
+def test_domains_keep_the_better_of_two_starts():
+    from metaatlas.unsupervised import domains as D
+    for seed in range(4):
+        xy, _, depth, Y = _domain_grid(noise=1.6, seed=seed)
+        W = D.section_weights(xy, np.zeros(len(xy)), 150)
+        r = D.fit(Y, W, 3, 3.0, depth=depth, seed=seed)
+        assert r["start"] in ("spots", "neighbours")
+        one = D.fit(Y, W, 3, 3.0, depth=depth, init=D._init(Y, 3, seed).argmax(1))
+        assert r["objective"] >= one["objective"] - 1e-3 * abs(one["objective"])
+    assert D.fit(Y, W, 3, 0.0, depth=depth)["start"] == "spots"              # without a prior: the plain mixture
+
+
+def test_an_undeclared_side_branch_does_not_take_cells_of_the_trunk():
+    pytest.importorskip("vtea_core")
+    rng = np.random.default_rng(2)
+    s = rng.uniform(0, 10, 1200)
+    up = rng.random(1200) < 0.5
+    y = np.where(s > 5, (s - 5) * np.where(up, 1, -1), 0.0)
+    P = np.vstack([np.c_[s, y, np.zeros(1200)] + rng.normal(0, 0.15, (1200, 3)),
+                   np.c_[np.full(12, 4.0), np.zeros(12), np.full(12, 40.0)] + rng.normal(0, 0.15, (12, 3))])
+    lab = np.r_[np.where(s < 2.5, 0, np.where(s < 5, 1, np.where(up, 2, 3))), np.full(12, 4)]
+    assert M.trajectory(P, lab, 0, [2, 3]).n_lineages == 3                 # the 12 outliers make a third
+    traj, inside = M.declared_trajectory(P, lab, 0, [2, 3])
+    assert traj.n_lineages == 2 and inside[:1200].all() and not inside[1200:].any()
+    assert np.isfinite(M.declared_pseudotime(traj.pseudotime, traj.weights, [0, 1])).all()

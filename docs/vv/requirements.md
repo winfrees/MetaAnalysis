@@ -1035,7 +1035,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 **Acceptance criteria.**
 
-- for each marker in its own cell type (≥ 8 donors), RNA and protein are associated across donors, with a log–log slope consistent with 1
+- for each marker in its own cell type (≥ 8 donors), RNA and protein are associated across donors, with an adjusted log–log slope (within cohorts, the gene left out of its own library, corrected for the protein means' sampling noise) consistent with 1
 - with the donors shuffled, the association disappears
 - donors measured in only one modality are counted, not used
 
@@ -1405,13 +1405,13 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 **Feature.** experiments.spec (Expression and Feature by: niche, NicheSource); experiments.aggregate (niche_run, niche_labels); stats.analyse (pseudobulk)
 
-**Method.** Test: the catalogue of VV-NBH-13 and its integration run with the perfect table; S3b plants HAVCR1 ×3 in PT cells of the injury niche in AKI donors. The quick atlas has one AKI donor with Visium, so the planted test is the single pre-specified one, at 5 %.
+**Method.** Test: the catalogue of VV-NBH-13 and its integration run with the perfect table; S3b plants HAVCR1 ×3 in PT cells of the injury niche in AKI donors. A spot at a niche's border holds cells of both niches, so injured cells truly raise the gene in the spots of a neighbouring niche: 'no false effect' is tested on the spots inside a niche (`interior`), over all its tests together (Holm, 5 %). The quick atlas has one AKI donor with Visium, so the planted test is the single pre-specified one, at 5 %.
 
 **Acceptance criteria.**
 
 - the niche pseudobulk is each donor's spot counts summed under the run's niches
 - the planted gene is up in its niche in its cohort
-- no false niche effect: the planted gene is not significant in the other niches, nor in another cohort
+- no false niche effect: inside the other niches, and in the other cohort, the planted gene is not significant (Holm-adjusted; niches with at least 3 donors in each group)
 - type I error under the null within its band
 - niche protein profiles equal an independent calculation
 - the experiment records the integration run whose niches it used
@@ -1631,6 +1631,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 **Acceptance criteria.**
 
+- PT: at least 99 % of nuclei are given a pseudotime
 - PT: Spearman ≥ 0.9 with the planted position
 - each declared end has its own lineage
 - branch assignment ≥ 90 % correct past the branch point

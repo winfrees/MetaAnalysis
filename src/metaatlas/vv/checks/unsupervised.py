@@ -386,7 +386,10 @@ def uns05_trajectories(ctx: Context) -> Result:
     folder, cat, summary, run, truth = setup(ctx)
     t, info = trajectory_of(run, "pt")
     m = t.merge(truth, on=["dataset", "row"])
-    ok = m["s"].notna()
+    ok = m["s"].notna() & m["pseudotime"].notna()
+    given = float(ok.sum() / m["s"].notna().sum())
+    res.add(f"PT nuclei given a pseudotime ≥ {lim['uns05_given']:.0%}", given >= lim["uns05_given"],
+            f"{given:.2%} of {int(m['s'].notna().sum())}; {info['cells_without_pseudotime']} nuclei in scope without, side-branch clusters {info['side_branches']}")
     rho = float(spearmanr(m.loc[ok, "pseudotime"], m.loc[ok, "s"]).statistic)
     res.add(f"PT (branching, Slingshot): Spearman with the true position ≥ {lim['uns05_rho']}",
             rho >= lim["uns05_rho"], f"{rho:.3f} over {int(ok.sum())} nuclei, {info['lineages']} lineages")
@@ -823,10 +826,12 @@ def uns08_domains(ctx: Context) -> Result:
     true_share = pd.crosstab(tin["dataset"], tin["domain"], normalize="index")
     pk = dom.groupby("dataset")[[f"p_{k}" for k in range(dm.n)]].sum()
     pk = pk.div(pk.sum(1), axis=0)
-    est = pd.DataFrame({mp[k]: pk[f"p_{k}"] for k in range(dm.n)})
+    est = pd.DataFrame(0.0, index=pk.index, columns=names)        # a region no domain stands for has share 0
+    for k in range(dm.n):
+        est[mp[k]] += pk[f"p_{k}"]
     rows = []
     for name in names:
-        r_ = float(np.corrcoef(est[name], true_share.loc[est.index, name])[0, 1])
+        r_ = float(np.corrcoef(est[name], true_share.loc[est.index, name])[0, 1]) if est[name].std() > 0 else 0.0
         rows.append({"domain": name, "pearson": r_, "true_mean": float(true_share[name].mean()),
                      "estimated_mean": float(est[name].mean())})
     tab = pd.DataFrame(rows)

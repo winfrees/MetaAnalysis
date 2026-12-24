@@ -512,7 +512,8 @@ class Analyses:
             table[f"gradient:{g.label}"], grads[g.label] = D.gradient(Y, q, W, g.start, g.end, g.steps)
         deg = np.asarray(W.sum(1)).ravel()
         info = {**dm.model_dump(), "dims_used": int(Y.shape[1]), "weights": r["pi"].tolist(), "means": r["mu"].tolist(),
-                "variances": r["var"].tolist(), "technical_variance": r["t"].tolist(), "log_likelihood": r["log_likelihood"], "iterations": r["iterations"],
+                "variances": r["var"].tolist(), "technical_variance": r["t"].tolist(), "log_likelihood": r["log_likelihood"],
+                "objective": r["objective"], "start": r["start"], "iterations": r["iterations"],
                 "converged": r["converged"], "neighbours_mean": float(deg.mean()) if len(deg) else 0.0,
                 "spots_without_neighbours": int((deg == 0).sum()), "gradients": grads}
         return table, info
@@ -609,21 +610,26 @@ class Analyses:
             info = {"method": "dpt", "root": int(root), "lineages": 1, "start": tr.start, "ends": list(tr.ends),
                     "cells": int(len(idx)), "eigenvalues": lam.tolist()}
             return out, info
-        traj = M.trajectory(Y, lab, start, ends)
-        pt = traj.pseudotime
+        traj, inside = M.declared_trajectory(Y, lab, start, ends)
+        pt, weights = np.full((len(idx), traj.n_lineages), np.nan), np.zeros((len(idx), traj.n_lineages))
+        pt[inside], weights[inside] = traj.pseudotime, traj.weights
+        main = np.zeros(len(idx), int)                          # 0: on no lineage
+        main[inside] = traj.main_lineage()
         end_of = {int(lin[-1]): j + 1 for j, lin in enumerate(traj.lineages)}
         keep = sorted({end_of[c] - 1 for c in ends if c in end_of}) or list(range(traj.n_lineages))
         scale = np.nanmax(np.where(np.isfinite(pt[:, keep]), pt[:, keep], np.nan))
-        avg = M.declared_pseudotime(pt, traj.weights, keep)
+        avg = M.declared_pseudotime(pt, weights, keep)
         out["pseudotime"] = avg / scale if scale and np.isfinite(scale) else avg
-        out["lineage"] = traj.main_lineage()
+        out["lineage"] = main
         for j in range(traj.n_lineages):
             out[f"pseudotime_{j + 1}"] = pt[:, j] / scale if scale else pt[:, j]
-            out[f"weight_{j + 1}"] = traj.weights[:, j]
+            out[f"weight_{j + 1}"] = weights[:, j]
         info = {"method": "slingshot", "lineages": traj.n_lineages, "start": tr.start, "ends": list(tr.ends),
                 "start_cluster": start, "end_clusters": {e: c for e, c in zip(tr.ends, ends, strict=True)},
                 "lineage_of_end": {e: end_of.get(c) for e, c in zip(tr.ends, ends, strict=True)},
                 "declared_lineages": [j + 1 for j in keep],
+                "side_branches": sorted({int(c) for c in lab[~inside]}),
+                "cells_without_pseudotime": int((~np.isfinite(avg)).sum()),
                 "tree": traj.to_dict(), "cells": int(len(idx)), "scale": float(scale) if scale else None,
                 "eigenvalues": lam.tolist(), "state_share": {s: v.tolist() for s, v in share.items()}}
         return out, info

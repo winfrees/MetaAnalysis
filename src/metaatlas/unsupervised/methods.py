@@ -370,12 +370,28 @@ def trajectory(P, labels, start, ends=None, **kw):
     return slingshot(np.asarray(P, float), np.asarray(labels, dtype=object), start, ends=list(ends or []) or None, **kw)
 
 
+def declared_trajectory(P, labels, start, ends):
+    """`trajectory` without side branches: (the fit, the cells in it).
+
+    Slingshot gives every leaf of its tree a lineage, also one nobody declared: a few outlying
+    cells can take a diffusion component, a cluster and so a lineage of their own. That lineage
+    would also take ordinary cells from the trunk, which then have no place on the declared
+    ones. So clusters on no lineage to a declared end are left out and the rest is fitted again."""
+    P, labels = np.asarray(P, float), np.asarray(labels)
+    inside = np.ones(len(P), bool)
+    while True:
+        traj = trajectory(P[inside], labels[inside], start, ends)
+        declared = {c for lin in traj.lineages if lin[-1] in ends for c in lin}
+        extra = [c for c in np.unique(labels[inside]) if c not in declared]
+        if not declared or not extra:
+            return traj, inside
+        inside &= ~np.isin(labels, extra)
+
+
 def declared_pseudotime(pt, weights, keep) -> np.ndarray:
     """One pseudotime per cell over the lineages in `keep` only (those ending in a declared end
     state): the weighted mean as Slingshot's average, or, for a cell with no weight on any of
-    them (it sits on an undeclared side branch), the plain mean of its projections onto them.
-    Slingshot gives every leaf of the tree a lineage; a side branch nobody asked for would
-    otherwise pull the cells near it onto its own clock."""
+    them, the plain mean of its pseudotimes on them. A cell with neither has none (NaN)."""
     pt = np.asarray(pt, float)[:, keep]
     w = np.where(np.isfinite(pt), np.asarray(weights, float)[:, keep], 0.0)
     t = np.where(np.isfinite(pt), pt, 0.0)
