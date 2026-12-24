@@ -1211,7 +1211,8 @@ REQUIREMENTS += [
       "Test: S5's snRNA-seq analysed with the PT and endothelial states as marker rules, as a curator's labels "
       "(an annotation source holding the rule states' cells), as hierarchy nodes mapped from those labels, and as "
       "clusters of a finer clustering mostly in each state.",
-      ("each of the four ways: PT Spearman ≥ 0.90, branches ≥ 90 % right, endothelium Spearman ≥ 0.90",
+      ("each of the four ways: PT Spearman ≥ 0.90 with ≥ 99 % of the PT cells given a pseudotime, branches ≥ 90 % "
+       "right, endothelium Spearman ≥ 0.90",
        "rules, labels and nodes (the same cells): identical states and trajectories",
        "the node run names its hierarchy version"),
       "validation", "A", "E4", ("G4", "G5"), "uns12_states", needs=("leidenalg",)),

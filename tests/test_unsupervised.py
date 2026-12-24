@@ -426,7 +426,7 @@ def test_pseudotime_slopes_do_not_differ_for_a_shared_curve():
     assert p[0] < 1e-6 and (p[1:] < 0.05).mean() <= 0.10
 
 
-def test_start_cell_is_not_a_mislabelled_cell_at_the_far_end():
+def test_start_cells_are_not_mislabelled_cells_at_the_far_end():
     rng = np.random.default_rng(4)
     s = np.sort(rng.uniform(0, 1, 800))
     P = np.c_[4 * s, rng.normal(0, 0.15, (800, 2))]
@@ -434,6 +434,8 @@ def test_start_cell_is_not_a_mislabelled_cell_at_the_far_end():
     start[-1] = True                                       # the marker rule also picks the very last cell
     P[-1, 0] = 6
     dc, lam = M.diffusion_map(P, 15, 5)
-    i = M.start_cell(dc, lam, 2, start)
-    assert s[i] < 0.4 and np.corrcoef(M.dpt(dc, lam, i), s)[0, 1] > 0.9
-    assert i == M.start_cell(dc, lam, 2, start)
+    i = M.start_cells(dc, lam, 2, start)
+    t = M.mean_dpt(dc, lam, i)
+    assert 15 <= len(i) <= 20 and (s[i] < 0.4).all() and np.corrcoef(t, s)[0, 1] > 0.9
+    assert t.min() == 0 and t.max() == 1
+    assert (i == M.start_cells(dc, lam, 2, start)).all()

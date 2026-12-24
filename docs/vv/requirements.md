@@ -1729,7 +1729,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 **Acceptance criteria.**
 
-- each of the four ways: PT Spearman ≥ 0.90, branches ≥ 90 % right, endothelium Spearman ≥ 0.90
+- each of the four ways: PT Spearman ≥ 0.90 with ≥ 99 % of the PT cells given a pseudotime, branches ≥ 90 % right, endothelium Spearman ≥ 0.90
 - rules, labels and nodes (the same cells): identical states and trajectories
 - the node run names its hierarchy version
 

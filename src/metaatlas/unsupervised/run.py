@@ -566,7 +566,7 @@ class Analyses:
     def _trajectory(self, tr, space, cells, member, seed, batch=()):
         """Re-embed the scope's cells (their own variable genes, PCA, the same integration), take
         diffusion components, cluster them (k-means), and fit Slingshot from the cluster richest in
-        the start state (or diffusion pseudotime from a cell of the start state, `methods.start_cell`)."""
+        the start state (or diffusion pseudotime from cells of the start state, `methods.start_cells`)."""
         from ..integrate.niches import kmeans
         scope = member[tr.scope]
         idx = np.flatnonzero(scope)
@@ -601,11 +601,11 @@ class Analyses:
                             "donor": sc["donor"].to_numpy(), "cluster": lab})
         if tr.method == "dpt":
             st = member[tr.start][idx]
-            root = M.start_cell(dc, lam, tr.dcs, st, seed)
-            t = M.dpt(dc, lam, root)
+            roots = M.start_cells(dc, lam, tr.dcs, st, seed)
+            t = M.mean_dpt(dc, lam, roots)
             out["pseudotime"] = t
             out["lineage"] = 1
-            info = {"method": "dpt", "root": int(root), "lineages": 1, "start": tr.start, "ends": list(tr.ends),
+            info = {"method": "dpt", "roots": [int(r) for r in roots], "lineages": 1, "start": tr.start, "ends": list(tr.ends),
                     "cells": int(len(idx)), "eigenvalues": lam.tolist()}
             return out, info
         traj, inside = M.declared_trajectory(Y, lab, start, ends)
