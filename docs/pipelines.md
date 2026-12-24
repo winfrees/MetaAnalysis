@@ -79,6 +79,11 @@ Deconvolves Visium spots against a registered single-cell reference: the built-i
 RCTD, cell2location or ENIGMA through shipped wrappers. See
 [deconvolution.md](deconvolution.md).
 
+### `cell-typing`
+
+Types the cells of ingested object tables, with a marker table (CELESTA, TACIT) or a reference
+(SingleR, RCTD). See [cell-typing.md](cell-typing.md).
+
 ### `external-command`
 
 Any program, on a file contract:

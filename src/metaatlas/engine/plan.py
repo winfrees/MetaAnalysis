@@ -139,6 +139,8 @@ def make_plan(catalog, spec: PipelineSpec, datasets=None, seed=0, image_axes=Non
         omics = sorted((f["path"], f["sha256"]) for f in dfiles if f.get("role") == "omics")
         if omics:                       # spot and count data (E2.5): their checksums are inputs too
             inputs["omics"] = omics
+        if hasattr(adapter, "inputs"):  # what the adapter reads from the store
+            inputs["store"] = adapter.inputs(catalog.store_dir, spec, d["id"])
         inputs_digest = digest(inputs)
         steps, keys = [], {}
         for i, name in enumerate(names):

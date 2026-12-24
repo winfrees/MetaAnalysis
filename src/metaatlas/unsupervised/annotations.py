@@ -96,10 +96,16 @@ def from_run(catalog, run_folder, resolution=None) -> str:
 def cell_labels(catalog, sources, cells: pd.DataFrame) -> list[tuple[np.ndarray, np.ndarray]]:
     """For each source: (source per cell, label per cell; None where the source does not label
     the cell), aligned to `cells` (dataset, row)."""
-    st = AnnotationStore.of(catalog)
+    from ..objects import ObjectStore
+    st, objects, here = AnnotationStore.of(catalog), ObjectStore.of(catalog), set(cells["dataset"])
     key = pd.MultiIndex.from_frame(cells[["dataset", "row"]].astype({"row": np.int64}))
     out = []
     for s in sources:
+        meta = st.meta(s)
+        for d, made in (meta.get("datasets") or {}).items() if meta.get("kind") == "typing" else ():
+            # its rows are those of the table it typed
+            if d in here and (objects.meta(d) or {}).get("ingest_key") != made["ingest_key"]:
+                raise ValueError(f"{d} was ingested again after {s} typed it: run the pipeline again")
         a = st.read(s).astype({"row": np.int64}).set_index(["dataset", "row"])["label"]
         lab = a.reindex(key).to_numpy(dtype=object)
         lab = np.where(pd.isna(lab), None, lab)

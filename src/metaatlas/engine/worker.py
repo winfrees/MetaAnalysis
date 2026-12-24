@@ -144,7 +144,8 @@ def run_task(task: DatasetTask, executor="serial", cancel: Path | None = None) -
             if not meta or meta.get("ingest_key") != final:
                 store.write(table, final, {}, [{"path": f["path"], "sha256": f["sha256"]} for f in task.files],
                             extra={"pipeline": spec.ref, "pipeline_hash": spec.hash(),
-                                   "steps": {s.name: s.key for s in task.steps}})
+                                   "steps": {s.name: s.key for s in task.steps},
+                                   **({"typed_from": table.typed_from} if table.typed_from else {})})
             out["rows"] = len(table.frame)
     except Exception as e:
         out["status"], out["error"] = "failed", f"{type(e).__name__}: {e}"

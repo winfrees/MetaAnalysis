@@ -71,6 +71,7 @@ class ObjectTable:
     napari: str | None = None
     labels: dict[str, str] = field(default_factory=dict)
     expression: Any = None
+    typed_from: str | None = None       # the ingested table (its ingest_key) this one adds cell types to
 
 
 class AdapterError(ValueError):

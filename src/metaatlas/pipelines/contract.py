@@ -74,6 +74,11 @@ def check_all(catalog, spec: PipelineSpec, datasets=None, release=None) -> list[
             out.append(check(spec, ds[d], ch, has_input=d in has_visium,
                              missing_input="no Visium output (a file with format visium) to run on"))
             continue
+        if spec.adapter == "cell-typing":
+            from ..objects import ObjectStore
+            out.append(check(spec, ds[d], ch, has_input=ObjectStore.of(catalog).meta(d) is not None,
+                             missing_input="no object table to type (metaatlas objects ingest)"))
+            continue
         needs_image = spec.adapter in ("ibif-napari", "vtea-core", "external-command")
         out.append(check(spec, ds[d], ch, has_input=(d in has_raw) or not needs_image))
     return out

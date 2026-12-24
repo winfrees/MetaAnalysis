@@ -27,6 +27,8 @@
       window: {diameter_um: 55, spacing_um: 100, slab: whole}
     deconvolution:                    # spot modalities: types from a deconvolution result (E2.5)
       visium: {result: rctd@atlas-snrna@1, weight: spots}
+    typing:                           # cell types from a cell-typing pipeline, not the ingested table's
+      imaging: tacit-codex@1
     adjacent:                         # spots against an adjacent section's cells (E3.11)
       modality: visium                # a spot modality (in `deconvolution:`)
       flag_um: 20                     # sections further apart are compared with a warning
@@ -161,6 +163,7 @@ class IntegrationSpec(BaseModel):
     rna_protein: list[RnaProtein] = []
     niches: Niches | None = None
     deconvolution: dict[str, Deconvolution] = {}
+    typing: dict[str, str] = {}                  # modality -> a cell-typing pipeline (name@version)
     adjacent: Adjacent | None = None
 
     @model_validator(mode="after")
@@ -189,6 +192,13 @@ class IntegrationSpec(BaseModel):
         for m in self.deconvolution:
             if m not in self.modalities:
                 raise ValueError(f"deconvolution: unknown modality {m!r}")
+        for m, ref in self.typing.items():
+            if m not in self.modalities:
+                raise ValueError(f"typing: unknown modality {m!r}")
+            if m in self.deconvolution:
+                raise ValueError(f"typing: {m!r} takes its types from a deconvolution")
+            if "@" not in ref:
+                raise ValueError(f"typing: {ref!r}: name@version of a cell-typing pipeline")
         if self.adjacent is not None and self.adjacent.modality not in self.deconvolution:
             raise ValueError(f"adjacent: {self.adjacent.modality!r} is not a spot modality (in deconvolution:)")
         if self.niches is not None:
@@ -208,6 +218,8 @@ class IntegrationSpec(BaseModel):
             d.pop("niches", None)
         if not d.get("deconvolution"):    # added in E2.5
             d.pop("deconvolution", None)
+        if not d.get("typing"):
+            d.pop("typing", None)
         if d.get("adjacent") is None:     # added in E3.11
             d.pop("adjacent", None)
         d.pop("description")

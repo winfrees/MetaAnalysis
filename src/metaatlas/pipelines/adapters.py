@@ -15,6 +15,8 @@ never run again.
 - `external-command` runs any program on a file contract (see `ExternalCommand`).
 - `deconvolution` deconvolves Visium spots against a registered reference (E2.5; see
   `metaatlas.pipelines.deconvolve`).
+- `cell-typing` types the cells of ingested object tables with a marker table or a reference
+  (see `metaatlas.pipelines.typing`).
 """
 from __future__ import annotations
 
@@ -484,8 +486,9 @@ class ExternalCommand:
 
 
 from .deconvolve import DeconvolutionAdapter  # noqa: E402
+from .typing import CellTypingAdapter  # noqa: E402
 
-ADAPTERS = {a.name: a for a in (IbifNapari(), VteaCore(), ExternalCommand(), DeconvolutionAdapter())}
+ADAPTERS = {a.name: a for a in (IbifNapari(), VteaCore(), ExternalCommand(), DeconvolutionAdapter(), CellTypingAdapter())}
 
 
 def adapter(name):

@@ -62,6 +62,30 @@ def _now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
+class TypedObjects(ObjectStore):
+    """The ingested object tables, with the cell types of some datasets taken from a cell-typing
+    pipeline's tables (`typing:`). Rows, features and counts are the ingested ones'."""
+
+    def __init__(self, root, typed: dict[str, str]):
+        super().__init__(root)
+        self.typed = {d: ObjectStore(self.root.parent / "pipelines" / ref / "objects") for d, ref in typed.items()}
+
+    def problem(self, dataset) -> str | None:
+        if dataset not in self.typed:
+            return None
+        ref, made = self.typed[dataset].root.parent.name, self.typed[dataset].meta(dataset)
+        if made is None:
+            return f"not typed by {ref} (metaatlas pipeline run)"
+        if made.get("typed_from") is None:
+            return f"{ref} is not a cell-typing pipeline"
+        if made["typed_from"] != self.meta(dataset)["ingest_key"]:
+            return f"ingested again after {ref} typed it"
+        return None
+
+    def read(self, dataset, dictionary=False):
+        return self.typed[dataset].read(dataset, dictionary) if dataset in self.typed else super().read(dataset, dictionary)
+
+
 class Integrations:
     def __init__(self, catalog):
         self.catalog = catalog
@@ -73,6 +97,9 @@ class Integrations:
     def datasets(self, spec: IntegrationSpec) -> pd.DataFrame:
         """Every dataset of the release with its integration modality and why it is not used."""
         to_mod = {m: name for name, mods in spec.modalities.items() for m in mods}
+        self.store = TypedObjects(self.store.root, {
+            d["id"]: spec.typing[to_mod[d["modality"]]] for d in self.catalog.records("dataset", release=spec.release)
+            if to_mod.get(d["modality"]) in spec.typing})
         ex = ExperimentSpec(name=spec.name, release=spec.release, source={"objects": "ingested"},
                             select=spec.select.model_copy(update={"modality": sorted(to_mod)}),
                             design={"outcomes": [{"composition": {}}]})
@@ -91,6 +118,8 @@ class Integrations:
                 why = "no object table (run metaatlas objects ingest)"
             elif dec is not None and self._deconv().meta(r["id"], dec.result) is None:
                 why = f"no deconvolution {dec.result} (metaatlas deconvolution import)"
+            elif self.store.problem(r["id"]):
+                why = self.store.problem(r["id"])
             elif not {(s["path"], s["sha256"]) for s in meta["sources"]} <= files.get(r["id"], set()):
                 why = "its object table was read from files that differ from the release"
             if why:
