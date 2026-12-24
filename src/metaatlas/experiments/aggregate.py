@@ -66,9 +66,28 @@ def niche_run(objects_store, src) -> tuple[Path, pd.DataFrame]:
     return folder, pd.read_csv(folder / "niche_windows.csv", dtype={"barcode": str})
 
 
-def niche_labels(frame: pd.DataFrame, windows: pd.DataFrame, dataset, modality=None) -> np.ndarray:
+def _interior(w: pd.DataFrame) -> np.ndarray:
+    """Which windows have a niche, and only neighbours (within 1.5 × the spacing) with the same one."""
+    from scipy.spatial import cKDTree
+    niche = w["niche"].to_numpy(object)
+    out = np.zeros(len(w), bool)
+    slab = w["slab"].fillna(-1).to_numpy() if "slab" in w.columns else np.zeros(len(w))
+    for s in np.unique(slab):
+        i = np.flatnonzero(slab == s)
+        xy = w[["x", "y"]].to_numpy(float)[i]
+        if len(i) < 2:
+            continue
+        tree = cKDTree(xy)
+        reach = 1.5 * float(np.median(tree.query(xy, k=2)[0][:, 1]))
+        for a, near in enumerate(tree.query_ball_point(xy, reach)):
+            out[i[a]] = len(near) > 1 and all(niche[i[b]] == niche[i[a]] for b in near)
+    return out
+
+
+def niche_labels(frame: pd.DataFrame, windows: pd.DataFrame, dataset, modality=None, interior=False) -> np.ndarray:
     """Each object's niche (None where it has none): a spot's own (by barcode), else the niche
-    of the nearest window centre within 1.5 × the windows' spacing."""
+    of the nearest window centre within 1.5 × the windows' spacing. With `interior`, objects of
+    windows next to another niche have none."""
     from scipy.spatial import cKDTree
     w = windows[windows["dataset"] == dataset]
     mods = w["modality"].astype(str)
@@ -76,6 +95,8 @@ def niche_labels(frame: pd.DataFrame, windows: pd.DataFrame, dataset, modality=N
     out = np.full(len(frame), None, dtype=object)
     if w.empty:
         return out
+    if interior:
+        w = w.assign(niche=w["niche"].astype(object).where(_interior(w), None))
     if "spots: barcode" in frame.columns and "barcode" in w.columns and w["barcode"].notna().any():
         m = dict(zip(w["barcode"].astype(str), w["niche"], strict=False))
         return frame["spots: barcode"].astype(str).map(m).astype(object).where(lambda x: x.notna(), None).to_numpy()
@@ -99,7 +120,7 @@ def _feature_by_niche(objects_store, units, feat, level):
         frame = objects_store.read(ds)
         if feat.name not in frame.columns:
             continue
-        lab = niche_labels(frame, win, ds, feat.niches.modality)
+        lab = niche_labels(frame, win, ds, feat.niches.modality, feat.niches.interior)
         rows.append(pd.DataFrame({"unit": unit if level == "unit" else ds, "dataset_id": ds, "cell_type": lab,
                                   "x": pd.to_numeric(frame[feat.name], errors="coerce").to_numpy(float)}))
     cols = ["unit", "cell_type", "n_cells", "mean", "median", "sd", "n_datasets"]
@@ -227,7 +248,7 @@ def expression(objects_store, units: pd.DataFrame, ex: Expression) -> tuple[pd.D
     for ds in with_counts:
         frame = objects_store.read(ds)
         if win is not None:            # E3.7: niche pseudobulk, each spot (or cell) under its niche
-            lab = pd.Series(niche_labels(frame, win, ds, ex.niches.modality), dtype=object)
+            lab = pd.Series(niche_labels(frame, win, ds, ex.niches.modality, ex.niches.interior), dtype=object)
         elif ex.by not in frame.columns:
             raise ValueError(f"{ds}: the object table has no column {ex.by!r}")
         else:
