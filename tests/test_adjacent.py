@@ -81,3 +81,14 @@ def test_spot_counts_and_compare():
     assert s["spots_compared"] == 3 and s["dominant_agreement"] == pytest.approx(1.0, abs=0.34)
     assert (tab["ccc"] > 0.9).all() and (tab["mae"] < 0.1).all()
     assert A.ccc([1, 2, 3], [1, 2, 3]) == pytest.approx(1.0)
+
+
+def test_inside_fills_gaps_smaller_than_a_spot_only():
+    g = np.stack(np.meshgrid(np.arange(0, 800, 8.0), np.arange(0, 800, 8.0)), -1).reshape(-1, 2)
+    far = lambda c, r: np.hypot(*(g - c).T) > r                                                       # noqa: E731
+    cells = g[far((200, 200), 28) & far((550, 550), 75)]                    # a small thin place and a real hole
+    dens = A.Density(cells, 10, 10)
+    points = np.array([[200.0, 200.0], [550.0, 550.0], [400.0, 100.0], [-60.0, 400.0]])
+    assert dens.at(points[:1])[0] < 0.5 * dens.level                        # thin by itself
+    assert dens.inside(points).tolist() == [True, False, True, False]
+    assert dens.inside(points, gap_um2=0).tolist() == [False, False, True, False]
