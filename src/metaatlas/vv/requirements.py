@@ -1180,8 +1180,9 @@ REQUIREMENTS += [
       "by_region); experiments.aggregate (progression)",
       "Test: S5 with every technology (donor positions shared); each run's PT trajectory and the Visium spots' "
       "state fractions; the technical variance beyond sampling from the truth; then imaging's donors shuffled.",
-      ("each technology's donor mean pseudotime: Pearson ≥ 0.80 with the planted donor positions",
-       "failed-lineage share: Pearson ≥ 0.70 with the planted share (Visium ≥ 0.60)",
+      ("each technology's donor mean pseudotime: Pearson ≥ 0.80 with the planted donor positions (Visium: with the "
+       "mean position of the PT cells planted in the donor's section)",
+       "failed-lineage share: Pearson ≥ 0.70 with the planted share (Visium: ≥ 0.60 with the share in the section)",
        "with each technology's donor-level error: no pair disagrees (agree, or biased: same order, other level); "
        "mean pseudotime agrees",
        "imaging's donors shuffled: found to disagree",

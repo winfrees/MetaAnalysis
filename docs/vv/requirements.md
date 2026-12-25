@@ -1695,8 +1695,8 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 **Acceptance criteria.**
 
-- each technology's donor mean pseudotime: Pearson ≥ 0.80 with the planted donor positions
-- failed-lineage share: Pearson ≥ 0.70 with the planted share (Visium ≥ 0.60)
+- each technology's donor mean pseudotime: Pearson ≥ 0.80 with the planted donor positions (Visium: with the mean position of the PT cells planted in the donor's section)
+- failed-lineage share: Pearson ≥ 0.70 with the planted share (Visium: ≥ 0.60 with the share in the section)
 - with each technology's donor-level error: no pair disagrees (agree, or biased: same order, other level); mean pseudotime agrees
 - imaging's donors shuffled: found to disagree
 - injured-region PT further along than cortex PT in ≥ 80 % of donors
