@@ -371,3 +371,71 @@ def test_correspondence_links_and_combination():
     assert (m["confidence"] >= 0).all()
     with pytest.raises(ValueError, match="no link"):
         C.combine({"markers": None})
+
+
+def test_domains_keep_the_better_of_two_starts():
+    from metaatlas.unsupervised import domains as D
+    for seed in range(4):
+        xy, _, depth, Y = _domain_grid(noise=1.6, seed=seed)
+        W = D.section_weights(xy, np.zeros(len(xy)), 150)
+        r = D.fit(Y, W, 3, 3.0, depth=depth, seed=seed)
+        assert r["start"] in ("spots", "neighbours")
+        one = D.fit(Y, W, 3, 3.0, depth=depth, init=D._init(Y, 3, seed).argmax(1))
+        assert r["objective"] >= one["objective"] - 1e-3 * abs(one["objective"])
+    assert D.fit(Y, W, 3, 0.0, depth=depth)["start"] == "spots"              # without a prior: the plain mixture
+
+
+def test_an_undeclared_side_branch_does_not_take_cells_of_the_trunk():
+    pytest.importorskip("vtea_core")
+    rng = np.random.default_rng(2)
+    s = rng.uniform(0, 10, 1200)
+    up = rng.random(1200) < 0.5
+    y = np.where(s > 5, (s - 5) * np.where(up, 1, -1), 0.0)
+    P = np.vstack([np.c_[s, y, np.zeros(1200)] + rng.normal(0, 0.15, (1200, 3)),
+                   np.c_[np.full(12, 4.0), np.zeros(12), np.full(12, 40.0)] + rng.normal(0, 0.15, (12, 3))])
+    lab = np.r_[np.where(s < 2.5, 0, np.where(s < 5, 1, np.where(up, 2, 3))), np.full(12, 4)]
+    assert M.trajectory(P, lab, 0, [2, 3]).n_lineages == 3                 # the 12 outliers make a third
+    traj, inside = M.declared_trajectory(P, lab, 0, [2, 3])
+    assert traj.n_lineages == 2 and inside[:1200].all() and not inside[1200:].any()
+    assert np.isfinite(M.declared_pseudotime(traj.pseudotime, traj.weights, [0, 1])).all()
+
+
+def test_pseudotime_slopes_do_not_differ_for_a_shared_curve():
+    """Groups placed differently along a gene's bell-shaped curve, with levels of their own and not
+    every unit in every bin: no difference in slope, but a planted one is found."""
+    from scipy import stats
+
+    from metaatlas.experiments.aggregate import pseudotime_slopes
+    rng = np.random.default_rng(8)
+    rows = []
+    for u in range(40):
+        late = u >= 20
+        pt = np.clip(rng.beta(3, 3 if late else 6, 700), 0, 1)
+        b = np.minimum((pt * 5).astype(int), 4)
+        level = rng.normal(0, 0.4, 60)
+        for j in range(5):
+            x = pt[b == j]
+            if not len(x):
+                continue
+            bell = (1 + 5 * np.exp(-0.5 * ((x - 0.45) / 0.2) ** 2))[:, None] * np.exp(level) * 3e-4
+            bell[:, 0] *= np.exp(1.5 * late * x)
+            rows.append(pd.DataFrame({"unit": f"u{u:02d}", "bin": j, "centre": x.mean(), "gene": [f"g{k:02d}" for k in range(60)],
+                                      "count": rng.poisson(bell.sum(0) * 5000), "library": 5000.0 * len(x), "cells": len(x)}))
+    s = pseudotime_slopes(pd.concat(rows)).pivot(index="unit", columns="gene", values="slope")
+    p = stats.ttest_ind(s.to_numpy()[s.index >= "u20"], s.to_numpy()[s.index < "u20"]).pvalue
+    assert p[0] < 1e-6 and (p[1:] < 0.05).mean() <= 0.10
+
+
+def test_start_cells_are_not_mislabelled_cells_at_the_far_end():
+    rng = np.random.default_rng(4)
+    s = np.sort(rng.uniform(0, 1, 800))
+    P = np.c_[4 * s, rng.normal(0, 0.15, (800, 2))]
+    start = s < 0.4
+    start[-1] = True                                       # the marker rule also picks the very last cell
+    P[-1, 0] = 6
+    dc, lam = M.diffusion_map(P, 15, 5)
+    i = M.start_cells(dc, lam, 2, start)
+    t = M.mean_dpt(dc, lam, i)
+    assert 15 <= len(i) <= 20 and (s[i] < 0.4).all() and np.corrcoef(t, s)[0, 1] > 0.9
+    assert t.min() == 0 and t.max() == 1
+    assert (i == M.start_cells(dc, lam, 2, start)).all()

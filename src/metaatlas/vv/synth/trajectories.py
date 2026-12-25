@@ -638,7 +638,7 @@ XENIUM_TRAJECTORIES = [
     {"name": "pt", "scope": "PT", "start": "PT healthy", "ends": ["PT repaired", "PT failed"], "pcs": 5,
      "clusters": 6, "features": _programme_genes(("pt:healthy", "pt:injury", "pt:repair", "pt:failed"))},
     {"name": "ec", "scope": "EC", "start": "EC resting", "ends": ["EC activated"], "method": "dpt", "pcs": 5,
-     "dcs": 2, "features": _programme_genes(("ec:active", "ec:rest"))},
+     "neighbours": 100, "dcs": 2, "features": _programme_genes(("ec:active", "ec:rest"))},
 ]
 IMAGING_STATES = {
     "PT": {"labels": ["PT"]},

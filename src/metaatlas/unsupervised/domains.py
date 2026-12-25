@@ -18,8 +18,10 @@ as inside the tissue with six)
 
 This is the mean-field approximation of a hidden Potts model (Zhang et al. 2001's HMRF-EM;
 BayesSpace, Zhao et al. 2021, fits the same prior by MCMC). Each E-step updates q a few times
-from the previous q, and each M-step re-estimates π, μ and σ² from q. Neighbours are spots of the
-same section within `radius_um` (on the Visium lattice, the six nearest). Spots of different
+from the previous q, and each M-step re-estimates π, μ and σ² from q. The result depends on where the fit
+starts, so with smoothing it starts twice: from k-means on the spots, and from k-means on the
+spots averaged with their neighbours. The fit with the higher objective (the mean-field free
+energy) is kept. Neighbours are spots of the same section within `radius_um` (on the Visium lattice, the six nearest). Spots of different
 sections are never neighbours.
 
 **What is reported, per spot:** the probability of each domain, the most likely domain, and its
@@ -59,6 +61,12 @@ def _softmax(A):
     return E / E.sum(1, keepdims=True)
 
 
+def _free_energy(q, logp, beta, W) -> float:
+    """The objective the mean-field updates raise: expected log density, entropy and the prior."""
+    out = float((q * (logp - np.log(np.clip(q, 1e-300, None)))).sum())
+    return out + 0.5 * beta * float((q * (W @ q)).sum()) if beta > 0 else out
+
+
 def _init(Y, K, seed):
     from ..integrate.niches import kmeans
     centres, lab, _ = kmeans(Y, K, seed=seed)
@@ -73,23 +81,33 @@ def fit(Y, W, K, smoothing=1.0, seed=0, iterations=200, inner=3, tol=1e-6, depth
     median), or None. With depth, a spot's variance in domain k is σ²_k + t / depth (t, per
     dimension, the technical noise at the median depth), so a shallow spot's transcriptome counts
     for less and its neighbours for more. Returns q (spots × K), pi, mu, var, t, the
-    log-likelihood (of the mixture, without the prior), iterations and whether it converged.
+    log-likelihood (of the mixture, without the prior), the objective, iterations, whether it
+    converged, and the start used (`spots` or `neighbours`, see the module's text).
     `init`: starting labels (spots), instead of k-means (V&V's oracle starts from the truth)."""
     Y = np.asarray(Y, float)
-    n, d = Y.shape
+    n = len(Y)
     if K < 2 or K > n:
         raise ValueError(f"domains: n must be between 2 and the number of spots ({n})")
     W = sp.csr_matrix(W) if W is not None else sp.csr_matrix((n, n))
     deg = np.asarray(W.sum(1)).ravel()
     W = sp.diags(np.divide(1.0, deg, out=np.zeros_like(deg), where=deg > 0)) @ W      # row means
-    beta = float(smoothing)
-    floor = VAR_FLOOR * np.maximum(Y.var(0), 1e-12)
-    inv = None if depth is None else 1.0 / np.clip(np.asarray(depth, float), 1e-3, None)
-    if init is None:
-        q = _init(Y, K, seed)
-    else:
+    if init is not None:
         q = np.zeros((n, K))
         q[np.arange(n), np.asarray(init, int)] = 1.0
+        starts = {"given": q}
+    else:
+        starts = {"spots": _init(Y, K, seed)}
+        if smoothing > 0 and W.nnz:
+            starts["neighbours"] = _init(np.where(deg[:, None] > 0, 0.5 * Y + 0.5 * (W @ Y), Y), K, seed)
+    fits = [{**_fit(Y, W, K, float(smoothing), q, iterations, inner, tol, depth), "start": s} for s, q in starts.items()]
+    return max(fits, key=lambda f: f["objective"])                     # the first of equals
+
+
+def _fit(Y, W, K, beta, q, iterations, inner, tol, depth) -> dict:
+    """One fit, from the starting probabilities q. W: row means."""
+    n, d = Y.shape
+    floor = VAR_FLOOR * np.maximum(Y.var(0), 1e-12)
+    inv = None if depth is None else 1.0 / np.clip(np.asarray(depth, float), 1e-3, None)
     t = np.zeros(d)
     var = None
     converged, steps, ll = False, 0, float("nan")
@@ -121,9 +139,10 @@ def fit(Y, W, K, smoothing=1.0, seed=0, iterations=200, inner=3, tol=1e-6, depth
         if change < tol:
             converged = True
             break
+    objective = _free_energy(q, logp, beta, W)
     order = np.argsort(-q.sum(0), kind="stable")             # 0 = the largest domain
     q, mu, var, pi = q[:, order], mu[order], var[order], pi[order]
-    return {"q": q, "pi": pi, "mu": mu, "var": var, "t": t, "log_likelihood": ll, "iterations": steps,
+    return {"q": q, "pi": pi, "mu": mu, "var": var, "t": t, "log_likelihood": ll, "objective": objective, "iterations": steps,
             "converged": converged}
 
 

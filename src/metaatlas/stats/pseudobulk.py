@@ -445,6 +445,9 @@ def fit(pb: pd.DataFrame, design: Design, a: str, b: str, method="voom", genes=N
         idx = [units.index(u) for u in keep]
         X = design.X.to_numpy(float)[idx]
         grp = np.array([group_of[u] for u in keep])
+        few = [f"{int((grp == g).sum())} in {g}" for g in (a, b) if (grp == g).sum() < 3]
+        if few:
+            notes.append(f"few units ({', '.join(few)}): the difference between units cannot be judged")
         wide = part.pivot_table(index="gene", columns="unit", values="counts", aggfunc="first", dropna=False)
         wide = wide.reindex(columns=keep)
         lib = np.array([lib_all.get((u, ct), np.nan) for u in keep], float)

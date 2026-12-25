@@ -65,7 +65,20 @@ class ExpressionStore:
         return cls(Path(catalog.store_dir) / "expression")
 
     def folder(self, dataset):
-        return self.root / dataset
+        """The dataset's counts. A table made by a cell-typing pipeline has the ingested table's
+        cells, so it has no counts of its own: the ingested ones are read."""
+        own = self.root / dataset
+        typed = self.root.parent / "objects" / dataset / "meta.json"
+        if own.exists() or self.root.parent.parent.name != "pipelines" or not typed.exists():
+            return own
+        made_from = json.loads(typed.read_text(encoding="utf-8")).get("typed_from")
+        if not made_from:
+            return own
+        store = self.root.parent.parent.parent
+        now = json.loads((store / "objects" / dataset / "meta.json").read_text(encoding="utf-8"))["ingest_key"]
+        if now != made_from:
+            raise ValueError(f"{dataset} was ingested again after {self.root.parent.name} typed it: run the pipeline again")
+        return store / "expression" / dataset
 
     def datasets(self):
         return sorted(p.name for p in self.root.iterdir() if (p / "meta.json").exists()) if self.root.exists() else []
@@ -109,15 +122,15 @@ class ExpressionStore:
                 "total": float(col_sums.sum()), "meta": meta or {}, "embeddings": sorted(names)}
         info["sha256"] = _digest(tmp)
         (tmp / "meta.json").write_text(json.dumps(info, indent=1, default=str) + "\n", encoding="utf-8")
-        target = self.folder(dataset)
+        target = self.root / dataset
         if target.exists():
             shutil.rmtree(target)
         tmp.rename(target)
         return info
 
     def remove(self, dataset):
-        if self.folder(dataset).exists():
-            shutil.rmtree(self.folder(dataset))
+        if (self.root / dataset).exists():
+            shutil.rmtree(self.root / dataset)
 
     # ---- reading ---------------------------------------------------------------------------
 

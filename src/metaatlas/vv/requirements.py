@@ -47,6 +47,7 @@ LIMITS = {
     "viz11_marker_z": 1.5,       # … its marker gene's mean Moran z over such sections (null 0)
     "viz11_marker": 0.40,        # … and the share of them significant at 5 % (null 0.05); small sections limit power
     "nbh07_band": (0.0, 0.075),  # type I error of niche pseudobulk tests (QL tests with few donors are conservative)
+    "nbh07_donors": 3,           # donors per group with spots inside a niche, for the 'no false effect' tests
     "viz10_bias": 0.03,          # |snRNA-seq mean error − the error expected from the nuclear shares|, per type
     "viz10_min_bias": 0.05,      # PT's planted over-estimate under the snRNA-seq reference, at least
     "viz10_sc": 0.02,            # scRNA-seq mean error per type: within 3 SE, or this
@@ -67,6 +68,7 @@ LIMITS = {
     "uns05_rho": 0.90,           # Spearman of pseudotime with the planted position (RNA)
     "uns05_rho_sparse": 0.80,    # … Xenium
     "uns05_rho_imaging": 0.80,   # … imaging
+    "uns05_given": 0.99,         # PT nuclei with a pseudotime (the rest: outlying clusters on no declared lineage)
     "uns05_branch": 0.90,        # branch assignment past the branch point
     "uns05_margin": 0.10,        # … for nuclei at least this far past it
     "uns08_ari": 0.75,           # most likely domain against the planted regions (S5 Visium; boundary spots are mixtures)
@@ -675,8 +677,9 @@ REQUIREMENTS += [
       "integrate.rna_protein (spec `rna_protein`)",
       "Test: tier S4 shares the imaging truth's donor effect for the marker genes (LRP2, PECAM1, NPHS1, CD68, "
       "CD3E); one integration with rna_protein: xenium vs imaging; a permutation of donors as negative control.",
-      ("for each marker in its own cell type (≥ 8 donors), RNA and protein are associated across donors, with a "
-       "log–log slope consistent with 1",
+      ("for each marker in its own cell type (≥ 8 donors), RNA and protein are associated across donors, with "
+       "an adjusted log–log slope (within cohorts, the gene left out of its own library, corrected for the protein "
+       "means' sampling noise) consistent with 1",
        "with the donors shuffled, the association disappears",
        "donors measured in only one modality are counted, not used"),
       "validation", "B", "E1", ("G5",), "xen11_rna_protein", needs=("anndata",)),
@@ -948,11 +951,15 @@ REQUIREMENTS += [
       "experiments.spec (Expression and Feature by: niche, NicheSource); experiments.aggregate (niche_run, "
       "niche_labels); stats.analyse (pseudobulk)",
       "Test: the catalogue of VV-NBH-13 and its integration run with the perfect table; S3b plants HAVCR1 ×3 in PT "
-      "cells of the injury niche in AKI donors. The quick atlas has one AKI donor with Visium, so the planted test is "
+      "cells of the injury niche in AKI donors. A spot at a niche's border "
+      "holds cells of both niches, so injured cells truly raise the gene in the spots of a neighbouring niche: 'no "
+      "false effect' is tested on the spots inside a niche (`interior`), over all its tests together (Holm, 5 %). "
+      "The quick atlas has one AKI donor with Visium, so the planted test is "
       "the single pre-specified one, at 5 %.",
       ("the niche pseudobulk is each donor's spot counts summed under the run's niches",
        "the planted gene is up in its niche in its cohort",
-       "no false niche effect: the planted gene is not significant in the other niches, nor in another cohort",
+       "no false niche effect: inside the other niches, and in the other cohort, the planted gene is not "
+       "significant (Holm-adjusted; niches with at least 3 donors in each group)",
        "type I error under the null within its band",
        "niche protein profiles equal an independent calculation",
        "the experiment records the integration run whose niches it used"),
@@ -1114,7 +1121,8 @@ REQUIREMENTS += [
       "Slingshot from vtea-core, or diffusion pseudotime)",
       "Test: S5's branching PT lineage (healthy → injured → repaired or failed; Slingshot) and linear endothelial "
       "lineage (resting → activated; diffusion pseudotime), between states written as marker rules.",
-      ("PT: Spearman ≥ 0.9 with the planted position", "each declared end has its own lineage",
+      ("PT: at least 99 % of nuclei are given a pseudotime", "PT: Spearman ≥ 0.9 with the planted position",
+       "each declared end has its own lineage",
        "branch assignment ≥ 90 % correct past the branch point", "endothelium: Spearman ≥ 0.9",
        "Xenium and imaging: Spearman ≥ 0.8 (both lineages), branch assignment ≥ 90 %"),
       "validation", "A", "E4", ("G5",), "uns05_trajectories", needs=("harmonypy", "leidenalg", "vtea_core")),
@@ -1203,7 +1211,8 @@ REQUIREMENTS += [
       "Test: S5's snRNA-seq analysed with the PT and endothelial states as marker rules, as a curator's labels "
       "(an annotation source holding the rule states' cells), as hierarchy nodes mapped from those labels, and as "
       "clusters of a finer clustering mostly in each state.",
-      ("each of the four ways: PT Spearman ≥ 0.90, branches ≥ 90 % right, endothelium Spearman ≥ 0.90",
+      ("each of the four ways: PT Spearman ≥ 0.90 with ≥ 99 % of the PT cells given a pseudotime, branches ≥ 90 % "
+       "right, endothelium Spearman ≥ 0.90",
        "rules, labels and nodes (the same cells): identical states and trajectories",
        "the node run names its hierarchy version"),
       "validation", "A", "E4", ("G4", "G5"), "uns12_states", needs=("leidenalg",)),

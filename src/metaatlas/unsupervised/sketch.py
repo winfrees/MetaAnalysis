@@ -140,7 +140,8 @@ def project_trajectory(table_s: pd.DataFrame, nn: np.ndarray, cells: pd.DataFram
                           "donor": cells["donor"].to_numpy()[proj], **out})
     wcols = [c for c in num if c.startswith("weight_")]
     if wcols:
-        extra["lineage"] = np.array([int(c.split("_")[1]) for c in wcols])[extra[wcols].to_numpy().argmax(1)]
+        w = extra[wcols].to_numpy()
+        extra["lineage"] = np.where(w.max(1, initial=0) > 0, np.array([int(c.split("_")[1]) for c in wcols])[w.argmax(1)], 0)
     elif "lineage" in table_s.columns:
         extra["lineage"] = 1
     if "cluster" in table_s.columns:

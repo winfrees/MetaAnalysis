@@ -98,11 +98,18 @@ reason.
     4. the start cluster is the one with the largest **share** of start-state cells, and each
        end likewise;
     5. **Slingshot** (vtea-core) fits a lineage per end, or **diffusion pseudotime** is taken
-       from the start state's most extreme cell (`method: dpt`).
+       from start-state cells (`method: dpt`). Of the furthest start-state cells and a random
+       sample, those are the quarter whose pseudotimes best put the start state's cells first,
+       and their pseudotimes are averaged. From one cell alone, the result depends on which
+       cell is drawn.
 
-    Slingshot gives a lineage to every leaf of its tree. The reported `pseudotime` averages only
-    over lineages that end in a declared end state, so a side branch nobody asked for does not
-    set the clock of the cells near it. Per-lineage pseudotime and weights are kept as well.
+    Slingshot gives a lineage to every leaf of its tree, also to a leaf made by a few outlying
+    cells. Clusters that lie on no lineage to a declared end state (side branches) are therefore
+    left out, and the rest is fitted again. Without this, a side branch takes ordinary cells of
+    the trunk with it. The left-out cells have no `pseudotime` and lineage 0. The trajectory's
+    `.json` gives their clusters (`side_branches`) and the number of cells
+    (`cells_without_pseudotime`): look at them, because a side branch can also be a real state
+    you did not declare. Per-lineage pseudotime and weights are kept as well.
 
     Use Slingshot for branching lineages. For one unbranched lineage, diffusion pseudotime is
     the more stable choice.
@@ -199,6 +206,12 @@ Three choices make it work on spots. Each was needed on S5:
   own.
 - **Diagonal, not full, covariances.** A full covariance per domain lets the chance-pure spots
   claim a domain (on S5, ARI fell from 0.78 to 0.27, even when starting from the truth).
+
+**Two starts.** A mixture's fit depends on its start, and one start can end with a region split in
+two and another region lost (it did on the full S5 atlas, ARI 0.66). With smoothing, the fit
+therefore runs twice: from k-means on the spots, and from k-means on the spots averaged with
+their neighbours. The one with the higher objective is kept, and `domains.json` records its
+`start` and `objective`. No planted or known regions are used in the choice.
 
 **Outputs:**
 - **`domains.parquet`:** per spot, the dataset, row, donor, position, the most likely domain
@@ -500,10 +513,16 @@ cohort × pseudotime interaction), with the donor as the unit:
    ≥ 0.5, trunk included, pseudotime along it).
 2. **Bins:** the cells are binned by pseudotime (`bins`, default 5). Per unit and bin, a
    pseudobulk of `genes` (default: every measured gene) and of the whole library.
-3. **Slope per unit:** log2 CPM, minus the mean over units of the same bin. Taking out the
-   shared curve means units placed differently along pseudotime do not differ for a gene whose
-   curve is not a line. The slope over the bins' centres is weighted by cells. Bins with fewer
-   than `min_cells` cells are left out, and a unit needs `min_bins` bins.
+3. **Slope per unit:** how the unit's log2 CPM departs from a curve all units share, as a slope
+   over the bins' centres. The curve is a smooth function of pseudotime (4 degrees of freedom),
+   fitted together with a level per unit, weighted by cells. Bins with fewer than `min_cells`
+   cells are left out, and a unit needs `min_bins` bins. So units placed differently along pseudotime do not
+   differ for a gene whose curve is not a line. In simulations with a gene that rises and falls 6-fold
+   and groups placed differently, 3 % of tests without a real difference were significant at 5 %;
+   taking off each bin's mean instead gave nearly all. With a very sharp curve (20-fold within a
+   fifth of the axis) it was 8 % with 5 bins and none with 10: use more bins for such genes. A
+   strong real difference in one group bends the shared curve, so check the direction of a weak
+   difference in the other groups on the plot.
 4. **Test:** the slopes are compared between groups with an OLS fit, gene by gene, then
    corrected for multiple testing.
 
@@ -584,12 +603,14 @@ is noisy.
 | VV-UNS-02 | Harmony brings the site mixing to the control's level and keeps the types apart. An integration that merges PT and endothelium is flagged |
 | VV-UNS-03 | Clusters recover the planted populations, myofibroblasts included: snRNA-seq ARI 1.00. Xenium ARI: 5K 1.00, v1 0.98, both panels on shared genes 0.98. 3D cytometry ARI: Leiden 1.00, k-means on the identity markers 1.00. SOX9 is left out and listed |
 | VV-UNS-04 | The artefact is one cluster, flagged as one donor's. The chosen resolution is stable across seeds and with donors left out |
-| VV-UNS-05 | snRNA-seq: PT pseudotime ρ 0.98 with the planted position, branches 99.6 % right past the branch point, endothelial ρ 0.92. Xenium: PT ρ 0.91, branches 94 %, endothelial ρ 0.83. 3D cytometry: PT ρ 0.96, branches 99 %, endothelial ρ 0.91. The limit is 0.8 for Xenium and imaging |
-| VV-UNS-08 | Domains on S5's Visium sections: ARI 0.78 against the planted regions (91 % of spots right), each region its own domain, the same as the fit started from the truth. Smoothing raises ARI from 0.53 to 0.78 (noisy spots: 0.59 to 0.71); smoothing 0 is the plain mixture. Expected calibration error 0.055; 98 % of confident spots inside regions are right. Per-donor shares follow the planted ones (r 0.93–0.94). The experiment's counts are the probabilities' sums, and the injured domain's AKI excess is found (propeller q 5 × 10⁻⁵). The cortex → injury gradient follows the spots' planted PT pseudotime (r 0.85; noisy spots 0.84). Against a reference with PT's trajectory states, each spot's mean pseudotime follows the planted one (r 0.89), and the failed lineage's share over neighbourhoods follows it too (r 0.90) |
+| VV-UNS-05 | Full atlas. snRNA-seq: PT pseudotime ρ 0.98 with the planted position, 99.8 % of nuclei given one, branches 99.8 % right past the branch point, endothelial ρ 0.93. Xenium: PT ρ 0.91, branches 93 %, endothelial ρ 0.82. 3D cytometry: PT ρ 0.96, branches 99 %, endothelial ρ 0.90. The limit is 0.8 for Xenium and imaging. **The Xenium endothelium is close to its limit:** over six random draws of start cells ρ is 0.79 to 0.82, and a linear fit to the planted positions themselves reaches only 0.84 on these sparse counts. It uses `neighbours: 100`, chosen on this atlas, and the quarter of start cells averaged was chosen on it too |
+| VV-UNS-08 | Domains on S5's Visium sections (full atlas, 23,550 spots): ARI 0.81 against the planted regions (92 % of spots right), each region its own domain, the same as the fit started from the truth. Smoothing raises ARI from 0.41 to 0.81 (noisy spots: 0.41 to 0.79); smoothing 0 is the plain mixture. Expected calibration error 0.048; 99 % of confident spots inside regions are right. Per-donor shares follow the planted ones (r 0.95–0.98). The experiment's counts are the probabilities' sums, and the injured domain's AKI excess is found (propeller q 3 × 10⁻¹²). The cortex → injury gradient follows the spots' planted PT pseudotime (r 0.88; noisy spots 0.87). Against a reference with PT's trajectory states, each spot's mean pseudotime follows the planted one (r 0.90), and the failed lineage's share over neighbourhoods follows it too (r 0.94) |
 | VV-UNS-07 | Post-Xenium IF (7 sections) and 3D cytometry, each against the Xenium and snRNA-seq runs: every protein cluster matched to an RNA cluster of its planted type (100 % of the protein cells in all four pairings). On the post-IF sections the same cells alone recover them (100 %, with 5 % of the objects linked to a neighbouring cell); shared markers alone (17 targets) and labels alone do too. With the links shuffled, the best same-cell score is 0.15; the weakest real cluster's best is 0.89 |
 | VV-UNS-15 | snRNA-seq and Xenium (v1 and 5K) in one embedding on 121 shared genes: 99.9 % of the labelled Xenium cells are right (v1 99.8 %, 5K 99.9 %), with 100.0 % labelled. Calibration error 0.0015; the reference's leave-one-donor-out accuracy 99.7 %. With podocytes left out of the reference, 99.1 % of the Xenium podocytes are flagged novel and no other cell is |
 | VV-UNS-11 | The Analyses views come through declared endpoints with contract cases and valid plot specifications. They show the run unchanged: positions, clusters, LRP2 against an independent log1p CP10k, and progression and cohort lines exactly |
-| VV-UNS-06 | Per-donor progression follows the planted donor positions, and the planted AKI and CKD shifts are detected. The donor-level test holds its level under permuted cohorts; a test pooling cells does not. Along pseudotime, the planted SPP1 × AKI interaction is found (q ≈ 0.002), 7.6 % of the other gene tests reach p < 0.05, and the slope test holds its level under permutation (4.8 %) |
+| VV-UNS-12 | Full atlas. States from marker rules, a source's labels, hierarchy nodes and clusters all recover both lineages: PT ρ 0.98, branches 99.8 % right, 99.8 % of PT cells given a pseudotime, endothelial ρ 0.93. Rules, labels and nodes that hold the same cells give identical states and trajectories |
+| VV-UNS-09 | **Two criteria are missed on the full atlas, both by Visium.** Donor mean pseudotime against the planted donor positions: snRNA-seq r 0.99, Xenium 0.99, 3D cytometry 0.99, Visium 0.77 (limit 0.80). Failed-repair share: 0.94, 0.71, 0.87, Visium 0.48 (limit 0.60). A Visium section holds only a sample of its donor: the PT cells planted in the spots follow the donor's position with r 0.91 and the failed share with r 0.69, before any deconvolution. The spots' state fractions follow what is in the section with r 0.88 and 0.53. The other criteria pass: no pair of technologies disagrees, shuffled donors are found, and injured-region PT is further along in all 50 donors |
+| VV-UNS-06 | Per-donor progression follows the planted donor positions, and the planted AKI and CKD shifts are detected. The donor-level test holds its level under permuted cohorts; a test pooling cells does not. Along pseudotime, the planted SPP1 × AKI interaction is found (q 6 × 10⁻¹⁹), on the full atlas 5.1 % of the other gene tests reach p < 0.05, and the slope test holds its level under permutation (5.0 %) |
 
 **Still to come:**
 - R fixtures (Harmony, Slingshot);

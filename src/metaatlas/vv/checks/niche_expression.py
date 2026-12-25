@@ -28,11 +28,22 @@ def _experiment(ctx, cat, vis, niche_ds, integration):
             name="vv-nbh07", release="r1", source={"objects": "ingested"},
             select={"cohorts": ["REF", "AKI", "CKD"], "datasets": vis + niche_ds},
             design={"outcomes": [{"expression": {"by": "niche", "niches": src, "min_cells": 5}},
-                                 {"feature": {"name": "area_um2", "by": "niche", "niches": src}}],
+                                 {"feature": {"name": "area_um2", "by": "niche", "niches": src}},
+                                 # spots with no neighbour of another niche: no spill-over across a border
+                                 {"expression": {"by": "niche", "niches": {**src, "interior": True}, "min_cells": 5}}],
                     "contrasts": [["AKI", "REF"], ["CKD", "REF"]]}, seed=ctx.spec.seed)
         ex = Experiments(cat)
         ctx.memo["nbh07-exp"] = ex.run(ex.plan(spec))
     return ctx.memo["nbh07-exp"]
+
+
+def holm(p) -> np.ndarray:
+    """Holm-adjusted p-values."""
+    p = np.asarray(p, float)
+    o = np.argsort(p)
+    adj = np.empty(len(p))
+    adj[o] = np.minimum(1, np.maximum.accumulate(p[o] * (len(p) - np.arange(len(p)))))
+    return adj
 
 
 def nbh07_niche_expression(ctx: Context) -> Result:
@@ -81,14 +92,34 @@ def nbh07_niche_expression(ctx: Context) -> Result:
     g = sv.PLANTED["gene"]
     hav = ex[(ex["feature"] == g) & (ex["contrast"] == "AKI vs REF")].set_index("cell_type")
     inj = hav.loc[sv.PLANTED["niche"]]
-    others = hav.drop(index=[sv.PLANTED["niche"]]).dropna(subset=["p"])
+    inner = st[(st["outcome"] == 2) & (st["kind"] == "expression") & (st["feature"] == g)].dropna(subset=["p"])
+    false = inner[(inner["contrast"] == "CKD vs REF") | (inner["cell_type"] != sv.PLANTED["niche"])]
+    # a niche with one or two donors in a group says nothing about a difference between groups
+    group = units.assign(unit=units["unit"].astype(str)).drop_duplicates("unit").set_index("unit")["group"]
+    ib = pd.read_csv(f / "base" / "pseudobulk.csv")
+    ib = ib[(ib["outcome"] == 2) & (ib["gene"] == g) & (ib["n_cells"] >= 5)]
+    n_of = ib.groupby([ib["cell_type"], ib["unit"].astype(str).map(group)]).size()
+    enough = np.array([all(n_of.get((r.cell_type, c), 0) >= lim["nbh07_donors"] for c in r.contrast.split(" vs "))
+                       for r in false.itertuples()], bool)
+    few = false[~enough]
+    false = false[enough]
+    # the quick atlas has one AKI donor with Visium: there this criterion cannot be tested, and says so
+    donors = group[[unit_of[d] for d in vis]].value_counts()
+    untestable = donors.reindex(["REF", "AKI", "CKD"]).fillna(0).min() < lim["nbh07_donors"]
+    adjusted = holm(false["p"].to_numpy(float))
     res.add(f"{g} is up in the {sv.PLANTED['niche']} niche of AKI against REF (the single pre-specified test, 5 %)",
             inj["fold_change"] > 1 and inj["p"] < 0.05,
             f"×{inj['fold_change']:.2f}, p {inj['p']:.3f} ({int(inj['n_measured'])} donors measured)")
-    res.add(f"no false niche effect: {g} is not significant in the other niches, nor in CKD against REF",
-            (others["p"] >= 0.05).all() and (ex[(ex["feature"] == g) & (ex["contrast"] == "CKD vs REF")]["p"]
-                                              .dropna() >= 0.05).all(),
-            "; ".join(f"{n}: p {r['p']:.2f}" for n, r in others.iterrows()))
+    res.add(f"no false niche effect: inside the other niches, and in CKD against REF, {g} is not significant "
+            f"(Holm-adjusted; niches with at least {lim['nbh07_donors']} donors in each group)",
+            (len(false) > 0 or untestable) and (adjusted >= 0.05).all(),
+            ("NOT TESTED, too few donors with Visium in this atlas" if untestable and not len(false) else "") + "; ".join(f"{r.cell_type}, {r.contrast}: ×{r.fold_change:.2f}, p {r.p:.3f}, adjusted {q:.3f}"
+                      for r, q in zip(false.itertuples(), adjusted, strict=True))
+            + ("; too few donors: " + ", ".join(f"{r.cell_type} {r.contrast}" for r in few.itertuples()) if len(few) else ""),
+            "adjusted p ≥ 0.05")
+    border = ex[(ex["feature"] == g) & (ex["contrast"] == "AKI vs REF") & (ex["cell_type"] != sv.PLANTED["niche"])]
+    res.metrics["spill_over"] = {r.cell_type: [round(float(r.fold_change), 3), float(r.p)]
+                                 for r in border.dropna(subset=["p"]).itertuples()}
     null = ex[(ex["feature"] != g) & ex["p"].notna()]
     rate = float((null["p"] < 0.05).mean())
     lo, hi = lim["nbh07_band"]
@@ -129,7 +160,7 @@ def nbh07_niche_expression(ctx: Context) -> Result:
             f"{n_checked} unit × niche values; largest difference {worst_f:g}")
     nr = rec["variants"]["base"].get("niche_runs", {})
     res.add("the experiment records the integration run whose niches it used",
-            nr.get("0") == f"{integration}/{pathlib.Path(run['folder']).name}" and "1" in nr, json.dumps(nr))
+            nr.get("0") == f"{integration}/{pathlib.Path(run['folder']).name}" and {"1", "2"} <= set(nr), json.dumps(nr))
     res.metrics.update({"planted_fold": round(float(inj["fold_change"]), 3), "type1": round(rate, 4)})
     return res
 

@@ -370,12 +370,28 @@ def trajectory(P, labels, start, ends=None, **kw):
     return slingshot(np.asarray(P, float), np.asarray(labels, dtype=object), start, ends=list(ends or []) or None, **kw)
 
 
+def declared_trajectory(P, labels, start, ends):
+    """`trajectory` without side branches: (the fit, the cells in it).
+
+    Slingshot gives every leaf of its tree a lineage, also one nobody declared: a few outlying
+    cells can take a diffusion component, a cluster and so a lineage of their own. That lineage
+    would also take ordinary cells from the trunk, which then have no place on the declared
+    ones. So clusters on no lineage to a declared end are left out and the rest is fitted again."""
+    P, labels = np.asarray(P, float), np.asarray(labels)
+    inside = np.ones(len(P), bool)
+    while True:
+        traj = trajectory(P[inside], labels[inside], start, ends)
+        declared = {c for lin in traj.lineages if lin[-1] in ends for c in lin}
+        extra = [c for c in np.unique(labels[inside]) if c not in declared]
+        if not declared or not extra:
+            return traj, inside
+        inside &= ~np.isin(labels, extra)
+
+
 def declared_pseudotime(pt, weights, keep) -> np.ndarray:
     """One pseudotime per cell over the lineages in `keep` only (those ending in a declared end
     state): the weighted mean as Slingshot's average, or, for a cell with no weight on any of
-    them (it sits on an undeclared side branch), the plain mean of its projections onto them.
-    Slingshot gives every leaf of the tree a lineage; a side branch nobody asked for would
-    otherwise pull the cells near it onto its own clock."""
+    them, the plain mean of its pseudotimes on them. A cell with neither has none (NaN)."""
     pt = np.asarray(pt, float)[:, keep]
     w = np.where(np.isfinite(pt), np.asarray(weights, float)[:, keep], 0.0)
     t = np.where(np.isfinite(pt), pt, 0.0)
@@ -424,4 +440,29 @@ def dpt(dc, lam, root) -> np.ndarray:
     lam = np.clip(np.asarray(lam, float), 0, 1 - 1e-9)
     Y = np.asarray(dc, float) * (lam / (1 - lam))
     t = np.sqrt(((Y - Y[root]) ** 2).sum(1))
+    return t / t.max() if t.max() > 0 else t
+
+
+def start_cells(dc, lam, dims, start, seed=0) -> np.ndarray:
+    """The cells of the start state (`start`: a mask) to count diffusion pseudotime from: of the 20 that
+    lie furthest from the middle and 60 taken at random, the quarter whose pseudotimes best put the
+    start state's cells first (the largest AUC against the other cells), best first. The furthest cell
+    alone is not safe: a marker rule also picks a few cells at the far end, and from one of those the
+    order is reversed. One cell alone is not steady: its own noise is in every other cell's distance."""
+    from scipy.stats import rankdata
+    start = np.asarray(start, bool)
+    cand, Y = np.flatnonzero(start), np.asarray(dc, float)[:, :dims]
+    far = cand[np.argsort(-((Y[cand] - np.median(Y, 0)) ** 2).sum(1), kind="stable")]
+    if start.all():
+        return far[:1]
+    some = np.random.default_rng(seed).choice(cand, min(60, len(cand)), replace=False)
+    pool = list(dict.fromkeys([*far[:20].tolist(), *some.tolist()]))
+    mean_rank = [rankdata(dpt(dc, lam, i))[start].mean() for i in pool]          # the AUC, up to a constant
+    return np.array(pool)[np.argsort(mean_rank, kind="stable")[: max(1, len(pool) // 4)]]
+
+
+def mean_dpt(dc, lam, roots) -> np.ndarray:
+    """Diffusion pseudotime averaged over the start cells `roots`, scaled to 0–1."""
+    t = np.mean([dpt(dc, lam, r) for r in roots], axis=0)
+    t = t - t.min()
     return t / t.max() if t.max() > 0 else t

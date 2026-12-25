@@ -115,7 +115,14 @@ per unit × niche (**niche protein profiles**). Both are fitted as usual. The ni
 from an integration run's `niche_windows.csv`:
 - `niches: {integration, run, modality}`;
 - `run`: by default, the integration's latest run with niches;
-- `modality`: by default, each dataset's own, not `:corrected`.
+- `modality`: by default, each dataset's own, not `:corrected`;
+- `interior: true`: use only windows whose neighbours all have the same niche (default `false`).
+
+**Spots at a border.** A Visium spot is 55 µm wide, so one at a niche's edge also holds cells of
+the niche next to it. A gene that is up in one niche is then truly, but weakly, up in the spots of
+its neighbours. In the synthetic atlas, a gene planted at ×3 in the injury niche reads ×1.2 in the
+healthy cortex around it. Before you conclude that a gene changes in a neighbouring niche, repeat
+the outcome with `interior: true`. It costs spots, most of all in small niches.
 
 How objects get their niche:
 - **Visium spots:** a spot takes its own niche (by barcode).

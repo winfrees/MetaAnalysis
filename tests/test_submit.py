@@ -1,6 +1,5 @@
 """E4.0: analyses run here, in a local process or as a SLURM job (GPU when the spec asks)."""
 import json
-import stat
 import sys
 from types import SimpleNamespace
 
@@ -36,22 +35,20 @@ def test_slurm_script_asks_for_a_gpu_and_runs_the_same_command(tmp_path):
 
 def test_submit_to_a_fake_sbatch_records_the_job(tmp_path):
     fake = tmp_path / "sbatch"
-    fake.write_text(f"#!{sys.executable}\nimport sys\nopen(sys.argv[1] + '.seen', 'w').write('x')\n"
+    fake.write_text("import sys\nopen(sys.argv[1] + '.seen', 'w').write('x')\n"
                     "print('Submitted batch job 4242')\n")
-    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
     cat = _cat(tmp_path)
     spec = AnalysisSpec.model_validate({**BASE, "compute": {"executor": "slurm", "device": "gpu"}})
-    rec = submit(cat, spec, slurm_config=SlurmConfig(sbatch=str(fake)))
+    rec = submit(cat, spec, slurm_config=SlurmConfig(sbatch=[sys.executable, str(fake)]))
     assert rec["slurm_job"] == "4242" and rec["gpus"] == 1 and rec["ref"] == "kidney@1"
     assert "--gres=gpu:1" in open(rec["script"]).read()
     assert (tmp_path / "analyses" / "kidney" / "jobs" / f"{rec['id']}.sbatch.seen").exists()
     assert [j["id"] for j in jobs(cat, "kidney")] == [rec["id"]]
     assert json.loads((tmp_path / "analyses" / "kidney" / "v1.json").read_text())["name"] == "kidney"
     bad = tmp_path / "bad"
-    bad.write_text("#!/bin/sh\necho no partition >&2\nexit 1\n")
-    bad.chmod(bad.stat().st_mode | stat.S_IEXEC)
+    bad.write_text("import sys\nsys.exit('no partition')\n")
     with pytest.raises(RuntimeError, match="no partition"):
-        submit(cat, spec, slurm_config=SlurmConfig(sbatch=str(bad)))
+        submit(cat, spec, slurm_config=SlurmConfig(sbatch=[sys.executable, str(bad)]))
 
 
 def test_scvi_plug_in_trains_on_counts_with_one_batch_covariate(monkeypatch):

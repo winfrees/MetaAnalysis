@@ -28,3 +28,26 @@ def test_niche_labels_spots_and_cells():
     assert list(lab[:2]) == ["a", "b"] and lab[2] is None           # beyond 1.5 × the spacing: no niche
     assert all(x is None for x in niche_labels(cells, win, "other"))
     assert isinstance(lab, np.ndarray)
+
+
+def test_interior_leaves_out_windows_next_to_another_niche():
+    x, y = np.meshgrid(np.arange(6) * 100.0, np.arange(3) * 100.0)
+    x, y = x.ravel(), y.ravel()
+    win = pd.DataFrame({"dataset": "v", "modality": "visium", "barcode": [f"b{i}" for i in range(len(x))],
+                        "niche": np.where(x < 250, "a", "b"), "x": x, "y": y})
+    spots = pd.DataFrame({"spots: barcode": win["barcode"], "centroid_x_um": x, "centroid_y_um": y})
+    lab = niche_labels(spots, win, "v", interior=True)
+    assert [v for v in lab] == [None if 150 < v < 350 else ("a" if v < 250 else "b") for v in x]
+    # a cell takes its nearest window: beside a border, none
+    cells = pd.DataFrame({"centroid_x_um": [10.0, 210.0], "centroid_y_um": [0.0, 0.0]})
+    assert list(niche_labels(cells, win.drop(columns="barcode"), "v", interior=True)) == ["a", None]
+
+
+def test_interior_changes_the_hash_only_when_used():
+    from metaatlas.experiments.spec import ExperimentSpec
+
+    def spec(**niches):
+        return ExperimentSpec(name="x", release="r1", source={"objects": "ingested"}, select={"cohorts": ["A", "B"]},
+                              design={"outcomes": [{"expression": {"by": "niche", "niches": {"integration": "i", **niches}}}],
+                                      "contrasts": [["B", "A"]]})
+    assert spec().hash() == spec(interior=False).hash() != spec(interior=True).hash()

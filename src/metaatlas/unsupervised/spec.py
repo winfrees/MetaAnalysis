@@ -160,6 +160,7 @@ class Trajectory(BaseModel):
     hvg: int = Field(500, ge=10)
     features: list[str] = []                  # fit on these genes / markers instead of the variable ones
     pcs: int = Field(15, ge=2, le=100)
+    neighbours: int = Field(15, ge=5, le=1000)   # of the diffusion map's graph; more for sparse, noisy data
     dcs: int = Field(3, ge=1, le=20)          # diffusion components the curves are fitted in
     clusters: int = Field(8, ge=2, le=50)     # k-means clusters in that space, the nodes of the lineage tree
 
@@ -294,6 +295,9 @@ class AnalysisSpec(BaseModel):
             d["integrate"].pop("epochs", None)
         if d.get("features", {}).get("comparability") == "assume":
             d["features"].pop("comparability", None)
+        for tr in d.get("trajectories") or []:       # added later: older specs keep their hash
+            if tr.get("neighbours") == 15:
+                tr.pop("neighbours")
         return digest(d)
 
 

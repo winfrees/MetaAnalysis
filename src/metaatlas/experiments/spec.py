@@ -82,6 +82,7 @@ class NicheSource(BaseModel):
     integration: str = Field(min_length=1)
     run: str | None = None                    # default: the integration's latest run with niches
     modality: str | None = None               # e.g. "visium:corrected"; default: each dataset's own
+    interior: bool = False                    # only windows whose neighbours all have the same niche
 
 
 class Feature(BaseModel):
@@ -310,6 +311,10 @@ class ExperimentSpec(BaseModel):
         d.pop("name")
         d.pop("description")
         d.pop("executor")           # where it runs does not change results (VV-EXEC-03)
+        for o in (d.get("design") or {}).get("outcomes") or []:
+            for v in o.values():            # added later: older specs keep their hash
+                if isinstance(v, dict) and isinstance(v.get("niches"), dict) and not v["niches"].get("interior"):
+                    v["niches"].pop("interior", None)
         return digest(d)
 
 

@@ -6,7 +6,7 @@ A `PipelineSpec` is a dataset-level analysis defined once and applied to many da
     name: cortex-immune-3d
     version: 3
     description: nuclei, whole cells, measurements
-    adapter: ibif-napari                 # or vtea-core, external-command, deconvolution (E2.5)
+    adapter: ibif-napari                 # or vtea-core, external-command, deconvolution (E2.5), cell-typing
     requires:                            # the input contract (see contract.py)
       modality: [3d-cytometry]
       qc: [passed]
@@ -33,7 +33,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 FORMAT_VERSION = 1
-ADAPTERS = ("ibif-napari", "vtea-core", "external-command", "deconvolution")
+ADAPTERS = ("ibif-napari", "vtea-core", "external-command", "deconvolution", "cell-typing")
 INFORMATIONAL_PROTOCOL_KEYS = ("created", "environment", "source")
 
 
@@ -125,7 +125,9 @@ def digest(value) -> str:
 
 def load(path) -> PipelineSpec:
     """A spec from a YAML or JSON file. A vtea-core step may name a protocol file
-    (`protocol: x.vtea.json`); it is inlined, so the hash covers the protocol's content."""
+    (`protocol: x.vtea.json`), and a cell-typing step a marker table (`markers: x.csv`); they are
+    inlined, so the hash covers their content. A table of labelled cells (`labelled: x.csv`) is
+    too large for that, so its SHA-256 is added."""
     path = Path(path)
     text = path.read_text(encoding="utf-8")
     data = json.loads(text) if path.suffix.lower() == ".json" else yaml.safe_load(text)
@@ -141,4 +143,15 @@ def load(path) -> PipelineSpec:
                 protocol.pop(key, None)
             step["protocol"] = protocol
             step.setdefault("protocol_file", p.name)
+        if isinstance(step, dict) and isinstance(step.get("markers"), str):     # a marker table (cell-typing)
+            from .typing import read_markers
+            p = Path(step["markers"])
+            p = p if p.is_absolute() else path.parent / p
+            step["markers"] = read_markers(p)
+            step.setdefault("markers_file", p.name)
+        if isinstance(step, dict) and isinstance(step.get("labelled"), str):    # labelled cells (cell-typing)
+            from .typing import file_digest
+            p = path.parent / step["labelled"]
+            if p.exists():
+                step["labelled_sha256"] = file_digest(p)
     return PipelineSpec(**data)

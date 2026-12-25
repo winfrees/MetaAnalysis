@@ -112,3 +112,28 @@ def test_imaging_donor_effects_shared(s34):
     assert set(info["shared_donor_effect_genes"]) == set(eff)
     v = np.log(list(eff["LRP2"].values()))
     assert 0.03 < v.std() < 0.3 and abs(v.mean()) < 0.15
+
+
+def test_adjusted_slope_is_unbiased_where_the_plain_one_is_not():
+    """Simulated donors whose RNA rises exactly with their protein: a gene that is a tenth of its
+    library, a cohort shift in the protein alone, and noisy protein means."""
+    from metaatlas.integrate.rna_protein import adjusted_slope
+    rng = np.random.default_rng(5)
+    plain, adj, cover = [], [], []
+    for _ in range(300):
+        n = 40
+        group = np.repeat(["REF", "AKI"], n // 2)
+        level = np.exp(rng.normal(0, 0.25, n))
+        shown = level * np.where(group == "AKI", 1.3, 1.0)
+        var = (0.12 * shown) ** 2
+        protein = shown + rng.normal(0, np.sqrt(var))
+        ratio = 0.12 * level * np.exp(rng.normal(0, 0.1, n))
+        r = adjusted_slope(protein, var, ratio, group)
+        plain.append(np.polyfit(np.log(protein), np.log(ratio / (1 + ratio)), 1)[0])
+        adj.append(r["adjusted_slope"])
+        cover.append(r["adjusted_low"] <= 1 <= r["adjusted_high"])
+    assert np.mean(plain) < 0.75 and abs(np.mean(adj) - 1) < 0.05
+    assert 0.90 <= np.mean(cover) <= 0.99
+    # donors that differ by no more than the noise: no slope
+    r = adjusted_slope(1 + rng.normal(0, 0.1, 30), np.full(30, 0.01), np.exp(rng.normal(0, 0.1, 30)), ["a"] * 30)
+    assert r["reliability"] < 0.5 and "adjusted_slope" not in r

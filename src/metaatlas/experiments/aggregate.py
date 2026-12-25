@@ -66,9 +66,28 @@ def niche_run(objects_store, src) -> tuple[Path, pd.DataFrame]:
     return folder, pd.read_csv(folder / "niche_windows.csv", dtype={"barcode": str})
 
 
-def niche_labels(frame: pd.DataFrame, windows: pd.DataFrame, dataset, modality=None) -> np.ndarray:
+def _interior(w: pd.DataFrame) -> np.ndarray:
+    """Which windows have a niche, and only neighbours (within 1.5 × the spacing) with the same one."""
+    from scipy.spatial import cKDTree
+    niche = w["niche"].to_numpy(object)
+    out = np.zeros(len(w), bool)
+    slab = w["slab"].fillna(-1).to_numpy() if "slab" in w.columns else np.zeros(len(w))
+    for s in np.unique(slab):
+        i = np.flatnonzero(slab == s)
+        xy = w[["x", "y"]].to_numpy(float)[i]
+        if len(i) < 2:
+            continue
+        tree = cKDTree(xy)
+        reach = 1.5 * float(np.median(tree.query(xy, k=2)[0][:, 1]))
+        for a, near in enumerate(tree.query_ball_point(xy, reach)):
+            out[i[a]] = len(near) > 1 and all(niche[i[b]] == niche[i[a]] for b in near)
+    return out
+
+
+def niche_labels(frame: pd.DataFrame, windows: pd.DataFrame, dataset, modality=None, interior=False) -> np.ndarray:
     """Each object's niche (None where it has none): a spot's own (by barcode), else the niche
-    of the nearest window centre within 1.5 × the windows' spacing."""
+    of the nearest window centre within 1.5 × the windows' spacing. With `interior`, objects of
+    windows next to another niche have none."""
     from scipy.spatial import cKDTree
     w = windows[windows["dataset"] == dataset]
     mods = w["modality"].astype(str)
@@ -76,6 +95,8 @@ def niche_labels(frame: pd.DataFrame, windows: pd.DataFrame, dataset, modality=N
     out = np.full(len(frame), None, dtype=object)
     if w.empty:
         return out
+    if interior:
+        w = w.assign(niche=w["niche"].astype(object).where(_interior(w), None))
     if "spots: barcode" in frame.columns and "barcode" in w.columns and w["barcode"].notna().any():
         m = dict(zip(w["barcode"].astype(str), w["niche"], strict=False))
         return frame["spots: barcode"].astype(str).map(m).astype(object).where(lambda x: x.notna(), None).to_numpy()
@@ -99,7 +120,7 @@ def _feature_by_niche(objects_store, units, feat, level):
         frame = objects_store.read(ds)
         if feat.name not in frame.columns:
             continue
-        lab = niche_labels(frame, win, ds, feat.niches.modality)
+        lab = niche_labels(frame, win, ds, feat.niches.modality, feat.niches.interior)
         rows.append(pd.DataFrame({"unit": unit if level == "unit" else ds, "dataset_id": ds, "cell_type": lab,
                                   "x": pd.to_numeric(frame[feat.name], errors="coerce").to_numpy(float)}))
     cols = ["unit", "cell_type", "n_cells", "mean", "median", "sd", "n_datasets"]
@@ -227,7 +248,7 @@ def expression(objects_store, units: pd.DataFrame, ex: Expression) -> tuple[pd.D
     for ds in with_counts:
         frame = objects_store.read(ds)
         if win is not None:            # E3.7: niche pseudobulk, each spot (or cell) under its niche
-            lab = pd.Series(niche_labels(frame, win, ds, ex.niches.modality), dtype=object)
+            lab = pd.Series(niche_labels(frame, win, ds, ex.niches.modality, ex.niches.interior), dtype=object)
         elif ex.by not in frame.columns:
             raise ValueError(f"{ds}: the object table has no column {ex.by!r}")
         else:
@@ -445,25 +466,57 @@ def along_pseudotime(objects_store, units: pd.DataFrame, ap) -> tuple[pd.DataFra
     return out[cols], notes
 
 
+def _curve(x, df) -> np.ndarray:
+    """A cubic spline basis over x without its constant: `df` columns (a polynomial below 4)."""
+    from scipy.interpolate import BSpline
+    if df < 4 or x.max() <= x.min():
+        return np.column_stack([(x - x.mean()) ** k for k in range(1, max(df, 1) + 1)])
+    knots = np.quantile(x, np.linspace(0, 1, df - 1))
+    return BSpline.design_matrix(x, np.r_[[knots[0]] * 3, knots, [knots[-1]] * 3], 3).toarray()[:, 1:]
+
+
 def pseudotime_slopes(table: pd.DataFrame, min_cells=10, min_bins=3) -> pd.DataFrame:
-    """Per unit and gene: the slope, over the bins' centres and weighted by cells, of the unit's
-    log CPM (count + 0.5 over library + 1) minus the mean over units in the same bin. Taking
-    out the shared curve first makes the slope a unit's departure from it, so units placed
-    differently along pseudotime do not differ for a gene whose curve is not a line. Bins with
-    fewer than `min_cells` cells are left out, and a unit with fewer than `min_bins` bins has no
-    slope. Returns unit, gene, slope, bins, cells."""
-    d = table[table["cells"] >= min_cells].copy()
-    d["y"] = np.log2((d["count"] + 0.5) / (d["library"] + 1.0) * 1e6)
-    d["y"] -= d.groupby(["gene", "bin"])["y"].transform("mean")
-    rows = []
-    for (u, g), p in d.groupby(["unit", "gene"]):
-        if len(p) < min_bins:
-            continue
-        w, x, y = p["cells"].to_numpy(float), p["centre"].to_numpy(float), p["y"].to_numpy(float)
-        xm, ym = np.average(x, weights=w), np.average(y, weights=w)
-        sxx = float((w * (x - xm) ** 2).sum())
-        if sxx <= 0:
-            continue
-        rows.append({"unit": u, "gene": g, "slope": float((w * (x - xm) * (y - ym)).sum() / sxx),
-                     "bins": len(p), "cells": int(w.sum())})
-    return pd.DataFrame(rows, columns=["unit", "gene", "slope", "bins", "cells"])
+    """Per unit and gene: how the unit's log CPM (count + 0.5 over library + 1) departs from the
+    curve all units share, as a slope over the bins' centres, weighted by cells.
+
+    The shared curve is a smooth function of pseudotime (a cubic spline with 4 degrees of freedom,
+    fewer with fewer than 5 bins), fitted together with a level per unit. Two simpler ways give
+    false differences between groups placed differently along pseudotime, for a gene whose curve is
+    not a line. A slope through a unit's own values follows the part of the curve it covers. Taking
+    off each bin's mean over units ignores where in the bin a unit's cells are, and mixes the
+    units' levels in when not every unit has cells in every bin.
+
+    Bins with fewer than `min_cells` cells are left out, and a unit with fewer than `min_bins` bins
+    has no slope. Returns unit, gene, slope, bins, cells."""
+    d = table[table["cells"] >= min_cells]
+    cols = ["unit", "gene", "slope", "bins", "cells"]
+    if d.empty:
+        return pd.DataFrame(columns=cols)
+    d = d.assign(y=np.log2((d["count"] + 0.5) / (d["library"] + 1.0) * 1e6))
+    # a unit with too few bins says nothing about its slope, and is no part of the curve either
+    d = d[d.groupby(["unit", "gene"])["bin"].transform("size") >= min_bins]
+    if d.empty:
+        return pd.DataFrame(columns=cols)
+    Y = d.pivot(index=["unit", "bin"], columns="gene", values="y")
+    at = d.drop_duplicates(["unit", "bin"]).set_index(["unit", "bin"]).loc[Y.index]
+    measured = Y.notna()
+    parts = []
+    # genes measured in the same units and bins are fitted together
+    for _, genes in measured.T.groupby([measured.T[c] for c in measured.T.columns]).groups.items():
+        rows = measured[genes[0]].to_numpy()
+        y, x, w = Y.loc[rows, genes].to_numpy(float), at["centre"].to_numpy(float)[rows], at["cells"].to_numpy(float)[rows]
+        code, names = pd.factorize(Y.index.get_level_values("unit")[rows])
+        level = np.eye(len(names))[code]
+        X = np.hstack([level, _curve(x, min(4, at.index.get_level_values("bin")[rows].nunique() - 1))])
+        s = np.sqrt(w)[:, None]
+        left = y - X @ np.linalg.lstsq(X * s, y * s, rcond=None)[0]
+        dx = x - ((level.T @ (w * x)) / (level.T @ w))[code]
+        sxx = level.T @ (w * dx ** 2)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            slope = (level.T @ ((w * dx)[:, None] * left)) / sxx[:, None]
+        got = pd.DataFrame(slope, index=names, columns=genes)[sxx > 0]
+        one = got.rename_axis(index="unit", columns="gene").stack().rename("slope").reset_index()
+        one["bins"] = one["unit"].map(dict(zip(names, level.sum(0).astype(int), strict=True)))
+        one["cells"] = one["unit"].map(dict(zip(names, (level.T @ w).astype(int), strict=True)))
+        parts.append(one)
+    return pd.concat(parts, ignore_index=True)[cols].sort_values(["unit", "gene"], ignore_index=True)

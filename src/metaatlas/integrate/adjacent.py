@@ -106,13 +106,22 @@ class Density:
         self.level = float(np.percentile(self.img[self.img > 0], 50)) if (self.img > 0).any() else 0.0
 
     def at(self, xy) -> np.ndarray:
+        return self._sample(self.img, xy)
+
+    def _sample(self, img, xy) -> np.ndarray:
         xy = np.asarray(xy, float)
         rc = np.c_[(xy[:, 1] - self.y0) / self.step, (xy[:, 0] - self.x0) / self.step].T
-        return ndimage.map_coordinates(self.img, rc, order=1, mode="constant", cval=0.0)
+        return ndimage.map_coordinates(img, rc, order=1, mode="constant", cval=0.0)
 
-    def inside(self, xy) -> np.ndarray:
-        """Inside the tissue: density at least half the tissue's median."""
-        return self.at(xy) >= 0.5 * self.level
+    def inside(self, xy, gap_um2=np.pi * SPOT_RADIUS_UM ** 2) -> np.ndarray:
+        """Inside the tissue: density at least half the tissue's median, or in a gap enclosed by
+        such tissue that is smaller than `gap_um2` (a spot's footprint). Cells are not evenly spaced,
+        so small thin places are found all over a section. A hole a spot fits in is outside."""
+        half = 0.5 * self.level
+        lab, n = ndimage.label(self.img < half)
+        small = np.r_[False, ndimage.sum_labels(np.ones_like(self.img), lab, np.arange(1, n + 1)) * self.step ** 2 < gap_um2]
+        img = np.where(small[lab], half, self.img)
+        return self._sample(img, xy) >= half * (1 - 1e-9)
 
 
 def _ncc(a, b, mask=None):

@@ -386,7 +386,10 @@ def uns05_trajectories(ctx: Context) -> Result:
     folder, cat, summary, run, truth = setup(ctx)
     t, info = trajectory_of(run, "pt")
     m = t.merge(truth, on=["dataset", "row"])
-    ok = m["s"].notna()
+    ok = m["s"].notna() & m["pseudotime"].notna()
+    given = float(ok.sum() / m["s"].notna().sum())
+    res.add(f"PT nuclei given a pseudotime ≥ {lim['uns05_given']:.0%}", given >= lim["uns05_given"],
+            f"{given:.2%} of {int(m['s'].notna().sum())}; {info['cells_without_pseudotime']} nuclei in scope without, side-branch clusters {info['side_branches']}")
     rho = float(spearmanr(m.loc[ok, "pseudotime"], m.loc[ok, "s"]).statistic)
     res.add(f"PT (branching, Slingshot): Spearman with the true position ≥ {lim['uns05_rho']}",
             rho >= lim["uns05_rho"], f"{rho:.3f} over {int(ok.sum())} nuclei, {info['lineages']} lineages")
@@ -823,10 +826,12 @@ def uns08_domains(ctx: Context) -> Result:
     true_share = pd.crosstab(tin["dataset"], tin["domain"], normalize="index")
     pk = dom.groupby("dataset")[[f"p_{k}" for k in range(dm.n)]].sum()
     pk = pk.div(pk.sum(1), axis=0)
-    est = pd.DataFrame({mp[k]: pk[f"p_{k}"] for k in range(dm.n)})
+    est = pd.DataFrame(0.0, index=pk.index, columns=names)        # a region no domain stands for has share 0
+    for k in range(dm.n):
+        est[mp[k]] += pk[f"p_{k}"]
     rows = []
     for name in names:
-        r_ = float(np.corrcoef(est[name], true_share.loc[est.index, name])[0, 1])
+        r_ = float(np.corrcoef(est[name], true_share.loc[est.index, name])[0, 1]) if est[name].std() > 0 else 0.0
         rows.append({"domain": name, "pearson": r_, "true_mean": float(true_share[name].mean()),
                      "estimated_mean": float(est[name].mean())})
     tab = pd.DataFrame(rows)
@@ -1300,7 +1305,7 @@ def _lineages(run, truth, lim) -> dict:
     from scipy.stats import spearmanr
     t, info = trajectory_of(run, "pt")
     m = t.merge(truth, on=["dataset", "row"])
-    ok = m["s"].notna()
+    ok = m["s"].notna() & m["pseudotime"].notna()        # outlying clusters on no declared lineage have none
     lin = info["lineage_of_end"]
     past = ok & (m["s"] > T.BRANCH + lim["uns05_margin"]) & (m["branch"] >= 0)
     want = np.where(m.loc[past, "branch"] == 1, lin.get("PT failed"), lin.get("PT repaired"))
@@ -1310,7 +1315,7 @@ def _lineages(run, truth, lim) -> dict:
     return {"pt_rho": float(spearmanr(m.loc[ok, "pseudotime"], m.loc[ok, "s"]).statistic),
             "pt_branch": float((m.loc[past, "lineage"].to_numpy() == want).mean()),
             "ec_rho": float(spearmanr(me.loc[oke, "pseudotime"], me.loc[oke, "a"]).statistic),
-            "lineages": info["lineages"]}
+            "pt_given": float(ok.sum() / m["s"].notna().sum()), "lineages": info["lineages"]}
 
 
 def _same(a, b) -> bool:
@@ -1352,13 +1357,16 @@ def uns12_states(ctx: Context) -> Result:
     nodes = [{"name": s, "cl": ATLAS_TERM, "parent": parent[w]} for s, w in sub.items()]
     rec = s5_hierarchy(cat, nodes, [{"source": src[s], "label": "in", "to": s} for s in sub])
     node_states = {s: {"node": parent[s] if s in parent else s} for s in STATES}
+    # the trajectories do not use the clusters' stability, which is most of a run's time: left out here
+    still = {"seeds": 0, "repeats": 0}
+    coarse = {"resolution": [0.1], "stability": still}
+    finer = {"resolution": [CLUSTER_RESOLUTION], "stability": still}
     runs = {"rules": run,
-            "labels": a.run(spec(summary, name="vv-s5-labels", states=labels_states)),
+            "labels": a.run(spec(summary, name="vv-s5-labels", states=labels_states, cluster=coarse)),
             "nodes": a.run(spec(summary, name="vv-s5-nodes", states=node_states, hierarchy=rec.ref,
-                                annotations=[src[s] for s in sub]))}
+                                annotations=[src[s] for s in sub], cluster=coarse))}
     # clusters: a finer clustering, then each state the clusters mostly in it (scope: mostly its type)
-    fine = a.run(spec(summary, name="vv-s5-fine", trajectories=[], states={},
-                      cluster={"resolution": [0.1, 0.2, 0.4, CLUSTER_RESOLUTION]}))
+    fine = a.run(spec(summary, name="vv-s5-fine", trajectories=[], states={}, cluster=finer))
     fc = cells_of(fine)[f"cluster@{CLUSTER_RESOLUTION:g}"].to_numpy()
     cl_states, picked = {}, {}
     for s in STATES:
@@ -1370,8 +1378,7 @@ def uns12_states(ctx: Context) -> Result:
             chosen = [int(share.idxmax())]
         picked[s] = chosen
         cl_states[s] = {"clusters": chosen, "resolution": CLUSTER_RESOLUTION}
-    runs["clusters"] = a.run(spec(summary, name="vv-s5-clusters", states=cl_states,
-                                  cluster={"resolution": [0.1, 0.2, 0.4, CLUSTER_RESOLUTION]}))
+    runs["clusters"] = a.run(spec(summary, name="vv-s5-clusters", states=cl_states, cluster=finer))
     rows = []
     for way, r in runs.items():
         rows.append({"way": way, **_lineages(r, truth, lim),
@@ -1380,10 +1387,13 @@ def uns12_states(ctx: Context) -> Result:
     res.tables["uns12_ways"] = tab.reset_index()
     for way in runs:
         x = tab.loc[way]
-        res.add(f"states as {way}: PT Spearman ≥ {lim['uns05_rho']}, branches ≥ {lim['uns05_branch']:.0%} right, "
-                f"endothelium Spearman ≥ {lim['uns05_rho']}",
-                x["pt_rho"] >= lim["uns05_rho"] and x["pt_branch"] >= lim["uns05_branch"] and x["ec_rho"] >= lim["uns05_rho"],
-                f"PT {x['pt_rho']:.3f}, branches {x['pt_branch']:.1%} ({x['lineages']} lineages), EC {x['ec_rho']:.3f}"
+        res.add(f"states as {way}: PT Spearman ≥ {lim['uns05_rho']}, with ≥ {lim['uns05_given']:.0%} of the PT cells "
+                f"given a pseudotime, branches ≥ {lim['uns05_branch']:.0%} right, endothelium Spearman ≥ "
+                f"{lim['uns05_rho']}",
+                x["pt_rho"] >= lim["uns05_rho"] and x["pt_given"] >= lim["uns05_given"]
+                and x["pt_branch"] >= lim["uns05_branch"] and x["ec_rho"] >= lim["uns05_rho"],
+                f"PT {x['pt_rho']:.3f} ({x['pt_given']:.1%} given), branches {x['pt_branch']:.1%} "
+                f"({x['lineages']} lineages), EC {x['ec_rho']:.3f}"
                 + (f"; clusters {picked}" if way == "clusters" else ""))
     same_l, same_n = _same(run, runs["labels"]), _same(run, runs["nodes"])
     res.add("the same cells give identical states and trajectories, whether marker rules, labels from a source or "

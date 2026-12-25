@@ -18,7 +18,7 @@ A run folder (`<store>/integrations/<name>/<run id>/`) holds:
 | `missingness.csv` | per donor and modality: present, or why not |
 | `donor_table.csv` / `.parquet` | one row per donor: group, then per modality its status, objects, datasets, and per node count and proportion (and feature means) at the table's depth |
 | `concordance.csv` | per modality pair and node: CCC, Pearson r, Bland–Altman bias, limits, test |
-| `rna_protein.csv`, `rna_protein_summary.csv` | RNA against protein per gene, donor and node; per gene and node: Pearson r of the logs (with CI), Spearman ρ, log–log slope (E1.7) |
+| `rna_protein.csv`, `rna_protein_summary.csv` | RNA against protein per gene, donor and node; per gene and node: Pearson r of the logs (with CI), Spearman ρ, log–log slope, and the slope within donor groups corrected for sampling noise (E1.7) |
 | `plugins/<name>/` | each plug-in's output |
 | `report.md` | the summary |
 
@@ -62,6 +62,30 @@ def _now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
+class TypedObjects(ObjectStore):
+    """The ingested object tables, with the cell types of some datasets taken from a cell-typing
+    pipeline's tables (`typing:`). Rows, features and counts are the ingested ones'."""
+
+    def __init__(self, root, typed: dict[str, str]):
+        super().__init__(root)
+        self.typed = {d: ObjectStore(self.root.parent / "pipelines" / ref / "objects") for d, ref in typed.items()}
+
+    def problem(self, dataset) -> str | None:
+        if dataset not in self.typed:
+            return None
+        ref, made = self.typed[dataset].root.parent.name, self.typed[dataset].meta(dataset)
+        if made is None:
+            return f"not typed by {ref} (metaatlas pipeline run)"
+        if made.get("typed_from") is None:
+            return f"{ref} is not a cell-typing pipeline"
+        if made["typed_from"] != self.meta(dataset)["ingest_key"]:
+            return f"ingested again after {ref} typed it"
+        return None
+
+    def read(self, dataset, dictionary=False):
+        return self.typed[dataset].read(dataset, dictionary) if dataset in self.typed else super().read(dataset, dictionary)
+
+
 class Integrations:
     def __init__(self, catalog):
         self.catalog = catalog
@@ -73,6 +97,9 @@ class Integrations:
     def datasets(self, spec: IntegrationSpec) -> pd.DataFrame:
         """Every dataset of the release with its integration modality and why it is not used."""
         to_mod = {m: name for name, mods in spec.modalities.items() for m in mods}
+        self.store = TypedObjects(self.store.root, {
+            d["id"]: spec.typing[to_mod[d["modality"]]] for d in self.catalog.records("dataset", release=spec.release)
+            if to_mod.get(d["modality"]) in spec.typing})
         ex = ExperimentSpec(name=spec.name, release=spec.release, source={"objects": "ingested"},
                             select=spec.select.model_copy(update={"modality": sorted(to_mod)}),
                             design={"outcomes": [{"composition": {}}]})
@@ -91,6 +118,8 @@ class Integrations:
                 why = "no object table (run metaatlas objects ingest)"
             elif dec is not None and self._deconv().meta(r["id"], dec.result) is None:
                 why = f"no deconvolution {dec.result} (metaatlas deconvolution import)"
+            elif self.store.problem(r["id"]):
+                why = self.store.problem(r["id"])
             elif not {(s["path"], s["sha256"]) for s in meta["sources"]} <= files.get(r["id"], set()):
                 why = "its object table was read from files that differ from the release"
             if why:
@@ -703,17 +732,20 @@ def _report(record, t, conc, rp_sum=None) -> str:
                   f"{conc['scale'].iloc[0]} scale."]
     if rp_sum is not None and len(rp_sum):
         lines += ["", "## RNA against protein (donor level)", "",
-                  "| RNA | Protein | Gene | Node | Donors | Pearson r of logs (95% CI) | Spearman ρ | log–log slope (95% CI) |",
-                  "|---|---|---|---|---|---|---|---|"]
+                  "| RNA | Protein | Gene | Node | Donors | Pearson r of logs (95% CI) | Spearman ρ | log–log slope (95% CI) | Adjusted slope (95% CI) |",
+                  "|---|---|---|---|---|---|---|---|---|"]
         for r in rp_sum.itertuples():
             if pd.isna(r.pearson_log):
-                lines.append(f"| {r.rna} | {r.protein} | {r.gene} | {r.node} | {r.donors} | {r.note} | | |")
+                lines.append(f"| {r.rna} | {r.protein} | {r.gene} | {r.node} | {r.donors} | {r.note} | | | |")
                 continue
             lines.append(f"| {r.rna} | {r.protein} | {r.gene} | {r.node} | {r.donors} | {_fmt(r.pearson_log)} "
                          f"({_fmt(r.pearson_low)}, {_fmt(r.pearson_high)}) | {_fmt(r.spearman)} | {_fmt(r.slope_log)} "
-                         f"({_fmt(r.slope_low)}, {_fmt(r.slope_high)}) |")
+                         f"({_fmt(r.slope_low)}, {_fmt(r.slope_high)}) | "
+                         + (f"{_fmt(r.adjusted_slope)} ({_fmt(r.adjusted_low)}, {_fmt(r.adjusted_high)}) |"
+                            if pd.notna(r.adjusted_slope) else "not estimated |"))
         lines += ["", "RNA and protein come from different sections and cells: this is an association across donors, "
-                  "not a per-cell comparison."]
+                  "not a per-cell comparison. The adjusted slope compares donors within their groups, leaves the gene out "
+                  "of its own RNA library, and is corrected for the sampling noise of the protein means."]
     notes = list(record.get("modality_notes") or []) + list(record["known_biases"] or [])
     if notes:
         lines += ["", "## Known biases", ""] + [f"- {b}" for b in notes]
