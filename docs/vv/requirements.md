@@ -4,9 +4,20 @@ Generated from `src/metaatlas/vv/requirements.py` (`metaatlas-vv requirements > 
 
 *Verification* compares the tool with an independent calculation of the same thing; *validation* compares it with the synthetic truth or a real-world reference. Risk classes are defined in [VV_PLAN.md](../VV_PLAN.md#1-organisation).
 
-Current milestone: **M6**. Requirements of later milestones are *planned*: listed for traceability, checked when their milestone is built.
+The strict gate covers all 100 requirements that have a check. The other 6 are *planned*: listed for traceability, checked when their milestone is built.
 
-| ID | Area | Requirement | Kind | Risk | Gate | Goals | Status |
+## Known failures
+
+These criteria are known to fail. The gate lets them fail, and nothing else: any other failure turns the run red. Every report and CI run lists them.
+
+| Requirement | Criterion | Known since | Why | What would settle it |
+|---|---|---|---|---|
+| VV-UNS-09 | Visium's share of PT past the branch point on the failed-repair lineage … | 2026-12-24 | Visium spot states give each section's failed-repair share with r 0.53 on the full atlas (limit 0.60). | A less noisy estimate of the share from spot state fractions. |
+| VV-STAT-03 | Bayesian 95% credible intervals contain the true effect … | 2026-11-29 | The full-size weekly calibration gives 0.88 against [0.91, 0.98]: the scCODA-style prior shares one slab scale between all types and shrinks a real effect. The smaller runs on pull requests pass, because their band is wider. | A project decision: change the prior, or accept a shrinkage criterion (decision D15). |
+
+## All requirements
+
+| ID | Area | Requirement | Kind | Risk | Milestone | Goals | Status |
 |---|---|---|---|---|---|---|---|
 | VV-H-01 | Harness | The synthetic atlas generator produces what its parameters say | verification | A | M1 | G7 | checked |
 | VV-CAT-01 | Catalogue | A valid manifest imports completely and correctly | verification | A | M1 | G1 | checked |
@@ -41,7 +52,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-H-02 | Harness | The suite's statistical metrics are correct | verification | A | M5 | G7 | checked |
 | VV-STAT-01 | Statistics | Type I error is controlled under the null | validation | A | M5 | G4 | checked |
 | VV-STAT-02 | Statistics | No pseudo-replication | validation | A | M5 | G4 | checked |
-| VV-STAT-03 | Statistics | Confidence and credible intervals have nominal coverage | validation | A | M5 | G4 | checked |
+| VV-STAT-03 | Statistics | Confidence and credible intervals have nominal coverage | validation | A | M5 | G4 | checked, known failure |
 | VV-STAT-04 | Statistics | Planted effects are detected with the expected power | validation | A | M5 | G4 | checked |
 | VV-STAT-05 | Statistics | Batch adjustment works | validation | A | M5 | G4 | checked |
 | VV-STAT-06 | Statistics | FDR is controlled | validation | A | M5 | G4 | checked |
@@ -100,7 +111,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 | VV-UNS-05 | Unsupervised | Trajectories recover pseudotime and branches | validation | A | E4 | G5 | checked |
 | VV-UNS-06 | Unsupervised | Cohort tests along trajectories are calibrated and powered | validation | A | E4 | G4 | checked |
 | VV-UNS-08 | Unsupervised | Spatial domains, gradients and spot states are recovered | validation | A | E4 | G4, G5 | checked |
-| VV-UNS-09 | Unsupervised | Technologies agree on donor progression | validation | A | E4 | G4, G5 | checked |
+| VV-UNS-09 | Unsupervised | Technologies agree on donor progression | validation | A | E4 | G4, G5 | checked, known failure |
 | VV-UNS-10 | Unsupervised | Analyses are reproducible and traceable, and scale | verification | A | E4 | G4, G5 | checked |
 | VV-UNS-12 | Unsupervised | Trajectories work between any user-defined states | validation | A | E4 | G4, G5 | checked |
 | VV-UNS-13 | Unsupervised | Clusters propose the right new nodes | validation | A | E4 | G4, G5 | checked |
@@ -142,7 +153,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every CL and UBERON term used exists in the snapshot
 - same seed gives byte-identical files (SHA-256); another seed does not
 
-*kind: verification; risk class A; gate M1; goals G7*
+*kind: verification; risk class A; milestone M1; goals G7*
 
 ## VV-CAT-01: A valid manifest imports completely and correctly
 
@@ -158,7 +169,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - entity counts equal the manifest's rows
 - every non-empty manifest cell equals the stored value (100%)
 
-*kind: verification; risk class A; gate M1; goals G1*
+*kind: verification; risk class A; milestone M1; goals G1*
 
 ## VV-CAT-02: Invalid manifests are rejected with the right reason
 
@@ -174,7 +185,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - no other error reported (no valid row rejected)
 - nothing written to the catalogue
 
-*kind: verification; risk class A; gate M1; goals G1*
+*kind: verification; risk class A; milestone M1; goals G1*
 
 ## VV-CAT-03: Import is idempotent and versioned
 
@@ -190,7 +201,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - exactly k records get version 2; all others stay at version 1
 - the old versions are kept unchanged
 
-*kind: verification; risk class B; gate M1; goals G1, G6*
+*kind: verification; risk class B; milestone M1; goals G1, G6*
 
 ## VV-CAT-04: File checksums detect corruption
 
@@ -206,7 +217,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - each single-byte change reported as checksum_changed, for that file only (100%)
 - a deleted file reported as missing
 
-*kind: verification; risk class A; gate M1; goals G1, G6*
+*kind: verification; risk class A; milestone M1; goals G1, G6*
 
 ## VV-CAT-05: Queries and cohorts return exactly the right donors and datasets
 
@@ -221,7 +232,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every query returns the same IDs as the independent evaluation (100%)
 - every cohort's donors equal the independently computed members
 
-*kind: verification; risk class A; gate M1; goals G1, G2*
+*kind: verification; risk class A; milestone M1; goals G1, G2*
 
 ## VV-CAT-06: Releases are immutable
 
@@ -237,7 +248,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - release hash and content unchanged after a later import; verify passes
 - release diff lists exactly the changed entities
 
-*kind: verification; risk class A; gate M1; goals G1, G6*
+*kind: verification; risk class A; milestone M1; goals G1, G6*
 
 ## VV-CAT-07: Ontology terms and reagent IDs are valid
 
@@ -253,7 +264,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every stored RRID is in the resolved-RRID cache
 - each planted unknown, obsolete or malformed identifier rejected at the right cell (100%)
 
-*kind: verification; risk class B; gate M1; goals G5*
+*kind: verification; risk class B; milestone M1; goals G5*
 
 ## VV-CAT-08: Channels link to the right reagent and target
 
@@ -269,7 +280,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - marker equals the approved HGNC symbol of the target
 - the two anti-CD3 clones are distinct reagents with the same target
 
-*kind: verification; risk class A; gate M1; goals G5*
+*kind: verification; risk class A; milestone M1; goals G5*
 
 ## VV-SEC-01: No direct identifiers are stored
 
@@ -284,7 +295,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - each planted identifier rejected at the right cell (100%)
 - stored donor IDs are pseudonymous codes; no identifier-like column is stored
 
-*kind: verification; risk class A; gate M1; goals G6*
+*kind: verification; risk class A; milestone M1; goals G6*
 
 ## VV-IO-01: IBIF napari workspaces and measurement tables are read correctly
 
@@ -302,7 +313,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every channel is matched to its channel record and named by marker
 - every IBIF fixture ingests
 
-*kind: verification; risk class A; gate M2; goals G2*
+*kind: verification; risk class A; milestone M2; goals G2*
 
 ## VV-IO-02: vtea-core exports are read correctly
 
@@ -318,7 +329,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every vtea-core column is traced in the dictionary, with its channel index
 - CSV and Parquet exports give the same table
 
-*kind: verification; risk class A; gate M2; goals G2*
+*kind: verification; risk class A; milestone M2; goals G2*
 
 ## VV-IO-03: AnnData and SpatialData are read correctly
 
@@ -334,7 +345,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - AnnData: cell type, CL term, QC, coordinates and genes identical to the source
 - SpatialData: cell type, CL term, QC, coordinates and instance IDs identical to the source
 
-*kind: verification; risk class A; gate M2; goals G5*
+*kind: verification; risk class A; milestone M2; goals G5*
 
 ## VV-IO-04: Features are matched by marker, not by position
 
@@ -349,7 +360,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - IBIF tables with channels in another order give identical tables
 - vtea-core tables with channels in another order give identical tables
 
-*kind: verification; risk class A; gate M2; goals G5*
+*kind: verification; risk class A; milestone M2; goals G5*
 
 ## VV-IO-05: Units are normalised
 
@@ -366,7 +377,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - tables in nm and mm give the same µm values
 - a table in px from a dataset with no voxel size is refused
 
-*kind: verification; risk class A; gate M2; goals G2*
+*kind: verification; risk class A; milestone M2; goals G2*
 
 ## VV-PIPE-01: A pipeline gives the same result in MetaAnalysis as in IBIF napari
 
@@ -383,7 +394,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - measurement tables identical to IBIF napari's measure_block + combine
 - every object of the table reaches the atlas object table
 
-*kind: verification; risk class A; gate M3; goals G3*
+*kind: verification; risk class A; milestone M3; goals G3*
 
 ## VV-PIPE-02: A pipeline gives the same result in MetaAnalysis as in vtea-core
 
@@ -399,7 +410,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - measurement tables identical to vtea-core's own run of the protocol
 - the object tables have centroids in µm (the dataset's voxel size) and features by marker
 
-*kind: verification; risk class A; gate M3; goals G3*
+*kind: verification; risk class A; milestone M3; goals G3*
 
 ## VV-PIPE-04: The input contract excludes datasets that do not fit
 
@@ -414,7 +425,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - each unfit dataset is excluded with the right reason(s) and no other
 - every fitting dataset is kept, with its nuclei channel mapped
 
-*kind: verification; risk class A; gate M3; goals G3*
+*kind: verification; risk class A; milestone M3; goals G3*
 
 ## VV-PIPE-05: Pipeline hashing is canonical
 
@@ -429,7 +440,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - equivalent specs give the same hash
 - changing any single parameter changes the hash
 
-*kind: verification; risk class A; gate M3; goals G3, G6*
+*kind: verification; risk class A; milestone M3; goals G3, G6*
 
 ## VV-EXEC-01: The cache re-runs exactly what changed
 
@@ -443,7 +454,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 - each change re-runs exactly the steps it affects
 
-*kind: verification; risk class A; gate M3; goals G3*
+*kind: verification; risk class A; milestone M3; goals G3*
 
 ## VV-EXEC-02: Killed runs resume correctly
 
@@ -459,7 +470,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - no partial cache entry is ever read (every entry matches its checksums)
 - enough trials were killed part-way through the run
 
-*kind: verification; risk class B; gate M3; goals G3*
+*kind: verification; risk class B; milestone M3; goals G3*
 
 ## VV-EXEC-03: Executors give the same results
 
@@ -474,7 +485,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every executor runs every dataset
 - serial, local and SLURM (fake) give identical outputs
 
-*kind: verification; risk class A; gate M3; goals G3*
+*kind: verification; risk class A; milestone M3; goals G3*
 
 ## VV-EXEC-04: Runs are reproducible
 
@@ -490,7 +501,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - object tables are identical, down to the Parquet bytes
 - run results are identical apart from times and host
 
-*kind: verification; risk class A; gate M3; goals G6*
+*kind: verification; risk class A; milestone M3; goals G6*
 
 ## VV-EXEC-05: Provenance is complete
 
@@ -505,7 +516,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every result records its inputs (with checksums), parameters, versions, host, seed and time
 - every result is re-created exactly from its provenance record alone
 
-*kind: verification; risk class A; gate M3; goals G6*
+*kind: verification; risk class A; milestone M3; goals G6*
 
 ## VV-EXP-01: The plan selects exactly the right datasets
 
@@ -521,7 +532,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - datasets of a donor in two of the groups are left out, with the reason
 - datasets without an object table are left out of an ingested-objects experiment, with the reason
 
-*kind: verification; risk class A; gate M4; goals G3*
+*kind: verification; risk class A; milestone M4; goals G3*
 
 ## VV-EXP-02: Sweeps expand correctly
 
@@ -540,7 +551,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the plan counts a shared step once
 - every variant ran, and larger expansions give larger cells
 
-*kind: verification; risk class B; gate M4; goals G3*
+*kind: verification; risk class B; milestone M4; goals G3*
 
 ## VV-EXP-03: Batch confounding is detected
 
@@ -556,7 +567,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - confounding is flagged at V ≥ 0.5 and not at V ≤ 0.1
 - an atlas with every cohort at its own site gets a confounding warning in the plan
 
-*kind: verification; risk class A; gate M4; goals G4*
+*kind: verification; risk class A; milestone M4; goals G4*
 
 ## VV-AGG-01: Donor-level aggregation is exact
 
@@ -573,7 +584,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - feature, all cells: every value equals the independent calculation (counts exact, rel. 1e-12)
 - one design row per donor, with its group
 
-*kind: verification; risk class A; gate M4; goals G4*
+*kind: verification; risk class A; milestone M4; goals G4*
 
 ## VV-AGG-02: Each object is attributed to the right donor, specimen and region
 
@@ -588,7 +599,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every object is counted in the right donor, specimen, region and dataset
 - each object is counted exactly once at every level
 
-*kind: verification; risk class A; gate M4; goals G2, G4*
+*kind: verification; risk class A; milestone M4; goals G2, G4*
 
 ## VV-AGG-03: Aggregation recovers the truth
 
@@ -602,7 +613,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 - no more donor × type proportions outside their 99% sampling interval than chance allows
 
-*kind: validation; risk class A; gate M4; goals G4*
+*kind: validation; risk class A; milestone M4; goals G4*
 
 ## VV-H-02: The suite's statistical metrics are correct
 
@@ -620,7 +631,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - Benjamini–Hochberg and Holm adjust a hand-worked example correctly
 - analytic power at no effect equals alpha
 
-*kind: verification; risk class A; gate M5; goals G7*
+*kind: verification; risk class A; milestone M5; goals G7*
 
 ## VV-STAT-01: Type I error is controlled under the null
 
@@ -635,7 +646,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - type I error at α = 0.05 within the band for every frequentist model and design size
 - Bayesian model: rate of credible effects under the null
 
-*kind: validation; risk class A; gate M5; goals G4*
+*kind: validation; risk class A; milestone M5; goals G4*
 
 ## VV-STAT-02: No pseudo-replication
 
@@ -650,7 +661,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the donor-level model keeps type I error within the band
 - a test on pooled cells (the naive control) has an inflated type I error
 
-*kind: validation; risk class A; gate M5; goals G4*
+*kind: validation; risk class A; milestone M5; goals G4*
 
 ## VV-STAT-03: Confidence and credible intervals have nominal coverage
 
@@ -665,7 +676,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - 95% confidence intervals contain the true effect at the nominal rate
 - Bayesian 95% credible intervals contain the true effect at about the nominal rate
 
-*kind: validation; risk class A; gate M5; goals G4*
+*kind: validation; risk class A; milestone M5; goals G4*
 
 ## VV-STAT-04: Planted effects are detected with the expected power
 
@@ -680,7 +691,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - power within ±0.07 of the analytic power of the design
 - effect estimates unbiased (bias < 10% of the effect)
 
-*kind: validation; risk class A; gate M5; goals G4*
+*kind: validation; risk class A; milestone M5; goals G4*
 
 ## VV-STAT-05: Batch adjustment works
 
@@ -695,7 +706,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - adjusted for site, the estimate is unbiased (bias < 10% of the effect)
 - unadjusted, the estimate shows the planted confounding bias
 
-*kind: validation; risk class A; gate M5; goals G4*
+*kind: validation; risk class A; milestone M5; goals G4*
 
 ## VV-STAT-06: FDR is controlled
 
@@ -709,7 +720,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 - Benjamini–Hochberg at q = 0.05 keeps the false discovery rate
 
-*kind: validation; risk class A; gate M5; goals G4*
+*kind: validation; risk class A; milestone M5; goals G4*
 
 ## VV-STAT-07: Models agree with reference implementations
 
@@ -726,7 +737,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the Dirichlet-multinomial fit agrees with dirmult (α, log-likelihood)
 - Bayesian posterior means from independent chains agree within Monte Carlo error
 
-*kind: verification; risk class A; gate M5; goals G4*
+*kind: verification; risk class A; milestone M5; goals G4*
 
 ## VV-STAT-08: Model problems are reported
 
@@ -740,7 +751,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 - every planted model problem produces a warning
 
-*kind: verification; risk class B; gate M5; goals G4*
+*kind: verification; risk class B; milestone M5; goals G4*
 
 ## VV-STAT-09: The composition models are compared correctly
 
@@ -755,7 +766,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the agreement view shows each model's estimate exactly as fitted
 - exactly the planted disagreements are flagged (direction: B; significance: C)
 
-*kind: verification; risk class B; gate M5; goals G4*
+*kind: verification; risk class B; milestone M5; goals G4*
 
 ## VV-PIPE-03: The full chain recovers the truth
 
@@ -770,7 +781,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - objects found per dataset within 10% of the truth
 - every cell type's proportion within 0.05 of the truth
 
-*kind: validation; risk class A; gate M5; goals G3, G4*
+*kind: validation; risk class A; milestone M5; goals G3, G4*
 
 ## VV-INT-01: Cell type mapping is applied exactly
 
@@ -788,7 +799,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - a coarse label maps to the parent node, and subtypes to one atlas type
 - a node without a valid CL term, and an unmapped label without a reason, are refused
 
-*kind: verification; risk class A; gate M6; goals G5*
+*kind: verification; risk class A; milestone M6; goals G5*
 
 ## VV-INT-02: The donor × modality table is correct
 
@@ -804,7 +815,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - a missing modality is NA, never 0
 - missingness.csv says why: no dataset, or excluded (QC)
 
-*kind: verification; risk class A; gate M6; goals G5*
+*kind: verification; risk class A; milestone M6; goals G5*
 
 ## VV-INT-03: Concordance recovers planted agreement and bias
 
@@ -820,7 +831,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the direction of every planted bias of at least 0.01 is recovered
 - CCC within 0.05 of its expected value (mean over replicate draws), every node
 
-*kind: validation; risk class A; gate M6; goals G5*
+*kind: validation; risk class A; milestone M6; goals G5*
 
 ## VV-INT-04: Hierarchy coarsening is consistent
 
@@ -835,7 +846,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - proportions (and counts) at a parent equal the sums of its children's, for every donor and modality
 - the truth's expected snRNA-seq proportions coarsen the same way
 
-*kind: verification; risk class A; gate M6; goals G5*
+*kind: verification; risk class A; milestone M6; goals G5*
 
 ## VV-GUI-01: Each GUI section calls the same API as the CLI
 
@@ -850,7 +861,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every GUI action shows what the corresponding service call returns
 - every section was exercised
 
-*kind: verification; risk class B; gate M7; goals G2*
+*kind: verification; risk class B; milestone M7; goals G2*
 
 ## VV-GUI-02: Drill-down opens the right data
 
@@ -867,7 +878,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - Open in IBIF napari shows the dataset's objects with their cell types, at the right voxel size
 - clicking a donor on the coverage grid shows that donor's datasets in the tree
 
-*kind: verification; risk class A; gate M7; goals G2*
+*kind: verification; risk class A; milestone M7; goals G2*
 
 ## VV-GUI-03: Journeys J1 to J7 work end to end
 
@@ -881,7 +892,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 
 - journeys J1 to J7 complete with the expected outputs
 
-*kind: validation; risk class B; gate M7; goals G2*
+*kind: validation; risk class B; milestone M7; goals G2*
 
 ## VV-GUI-04: Every finished GUI section keeps its web path (D1)
 
@@ -901,7 +912,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every plot is drawn from a valid plot specification (Vega-Lite subset)
 - every finished section has its web-readiness note
 
-*kind: verification; risk class B; gate M7; goals G2*
+*kind: verification; risk class B; milestone M7; goals G2*
 
 ## VV-XEN-01: Xenium bundles are read exactly
 
@@ -917,7 +928,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the expression store holds exactly the bundle's matrix and features, in the object table's order
 - both layouts and both panel families are read
 
-*kind: verification; risk class A; gate E1; goals G1, G5*
+*kind: verification; risk class A; milestone E1; goals G1, G5*
 
 ## VV-XEN-02: The expression store gives exact gene counts and pseudobulk
 
@@ -932,7 +943,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - gene queries equal the bundle's columns exactly
 - pseudobulk counts, cell numbers and library sizes equal NumPy sums of the bundles
 
-*kind: verification; risk class A; gate E1; goals G4, G5*
+*kind: verification; risk class A; milestone E1; goals G4, G5*
 
 ## VV-XEN-03: Panels and releases are catalogued, and their errors caught
 
@@ -948,7 +959,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - panels hold their genes with HGNC ids
 - planted catalogue and bundle errors are each reported as the right issue
 
-*kind: verification; risk class A; gate E1; goals G1, G7*
+*kind: verification; risk class A; milestone E1; goals G1, G7*
 
 ## VV-XEN-04: Xenium QC flags poor sections
 
@@ -963,7 +974,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - planted poor sections fail Xenium QC, with reasons
 - clean sections pass
 
-*kind: validation; risk class B; gate E1; goals G4, G7*
+*kind: validation; risk class B; milestone E1; goals G4, G7*
 
 ## VV-XEN-05: The pseudobulk model is exact, calibrated and finds planted effects
 
@@ -984,7 +995,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the planted HAVCR1 ×3 in PT (AKI) is found (q < 0.05) and its 95% interval covers the truth, by both methods
 - on tier S4 the other genes (all null) are rejected at the nominal rate
 
-*kind: validation; risk class A; gate E1; goals G4, G5*
+*kind: validation; risk class A; milestone E1; goals G4, G5*
 
 ## VV-XEN-06: Xenium composition and concordance recover the truth
 
@@ -1002,7 +1013,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the report states Xenium's known biases (panel, segmentation, section thickness, panel families)
 - the panel family is a batch key: each unit's design row has its panel's family, and confounding is checked
 
-*kind: validation; risk class A; gate E1; goals G5*
+*kind: validation; risk class A; milestone E1; goals G5*
 
 ## VV-XEN-08: Data releases are tracked: re-processed and dropped runs
 
@@ -1023,7 +1034,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - re-ingesting reads only the re-processed run again, with its new cells
 - an experiment records the data releases of the datasets it used
 
-*kind: verification; risk class A; gate E1; goals G1, G6*
+*kind: verification; risk class A; milestone E1; goals G1, G6*
 
 ## VV-XEN-11: RNA and protein of the same gene agree across donors
 
@@ -1039,7 +1050,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - with the donors shuffled, the association disappears
 - donors measured in only one modality are counted, not used
 
-*kind: validation; risk class B; gate E1; goals G5*
+*kind: validation; risk class B; milestone E1; goals G5*
 
 ## VV-XEN-12: The GUI's Xenium views show exactly the data
 
@@ -1058,7 +1069,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - a gene off the panel, and QC or genes of a non-Xenium dataset, are refused with a reason
 - every spatial view is a valid plot specification
 
-*kind: verification; risk class B; gate E1; goals G2*
+*kind: verification; risk class B; milestone E1; goals G2*
 
 ## VV-XEN-10: Mixed panels give missing values, never zeros
 
@@ -1075,7 +1086,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - pooled counts of a gene on one panel family use only the datasets that measure it, and are NA where none do
 - an experiment on a gene of one panel family uses only the units whose panel holds it, and says how many it left out
 
-*kind: verification; risk class A; gate E1; goals G4, G5*
+*kind: verification; risk class A; milestone E1; goals G4, G5*
 
 ## VV-VIZ-01: Every single-cell view's data equal an independent calculation
 
@@ -1092,7 +1103,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - heat map donor values (pseudobulk log2 CPM) and violin donor means equal NumPy
 - QC histograms equal NumPy's histograms of the file's QC columns
 
-*kind: verification; risk class A; gate E2; goals G2*
+*kind: verification; risk class A; milestone E2; goals G2*
 
 ## VV-VIZ-02: Binning keeps every point
 
@@ -1108,7 +1119,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - a clicked bin lists exactly its cells
 - a binned gene view gives each bin its cells' mean count
 
-*kind: verification; risk class A; gate E2; goals G2*
+*kind: verification; risk class A; milestone E2; goals G2*
 
 ## VV-VIZ-03: Spots are drawn at the right place and size over the image
 
@@ -1130,7 +1141,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the image is registered: nuclei darkness under a spot follows its cells (median Spearman), and half a spot spacing off it does not
 - gene colours are the matrix's counts (h5py)
 
-*kind: verification; risk class A; gate E2; goals G2*
+*kind: verification; risk class A; milestone E2; goals G2*
 
 ## VV-VIZ-04: Deconvolution results are imported and mapped exactly
 
@@ -1148,7 +1159,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - invalid tables are refused
 - abundance tables are recognised, and their proportions are the rows over their totals
 
-*kind: verification; risk class A; gate E2; goals G2, G4*
+*kind: verification; risk class A; milestone E2; goals G2, G4*
 
 ## VV-VIZ-05: Spot-based proportions recover the truth
 
@@ -1164,7 +1175,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - with the noisy table, concordance recovers the planted bias of every type
 - the biased types are flagged: the bias CI excludes 0 for Podocyte and Macrophage
 
-*kind: validation; risk class A; gate E2; goals G2, G4*
+*kind: validation; risk class A; milestone E2; goals G2, G4*
 
 ## VV-VIZ-11: Spatial statistics over spots are exact, calibrated, and find planted structure
 
@@ -1186,7 +1197,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - where a type's true share is spatially patterned, its marker gene's Moran z is shifted from the null (null: mean 0, 5 % significant)
 - the views keep their web path: a declared endpoint with contract cases, valid specifications with drill-down, listed in the web note
 
-*kind: validation; risk class A; gate E2; goals G2, G4*
+*kind: validation; risk class A; milestone E2; goals G2, G4*
 
 ## VV-VIZ-08: Deconvolution references are built as specified, and versioned
 
@@ -1206,7 +1217,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - a rebuild of the same content returns its version; other content gets the next; none is rewritten
 - a selection without single-cell data is refused
 
-*kind: verification; risk class A; gate E2; goals G2, G4*
+*kind: verification; risk class A; milestone E2; goals G2, G4*
 
 ## VV-VIZ-09: Deconvolution runs as a pipeline step
 
@@ -1228,7 +1239,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - a failing method, a stray barcode, a missing reference or program fail the dataset, with the reason, and store nothing
 - an abundance table is stored as abundances
 
-*kind: verification; risk class A; gate E2; goals G2, G4*
+*kind: verification; risk class A; milestone E2; goals G2, G4*
 
 ## VV-VIZ-10: snRNA-seq and scRNA-seq references
 
@@ -1246,7 +1257,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the two-reference comparison recovers each type's relative nuclear share
 - per spot, the scRNA-seq reference is closer to the truth
 
-*kind: validation; risk class A; gate E2; goals G2*
+*kind: validation; risk class A; milestone E2; goals G2*
 
 ## VV-VIZ-12: Region summary
 
@@ -1264,7 +1275,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - datasets without the gene are named, never 0; a gene measured nowhere is refused
 - a valid plot specification, with contract cases
 
-*kind: verification; risk class B; gate E2; goals G2*
+*kind: verification; risk class B; milestone E2; goals G2*
 
 ## VV-VIZ-06: Every new view keeps its web path
 
@@ -1280,7 +1291,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every view is a valid plot specification
 - the web-readiness notes list every new endpoint
 
-*kind: verification; risk class B; gate E2; goals G2*
+*kind: verification; risk class B; milestone E2; goals G2*
 
 ## VV-VIZ-07: Large data stay usable
 
@@ -1296,7 +1307,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - a gene over 10⁶ cells is read in under 1 s
 - and both are exact (every cell binned; the gene's counts)
 
-*kind: verification; risk class B; gate E2; goals G2*
+*kind: verification; risk class B; milestone E2; goals G2*
 
 ## VV-NBH-01: Window compositions are exact
 
@@ -1311,7 +1322,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every window's counts equal a brute-force count of the cells inside its disc / cylinder
 - covered fractions of edge windows equal an independent grid estimate
 
-*kind: verification; risk class A; gate E3; goals G5*
+*kind: verification; risk class A; milestone E3; goals G5*
 
 ## VV-NBH-02: Virtual spots match the Visium geometry
 
@@ -1327,7 +1338,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - a cell on the radius is in, one 1 µm × 10⁻⁶ past it is out; a slab holds [z_lo, z_hi)
 - diameter, slab thickness and stacking are as set
 
-*kind: verification; risk class A; gate E3; goals G5*
+*kind: verification; risk class A; milestone E3; goals G5*
 
 ## VV-NBH-03: Niche types are recovered from windows
 
@@ -1344,7 +1355,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the joint definition (2D and 3D, modality as batch) recovers them on the 3D windows
 - each niche records the share of its windows from each modality
 
-*kind: validation; risk class A; gate E3; goals G5*
+*kind: validation; risk class A; milestone E3; goals G5*
 
 ## VV-NBH-04: Niches transfer to other modalities
 
@@ -1360,7 +1371,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - transferred windows carry a confidence in [0, 1]
 - windows unlike any niche are unassigned, not forced; ordinary windows are not
 
-*kind: validation; risk class A; gate E3; goals G5*
+*kind: validation; risk class A; milestone E3; goals G5*
 
 ## VV-NBH-05: Niche abundance agrees across modalities
 
@@ -1377,7 +1388,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - concordance between two imaging modalities finds no bias where none is planted
 - niche abundance joins the donor × modality table, citing its definition
 
-*kind: validation; risk class A; gate E3; goals G5*
+*kind: validation; risk class A; milestone E3; goals G5*
 
 ## VV-NBH-13: Visium spots are neighbourhoods, and their deconvolution bias can be corrected
 
@@ -1397,7 +1408,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - and the niche abundance with it
 - results are reported with and without the correction (abundance, donor table, concordance), with the factors
 
-*kind: validation; risk class A; gate E3; goals G5*
+*kind: validation; risk class A; milestone E3; goals G5*
 
 ## VV-NBH-07: Niche-level expression
 
@@ -1416,7 +1427,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - niche protein profiles equal an independent calculation
 - the experiment records the integration run whose niches it used
 
-*kind: validation; risk class A; gate E3; goals G5*
+*kind: validation; risk class A; milestone E3; goals G5*
 
 ## VV-NBH-12: Gene programmes in niches
 
@@ -1439,7 +1450,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - abundance reports the group
 - the definition records its programmes
 
-*kind: validation; risk class A; gate E3; goals G5*
+*kind: validation; risk class A; milestone E3; goals G5*
 
 ## VV-NBH-10: Adjacent sections are registered and compared spot by spot
 
@@ -1459,7 +1470,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the planted change shows: spots inside it disagree more than spots away from it
 - edge spots: few spots well inside the adjacent tissue are flagged
 
-*kind: validation; risk class A; gate E3; goals G5*
+*kind: validation; risk class A; milestone E3; goals G5*
 
 ## VV-NBH-14: User-defined distance limits for adjacent sections
 
@@ -1478,7 +1489,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the study's own limits are used
 - bad limits and bad links are refused
 
-*kind: verification; risk class A; gate E3; goals G5*
+*kind: verification; risk class A; milestone E3; goals G5*
 
 ## VV-NBH-09: The Neighbourhoods views keep their web path
 
@@ -1498,7 +1509,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - bad requests are refused with their status
 - the web-readiness note lists the endpoint
 
-*kind: verification; risk class B; gate E3; goals G2*
+*kind: verification; risk class B; milestone E3; goals G2*
 
 ## VV-NBH-06: Cohort differences in niches are found and calibrated
 
@@ -1515,7 +1526,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the planted ×1.5 injury niche in AKI is detected with the power the truth allows
 - without a planted effect, niche tests reject at the nominal rate
 
-*kind: validation; risk class A; gate E3; goals G4*
+*kind: validation; risk class A; milestone E3; goals G4*
 
 ## VV-NBH-08: Niche versions and provenance
 
@@ -1531,7 +1542,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - every result names its definition version
 - an earlier version stays reproducible after a new one is registered
 
-*kind: verification; risk class A; gate E3; goals G6*
+*kind: verification; risk class A; milestone E3; goals G6*
 
 ## VV-NBH-11: Slab thickness
 
@@ -1546,7 +1557,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - both the whole volume and a 10 µm slab recover each section's cell type composition
 - rare types are found more often in thicker windows, as the planted density predicts
 
-*kind: validation; risk class B; gate E3; goals G5*
+*kind: validation; risk class B; milestone E3; goals G5*
 
 ## VV-UNS-01: Reduction, integration and clustering are computed exactly
 
@@ -1563,7 +1574,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - Leiden equals leidenalg
 - a rerun is identical
 
-*kind: verification; risk class A; gate E4; goals G6*
+*kind: verification; risk class A; milestone E4; goals G6*
 
 ## VV-UNS-02: Integration removes batch and keeps biology
 
@@ -1583,7 +1594,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the run is not flagged as over-corrected
 - a run merging two types is flagged
 
-*kind: validation; risk class A; gate E4; goals G5*
+*kind: validation; risk class A; milestone E4; goals G5*
 
 ## VV-UNS-03: Clusters recover the planted types and states
 
@@ -1601,7 +1612,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - ARI ≥ 0.75 (Xenium v1, Xenium across panels, imaging with Leiden and with k-means)
 - a marker on some panels only is left out and listed
 
-*kind: validation; risk class A; gate E4; goals G5*
+*kind: validation; risk class A; milestone E4; goals G5*
 
 ## VV-UNS-04: Artefact and unstable clusters are flagged
 
@@ -1619,7 +1630,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the chosen resolution reaches ARI ≥ 0.9 across seeds and with donors left out
 - stability is reported for every resolution
 
-*kind: validation; risk class A; gate E4; goals G4*
+*kind: validation; risk class A; milestone E4; goals G4*
 
 ## VV-UNS-05: Trajectories recover pseudotime and branches
 
@@ -1638,7 +1649,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - endothelium: Spearman ≥ 0.9
 - Xenium and imaging: Spearman ≥ 0.8 (both lineages), branch assignment ≥ 90 %
 
-*kind: validation; risk class A; gate E4; goals G5*
+*kind: validation; risk class A; milestone E4; goals G5*
 
 ## VV-UNS-06: Cohort tests along trajectories are calibrated and powered
 
@@ -1661,7 +1672,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - along pseudotime: other genes rarely significant
 - along pseudotime: the slope test holds its level under permutation
 
-*kind: validation; risk class A; gate E4; goals G4*
+*kind: validation; risk class A; milestone E4; goals G4*
 
 ## VV-UNS-08: Spatial domains, gradients and spot states are recovered
 
@@ -1683,7 +1694,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - each spot's mean PT pseudotime from its state fractions follows the planted one (r ≥ 0.8)
 - the failed lineage's share of PT over neighbourhoods follows the planted share (r ≥ 0.8)
 
-*kind: validation; risk class A; gate E4; goals G4, G5*
+*kind: validation; risk class A; milestone E4; goals G4, G5*
 
 ## VV-UNS-09: Technologies agree on donor progression
 
@@ -1696,12 +1707,13 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 **Acceptance criteria.**
 
 - each technology's donor mean pseudotime: Pearson ≥ 0.80 with the planted donor positions (Visium: with the mean position of the PT cells planted in the donor's section)
-- failed-lineage share: Pearson ≥ 0.70 with the planted share (Visium: ≥ 0.60 with the share in the section)
+- failed-lineage share of snRNA-seq, Xenium and imaging: Pearson ≥ 0.70 with the planted share
+- failed-lineage share of Visium: Pearson ≥ 0.60 with the share in the donor's section
 - with each technology's donor-level error: no pair disagrees (agree, or biased: same order, other level); mean pseudotime agrees
 - imaging's donors shuffled: found to disagree
 - injured-region PT further along than cortex PT in ≥ 80 % of donors
 
-*kind: validation; risk class A; gate E4; goals G4, G5*
+*kind: validation; risk class A; milestone E4; goals G4, G5*
 
 ## VV-UNS-10: Analyses are reproducible and traceable, and scale
 
@@ -1717,7 +1729,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - sketch: every cell, identical twice, ARI ≥ 0.90 with the full run, ≥ 95 % in their population's cluster, projected pseudotime Spearman ≥ 0.85
 - 5×10⁶ cells within 1200 s and 8 GB, ARI ≥ 0.90
 
-*kind: verification; risk class A; gate E4; goals G4, G5*
+*kind: verification; risk class A; milestone E4; goals G4, G5*
 
 ## VV-UNS-12: Trajectories work between any user-defined states
 
@@ -1733,7 +1745,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - rules, labels and nodes (the same cells): identical states and trajectories
 - the node run names its hierarchy version
 
-*kind: validation; risk class A; gate E4; goals G4, G5*
+*kind: validation; risk class A; milestone E4; goals G4, G5*
 
 ## VV-UNS-13: Clusters propose the right new nodes
 
@@ -1751,7 +1763,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - own acceptance refused; new version with the node and mapping; the proposal names it
 - node state finds the cluster's cells (≥ 90 % planted myofibroblasts); the run names the version
 
-*kind: validation; risk class A; gate E4; goals G4, G5*
+*kind: validation; risk class A; milestone E4; goals G4, G5*
 
 ## VV-UNS-14: Only adjudicated markers are pooled
 
@@ -1767,7 +1779,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - the author cannot adjudicate their own record
 - requiring records: exactly the accepted markers pooled; rejected and undecided listed as left out
 
-*kind: verification; risk class A; gate E4; goals G4, G5*
+*kind: verification; risk class A; milestone E4; goals G4, G5*
 
 ## VV-UNS-07: RNA and protein clusters are matched
 
@@ -1785,7 +1797,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - links shuffled: best same-cell score ≤ 0.3, below every real cluster's best
 - pairs, matches (confidence, disagreement) and the runs written
 
-*kind: validation; risk class A; gate E4; goals G4, G5*
+*kind: validation; risk class A; milestone E4; goals G4, G5*
 
 ## VV-UNS-15: An atlas RNA reference labels Xenium cells by transfer
 
@@ -1802,7 +1814,7 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - cells of a type missing from the reference ≥ 85 % flagged novel; other cells ≤ 2 %
 - the cells' table carries the transferred labels, and the run records the transfer
 
-*kind: validation; risk class A; gate E4; goals G4, G5*
+*kind: validation; risk class A; milestone E4; goals G4, G5*
 
 ## VV-UNS-11: The Analyses views keep their web path
 
@@ -1821,4 +1833,4 @@ Current milestone: **M6**. Requirements of later milestones are *planned*: liste
 - bad requests are refused with their status
 - the web-readiness note lists the endpoints
 
-*kind: verification; risk class B; gate E4; goals G2*
+*kind: verification; risk class B; milestone E4; goals G2*

@@ -1,0 +1,111 @@
+name: macOS
+
+# CI's jobs on macOS, apart from the other systems (ci.yml): GitHub sometimes has no macOS machine
+# free and drops a job that never started. That turns only this workflow red, and
+# macos-retry.yml starts the dropped jobs again. A test that fails here is a real failure.
+# Pull requests test the newest Python. Pushes to main, the nightly run, manual runs and pull
+# requests that change this file test 3.10 to 3.12 and run the whole V&V suite as a test.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "47 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      python: ${{ steps.plan.outputs.python }}
+      full: ${{ steps.plan.outputs.full }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Changed files
+        if: github.event_name == 'pull_request'
+        run: git diff --name-only ${{ github.event.pull_request.base.sha }} HEAD | tee "$RUNNER_TEMP/changed.txt"
+      - id: plan
+        shell: python
+        run: |
+          import json, os
+          from pathlib import Path
+          changed = Path(os.environ["RUNNER_TEMP"], "changed.txt")
+          files = changed.read_text().split() if changed.exists() else []
+          full = os.environ["GITHUB_EVENT_NAME"] != "pull_request" or ".github/workflows/macos.yml" in files
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"python={json.dumps(['3.10', '3.11', '3.12'] if full else ['3.12'])}\n")
+              f.write(f"full={'true' if full else 'false'}\n")
+
+  test:
+    name: test (macos-latest, Python ${{ matrix.python }})
+    needs: plan
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ${{ fromJSON(needs.plan.outputs.python) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev,postgres,omics,pipelines,bayes,report,gui,server,unsupervised]"
+      # IBIF napari's processing code only (not napari), at the commit the fixtures were written with
+      - run: pip install --no-deps "ibif-napari @ git+https://github.com/CU-IBIF/Napari_Cellpose@c3bde203b66f8aabf362fe9f552a82fe3fe6325d"
+      - run: pytest -q -m "not vv_suite"
+
+  vv-suite:
+    # the V&V suite as a test, as in ci.yml: numerical differences between systems show here
+    name: V&V suite (macos-latest)
+    needs: plan
+    if: needs.plan.outputs.full == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,postgres,omics,pipelines,bayes,report,gui,server,unsupervised]" "vtea-core @ git+https://github.com/winfrees/vtea-python@76cee79094c5ac7b2a343d00ce547e22e6b152af#subdirectory=packages/vtea-core"
+      - run: pip install --no-deps "ibif-napari @ git+https://github.com/CU-IBIF/Napari_Cellpose@c3bde203b66f8aabf362fe9f552a82fe3fe6325d"
+      - run: pytest -q -m vv_suite
+
+  generator-determinism:
+    # VV-H-01: the same seed must give byte-identical truth on every operating system
+    name: generator hash (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: metaatlas-vv generate truth
+      - run: metaatlas-vv hash truth > hash-${{ matrix.os }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hash-${{ matrix.os }}
+          path: hash-${{ matrix.os }}.txt
+
+  generator-determinism-compare:
+    needs: generator-determinism
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hash-*
+          merge-multiple: true
+      - name: macOS and Linux give the same SHA-256
+        run: |
+          cat hash-*.txt
+          test "$(cat hash-*.txt | sort -u | wc -l)" -eq 1

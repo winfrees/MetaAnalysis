@@ -22,7 +22,7 @@ IBIF napari opens the same bundles for viewing, re-segmentation and post-Xenium 
   (re-segmented cells, phenotypes);
 - **shared test data:** both use the same synthetic bundle writer.
 
-**Status:** in progress (extension **E1**, after M7 and before or alongside M8). The
+**Status:** built on synthetic data (extension **E1**, after M7 and before or alongside M8). The
 requester's first answers are recorded in §0 (2026-11-29).
 
 **Step 1 is built** (2026-11-29):

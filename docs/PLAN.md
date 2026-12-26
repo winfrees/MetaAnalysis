@@ -595,8 +595,8 @@ gives the same tables as running it in napari, within the stated tolerances.
 - **Not yet:**
   - pipeline "Try on…" in the GUI (it is `metaatlas pipeline try` on the command line);
   - the run diff view (its endpoint exists).
-- **Exit:** the usability study (VV-UX-01) is still to come, so the strict V&V gate stays at M6
-  until it is done.
+- **Exit:** the usability study (VV-UX-01) is still to come. It needs people, so the strict V&V
+  gate, which covers every automated check, leaves it out.
 
 ### M8: Hardening and release 1.0 (~6 weeks)
 
@@ -620,6 +620,11 @@ browser image viewer for OME-Zarr in place of the napari drill-down; a public re
 atlas browser; more integration plug-ins; and federated queries across institutions.
 
 ### Extensions (2026-11-29)
+
+**Status (2026-12-26):** E1 to E4 are built on synthetic data, and their automated checks are in the
+strict V&V gate, with the criteria that fail listed in
+[vv/requirements.md](vv/requirements.md#known-failures). The next step for each is real data
+([real-data.md](real-data.md)).
 
 Planned after M7, before or alongside M8. Each has its own plan with tasks and V&V
 requirements; the requirements join the registry when the work starts. **E1 step 1 is

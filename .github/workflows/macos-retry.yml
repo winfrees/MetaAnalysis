@@ -1,0 +1,39 @@
+name: macOS retry
+
+# GitHub drops a macOS job when no machine is free ("The job was not acquired by Runner of type
+# hosted"). When that is the only reason a run of macos.yml did not pass, start its dropped jobs
+# again, up to 3 attempts in all. A job that failed, and a run cancelled by a newer push, are left
+# alone. This workflow runs from main and checks out no code.
+on:
+  workflow_run:
+    workflows: [macOS]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Start again the jobs that got no machine
+        run: |
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id) \(.conclusion)"')
+          echo "did not pass: ${jobs:-nothing}"
+          test -n "$jobs" || exit 0
+          while read -r id conclusion; do
+            if [ "$conclusion" != cancelled ] ||
+               ! gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message' | grep -q "not acquired by Runner"; then
+              echo "job $id ($conclusion) did not fail for want of a machine: nothing to start again"
+              exit 0
+            fi
+          done <<< "$jobs"
+          gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"
+          echo "started again"

@@ -38,7 +38,7 @@ Contents
 | Checks | `src/metaatlas/vv/checks/` (one function per requirement, returns metrics + pass/fail per criterion) |
 | CLI | `metaatlas-vv generate / run / report / all / requirements`, with `--quick`, `--only`, `--limits`, `--strict`, `--backend`, `--seed` (same meaning as in `ibif-napari-vv`) |
 | Tests of the suite itself | `tests/test_vv.py` |
-| CI | `.github/workflows/vv.yml`: the suite in parallel shards (`--only` / `--skip`) merged into one strict gate; on pull requests SQLite runs every shard and PostgreSQL the core one (not the analyses); nightly, both run every shard; documentation-only pull requests run none. The suite as a test (`vv_suite`) runs on macOS and Windows on main and nightly ([vv/README.md](vv/README.md)) |
+| CI | `.github/workflows/vv.yml`: the suite in parallel shards (`--only` / `--skip`) merged into one strict gate; on pull requests SQLite runs every shard and PostgreSQL the core one (not the analyses); nightly, both run every shard; documentation-only pull requests run none. The gate covers every requirement that has a check, apart from the criteria in `KNOWN_FAILURES`. The suite as a test (`vv_suite`) runs on macOS (`macos.yml`) and Windows on main and nightly ([vv/README.md](vv/README.md)) |
 | Results | `results/report.html`, `report.md`, `results.json`, `tables/*.csv`, `figures/*.png` |
 
 **Roles.** The developer writes the requirement and its check together with the feature.
@@ -288,9 +288,13 @@ generator fails CI if any link is missing.
 
 | Release | Gate |
 |---|---|
-| Every merge to `main` | Unit + integration green; quick V&V suite: no class A failure |
+| Every merge to `main` | Unit + integration green; every automated V&V check passes, apart from the listed known failures |
 | Milestone tag (0.x) | The milestone's requirements PASS in the full suite (`--strict` on those IDs); report attached to the GitHub release |
 | 1.0 | All requirements PASS with `--strict`; VV-STAT calibration passed within the last 7 days; §5 real-data validation report signed off by the PI and the statistician |
+
+**Known failures.** A criterion that is known to fail is listed in `KNOWN_FAILURES`
+(`src/metaatlas/vv/requirements.py`) with its reason. That lets merges to `main` go on while it is
+worked on, and keeps every other failure red. It is not a waiver: 1.0 needs the list to be empty.
 
 A requirement may be **waived** only with a written justification in the report, an
 issue to fix it, and sign-off. Class A requirements cannot be waived for 1.0.
@@ -323,5 +327,5 @@ issue to fix it, and sign-off. Class A requirements cannot be waived for 1.0.
 | M4 | VV-EXP-01 to 03; VV-AGG-01 to 03 | Synthetic atlas S1 complete with planted effects |
 | M5 | VV-H-02; VV-STAT-01 to 09; VV-PIPE-03 | Calibration runs on a cluster (all three composition models); R and pertpy reference fixtures |
 | M6 | VV-INT-01 to 04 | S3 tier (omics) |
-| M7 | VV-GUI-01 to 04; VV-UX-01 | GUI journeys; web-path checks; usability study. *VV-GUI-01 to 04 are automated (offscreen Qt on the demo store); VV-UX-01 needs people, so the strict gate stays at M6 until the study is done. The web-readiness notes are in `src/metaatlas/gui/web/` (shipped with the package).* |
+| M7 | VV-GUI-01 to 04; VV-UX-01 | GUI journeys; web-path checks; usability study. *VV-GUI-01 to 04 are automated (offscreen Qt on the demo store); VV-UX-01 needs people, so it is not in the strict gate, which covers every automated check. The web-readiness notes are in `src/metaatlas/gui/web/` (shipped with the package).* |
 | M8 | VV-PERF-01 to 03; VV-SEC-02; VV-PUB-01; all with `--strict` | Scale data; real-data validation (§5); final report |

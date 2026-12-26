@@ -35,7 +35,7 @@ IBIF napari already computes neighbourhoods on cell-resolved data:
 metaatlas reads those, and computes the spot-matched windows itself so that every modality
 uses the same geometry.
 
-**Status:** in progress (extension **E3**). It extends M6, after E2 (Visium import and
+**Status:** built on synthetic data, with the open items named below (extension **E3**). It extends M6, after E2 (Visium import and
 deconvolution) and E1.3 / E1.6 (expression store, pseudobulk). The requester's answers are
 recorded in §0.
 

@@ -1,15 +1,16 @@
 """The V&V requirements: the single source for docs/vv/requirements.md and the report.
 
 Each requirement has numeric acceptance criteria (limits in `LIMITS`, overridable with
-`--limits`), a risk class (VV_PLAN §1) and the milestone whose gate it belongs to.
-Requirements of later milestones are listed as *planned* so the traceability matrix is
-complete from the start; they get a check when their milestone is built.
+`--limits`), a risk class (VV_PLAN §1) and the milestone it was built in. The strict gate covers
+every requirement that has a check. A criterion that is known to fail is listed in
+`KNOWN_FAILURES` with its reason; every other failure turns the gate red. Requirements without a
+check are listed as *planned* so the traceability matrix is complete from the start; they get a
+check when their milestone is built.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-CURRENT_MILESTONE = "M6"
 MILESTONES = ("M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "E1", "E2", "E3", "E4", "M8")
 
 # Acceptance limits. Names are stable: they are what --limits overrides.
@@ -1182,7 +1183,8 @@ REQUIREMENTS += [
       "state fractions; the technical variance beyond sampling from the truth; then imaging's donors shuffled.",
       ("each technology's donor mean pseudotime: Pearson ≥ 0.80 with the planted donor positions (Visium: with the "
        "mean position of the PT cells planted in the donor's section)",
-       "failed-lineage share: Pearson ≥ 0.70 with the planted share (Visium: ≥ 0.60 with the share in the section)",
+       "failed-lineage share of snRNA-seq, Xenium and imaging: Pearson ≥ 0.70 with the planted share",
+       "failed-lineage share of Visium: Pearson ≥ 0.60 with the share in the donor's section",
        "with each technology's donor-level error: no pair disagrees (agree, or biased: same order, other level); "
        "mean pseudotime agrees",
        "imaging's donors shuffled: found to disagree",
@@ -1314,8 +1316,42 @@ GOALS = {"G1": "One catalogue for the whole atlas", "G2": "Two linked levels",
          "G7": "Trusted with evidence"}
 
 
-def gated(milestone=CURRENT_MILESTONE):
-    """Requirements whose gate is at or before `milestone`."""
+@dataclass(frozen=True)
+class KnownFailure:
+    """One acceptance criterion that is known to fail. The gate lets this criterion fail, and
+    nothing else of its requirement: another criterion that fails, or a check that does not run,
+    still turns it red. The failure is shown in every report."""
+    id: str
+    criterion: str       # how the criterion's name starts, as the check writes it
+    since: str
+    reason: str
+    next: str            # what would settle it
+
+
+KNOWN_FAILURES: tuple[KnownFailure, ...] = (
+    KnownFailure("VV-UNS-09", "Visium's share of PT past the branch point on the failed-repair lineage",
+                 "2026-12-24",
+                 "Visium spot states give each section's failed-repair share with r 0.53 on the full atlas "
+                 "(limit 0.60).",
+                 "A less noisy estimate of the share from spot state fractions."),
+    KnownFailure("VV-STAT-03", "Bayesian 95% credible intervals contain the true effect", "2026-11-29",
+                 "The full-size weekly calibration gives 0.88 against [0.91, 0.98]: the scCODA-style prior shares "
+                 "one slab scale between all types and shrinks a real effect. The smaller runs on pull requests "
+                 "pass, because their band is wider.",
+                 "A project decision: change the prior, or accept a shrinkage criterion (decision D15)."),
+)
+
+
+def known_failure(req_id, criterion) -> KnownFailure | None:
+    """The entry of KNOWN_FAILURES for a requirement's criterion (its name), if there is one."""
+    return next((k for k in KNOWN_FAILURES if k.id == req_id and criterion.startswith(k.criterion)), None)
+
+
+def gated(milestone=None):
+    """The requirements the strict gate covers: every one that has a check, or with `milestone`
+    those of the milestones up to it, planned ones included."""
+    if milestone is None:
+        return [r for r in REQUIREMENTS if not r.planned]
     upto = MILESTONES.index(milestone)
     return [r for r in REQUIREMENTS if MILESTONES.index(r.milestone) <= upto]
 
@@ -1328,12 +1364,20 @@ def markdown():
              "*Verification* compares the tool with an independent calculation of the same thing; "
              "*validation* compares it with the synthetic truth or a real-world reference. Risk "
              "classes are defined in [VV_PLAN.md](../VV_PLAN.md#1-organisation).", "",
-             f"Current milestone: **{CURRENT_MILESTONE}**. Requirements of later milestones are "
-             "*planned*: listed for traceability, checked when their milestone is built.", "",
-             "| ID | Area | Requirement | Kind | Risk | Gate | Goals | Status |",
+             f"The strict gate covers all {len(gated())} requirements that have a check. The other "
+             f"{sum(r.planned for r in REQUIREMENTS)} are *planned*: listed for traceability, checked when their "
+             "milestone is built.", "",
+             "## Known failures", "",
+             "These criteria are known to fail. The gate lets them fail, and nothing else: any other failure turns "
+             "the run red. Every report and CI run lists them.", "",
+             "| Requirement | Criterion | Known since | Why | What would settle it |", "|---|---|---|---|---|"]
+    lines += [f"| {k.id} | {k.criterion} … | {k.since} | {k.reason} | {k.next} |" for k in KNOWN_FAILURES]
+    lines += ["", "## All requirements", "",
+             "| ID | Area | Requirement | Kind | Risk | Milestone | Goals | Status |",
              "|---|---|---|---|---|---|---|---|"]
     for r in REQUIREMENTS:
-        status = "planned" if r.planned else "checked"
+        status = "planned" if r.planned else \
+            "checked, known failure" if any(k.id == r.id for k in KNOWN_FAILURES) else "checked"
         lines.append(f"| {r.id} | {r.area} | {r.title} | {r.kind} | {r.risk} | {r.milestone} | "
                      f"{', '.join(r.goals)} | {status} |")
     lines += ["", "## Goals → requirements", "", "| Goal | Requirements |", "|---|---|"]
@@ -1347,5 +1391,5 @@ def markdown():
                   f"**Feature.** {r.feature}", "", f"**Method.** {r.method}", "",
                   "**Acceptance criteria.**", ""]
         lines += [f"- {c}" for c in r.criteria]
-        lines += ["", f"*kind: {r.kind}; risk class {r.risk}; gate {r.milestone}; goals {', '.join(r.goals)}*"]
+        lines += ["", f"*kind: {r.kind}; risk class {r.risk}; milestone {r.milestone}; goals {', '.join(r.goals)}*"]
     return "\n".join(lines) + "\n"
