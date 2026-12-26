@@ -1611,10 +1611,34 @@ def uns14_markers(ctx: Context) -> Result:
     return res
 
 
+def _peak_gb() -> float:
+    """The most memory this process has held at once, in GB."""
+    import sys
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):                     # PROCESS_MEMORY_COUNTERS
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+                (k, ctypes.c_size_t) for k in (
+                    "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
+                    "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        ask = kernel.K32GetProcessMemoryInfo
+        ask.argtypes, ask.restype = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD], wintypes.BOOL
+        c = Counters(cb=ctypes.sizeof(Counters))
+        if not ask(kernel.GetCurrentProcess(), ctypes.byref(c), c.cb):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return c.PeakWorkingSetSize / 1024 ** 3
+    import resource
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak / 1024 ** (3 if sys.platform == "darwin" else 2)      # macOS gives bytes, Linux kB
+
+
 def _scale_test(n, sketch, dims, types, batches, seed=0) -> dict:
     """Sketch and project `n` synthetic cells (Gaussian types with batch shifts, float32) through
     the same functions an analysis uses; time, peak memory and the projected clusters' ARI."""
-    import resource
     import time
 
     from sklearn.metrics import adjusted_rand_score
@@ -1647,7 +1671,7 @@ def _scale_test(n, sketch, dims, types, batches, seed=0) -> dict:
     nn = SK.neighbours(H, Ha, 15)
     lab, conf = SK.vote(lab_s, nn)
     seconds = time.perf_counter() - t0
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2   # GB (Linux: kB)
+    peak = _peak_gb()
     sub = rng.choice(n, min(n, 1_000_000), replace=False)
     return {"cells": n, "sketch": len(sk), "seconds": seconds, "fit_seconds": t_fit, "peak_gb": peak,
             "ari": float(adjusted_rand_score(truth[sub], lab[sub])), "clusters": int(lab_s.max() + 1),

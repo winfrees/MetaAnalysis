@@ -88,6 +88,14 @@ def test_gate_covers_every_check_and_allows_only_known_failures():
     assert known({"requirements": [_entry(k.id, (name, True))]}) == ([], [k.id])
 
 
+def test_peak_memory_is_in_gb_on_every_system():
+    import numpy as np
+
+    from metaatlas.vv.checks.unsupervised import _peak_gb
+    held = np.ones(40_000_000)                                 # 0.3 GB
+    assert held.nbytes / 1024 ** 3 < _peak_gb() < 64
+
+
 def test_r_fixtures_are_compared_within_a_tolerance():
     import importlib.util
 
