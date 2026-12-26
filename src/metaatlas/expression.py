@@ -105,6 +105,7 @@ class ExpressionStore:
         _create(g, "indices", m.indices.astype(np.int32))
         _create(g, "indptr", m.indptr.astype(np.int64))
         feats = features.reset_index(drop=True)[["id", "name", "type"]].astype(str)
+        feats["name"] = _unique_names(feats)
         feats.to_parquet(tmp / "features.parquet", index=False)
         pd.DataFrame({"cell_id": [str(c) for c in cell_ids]}).to_parquet(tmp / "cells.parquet", index=False)
         names = []
@@ -249,6 +250,22 @@ class ExpressionStore:
             out = out[[(u, c) in present.index for u, c in zip(out["unit"], out["cell_type"], strict=True)]]
             out["datasets"] = out["datasets"].fillna(0).astype(int)
         return out.reset_index(drop=True)
+
+
+def _unique_names(feats) -> list[str]:
+    """Gene names with repeats told apart as Seurat does: TBCE, TBCE.1. About ten symbols of a human
+    genome annotation belong to two Ensembl genes, which must not be read or summed as one."""
+    gene = feats["type"].to_numpy() == GENE_TYPE
+    names = feats["name"].tolist()
+    taken, seen = {n for n, g in zip(names, gene, strict=True) if g}, set()
+    for i in np.flatnonzero(gene):
+        base, name, k = names[i], names[i], 0
+        while name in seen or (k and name in taken):
+            k += 1
+            name = f"{base}.{k}"
+        seen.add(name)
+        names[i] = name
+    return names
 
 
 def _digest(folder) -> str:

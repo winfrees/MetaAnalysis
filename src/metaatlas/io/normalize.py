@@ -125,6 +125,7 @@ def normalize(raw: RawTable, ds: dict, channels: list[dict], adapter: str) -> Ob
     dictionary = []
     features: dict[str, pd.Series] = {}
     have_id = False
+    unmatched: dict[str, str | int | None] = {}     # intensity columns without a channel record
 
     def is_primary(col):
         return not col.objects or not primary or col.objects == primary
@@ -183,7 +184,7 @@ def normalize(raw: RawTable, ds: dict, channels: list[dict], adapter: str) -> Ob
             marker = (ch.get("marker") or ch["name"]) if ch else str(col.channel)
             cname = f"{objects}: {marker} {stat}"
             if ch is None:
-                notes.append(f"{ds['id']}: channel {col.channel!r} has no channel record; kept as {cname!r}")
+                unmatched[cname] = col.channel
             if cname in features:
                 raise AdapterError(f"{ds['id']}: two columns map to {cname!r} (two channels with marker "
                                    f"{marker!r}?); give the channels distinct markers")
@@ -212,6 +213,11 @@ def normalize(raw: RawTable, ds: dict, channels: list[dict], adapter: str) -> Ob
         features[cname] = s.reset_index(drop=True)
         dictionary.append(_entry(cname, col.kind, col, col.unit, name, adapter, stat=stat or name))
 
+    if len(unmatched) > 3:                          # a whole panel: one note, not one per marker
+        notes.append(f"{ds['id']}: {len(unmatched)} channels have no channel record; kept under their own names "
+                     f"({', '.join(map(str, unmatched.values()))})")
+    else:
+        notes += [f"{ds['id']}: channel {ch!r} has no channel record; kept as {cname!r}" for cname, ch in unmatched.items()]
     if not have_id:
         out["object_id"] = pd.Series(np.arange(1, n + 1, dtype="int64"))
         notes.append(f"{ds['id']}: no object ID column; objects numbered 1..{n} in table order")
