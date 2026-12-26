@@ -1178,6 +1178,18 @@ def progression_long(ctx: Context, seed=0):
     return ctx.memo["e4p"]
 
 
+def section_truth(folder, datasets) -> pd.DataFrame:
+    """Per donor, what the donor's Visium sections hold in their spots under tissue: the planted
+    PT cells' mean position (`mean_s`) and, of those past the branch point, the share on the
+    failed-repair lineage (`failed`)."""
+    donor = _donor_of(folder)
+    t = pd.concat([pd.read_csv(folder / "truth" / "s5" / f"{d}.spots.csv").assign(donor=donor[d]) for d in datasets])
+    t = t[t["in_tissue"] == 1]
+    g = t.assign(s=t["mean_s"] * t["n:PT"]).groupby("donor")[["s", "n:PT", "n:PT failed", "n:PT repaired"]].sum()
+    return pd.DataFrame({"mean_s": g["s"] / g["n:PT"],
+                         "failed": g["n:PT failed"] / (g["n:PT failed"] + g["n:PT repaired"])})
+
+
 def _oracle_technical(long, planted) -> dict:
     """Per technology and measure, the donor-level error variance beyond sampling that the truth
     shows: the residual variance of the donors' values about their line on the planted values, less
@@ -1198,34 +1210,44 @@ def _oracle_technical(long, planted) -> dict:
 
 def uns09_progression(ctx: Context) -> Result:
     """VV-UNS-09 (E4.10): the technologies agree on each donor's progression along PT repair,
-    within what sampling allows; each follows the planted donor positions; a technology with its
-    donors shuffled is found to disagree; and the trajectory reads in the tissue (Visium domains)."""
+    within what sampling allows; each follows the planted donor positions (Visium: what its own
+    sections hold); a technology with its donors shuffled is found to disagree; and the trajectory reads in the tissue (Visium domains)."""
     from ...unsupervised import progression as P
     res = Result()
     lim = ctx.limits
     long, planted, spots = progression_long(ctx)
     techs = list(dict.fromkeys(long["technology"]))
-    # each technology against the planted donor means
+    # each technology against the planted donor means; Visium against the cells planted in its sections, whose
+    # regions differ from section to section at the same donor position
+    vfolder, _, vsummary, _ = visium(ctx)
+    section = section_truth(vfolder, vsummary["visium"]["datasets"])
     rows = []
     for tech in techs:
         for meas, col in ((P.PSEUDOTIME, "mean_s"), ("share PT failed", "failed")):
             v = long[(long["technology"] == tech) & (long["measure"] == meas)].set_index("unit")["value"].dropna()
             if len(v) < 3:
                 continue
+            own = section if tech == "visium" else planted
             rows.append({"technology": tech, "measure": meas, "donors": len(v),
-                         "pearson_r": float(np.corrcoef(v, planted.loc[v.index, col])[0, 1])})
+                         "against": "section" if tech == "visium" else "donor",
+                         "pearson_r": float(np.corrcoef(v, own.loc[v.index, col])[0, 1]),
+                         "pearson_r_donor": float(np.corrcoef(v, planted.loc[v.index, col])[0, 1])})
     tt = pd.DataFrame(rows)
+
+    def told(r):
+        return f" (against the donor's planted value {r.pearson_r_donor:.3f})" if r.against == "section" else ""
     res.tables["uns09_truth"] = tt
     pt = tt[tt["measure"] == P.PSEUDOTIME]
-    res.add(f"each technology's donor mean pseudotime follows the planted donor positions (Pearson ≥ "
-            f"{lim['uns09_truth']})", len(pt) == len(techs) and (pt["pearson_r"] >= lim["uns09_truth"]).all(),
-            "; ".join(f"{r.technology}: r {r.pearson_r:.3f} ({r.donors} donors)" for r in pt.itertuples()))
+    res.add(f"each technology's donor mean pseudotime follows the planted donor positions (Visium: the mean "
+            f"position of the PT cells in the donor's section; Pearson ≥ {lim['uns09_truth']})", len(pt) == len(techs) and (pt["pearson_r"] >= lim["uns09_truth"]).all(),
+            "; ".join(f"{r.technology}: r {r.pearson_r:.3f} ({r.donors} donors){told(r)}" for r in pt.itertuples()))
     sh = tt[tt["measure"] == "share PT failed"]
     lim_of = {tch: lim["uns09_share_spots"] if tch == "visium" else lim["uns09_share"] for tch in techs}
     res.add(f"each technology's share of PT past the branch point on the failed-repair lineage follows the planted "
-            f"share (Pearson ≥ {lim['uns09_share']}; Visium, from spot state fractions, ≥ {lim['uns09_share_spots']})",
+            f"share (Pearson ≥ {lim['uns09_share']}; Visium, from spot state fractions, the share in the donor's "
+            f"section, ≥ {lim['uns09_share_spots']})",
             len(sh) == len(techs) and all(r.pearson_r >= lim_of[r.technology] for r in sh.itertuples()),
-            "; ".join(f"{r.technology}: r {r.pearson_r:.3f}" for r in sh.itertuples()))
+            "; ".join(f"{r.technology}: r {r.pearson_r:.3f}{told(r)}" for r in sh.itertuples()))
     # concordance between technologies, against the range expected with each technology's donor-level
     # error: the bootstrap's sampling variance plus the technical variance the truth shows (S5 has one
     # section per donor and technology, so replicate_variance has nothing to estimate it from)
