@@ -1,6 +1,6 @@
 # MetaAnalysis: a multimodal tissue atlas workbench
 
-**Status: milestones M1 (catalogue) to M6 (multimodal integration) built; M7 (GUI) built, waiting for its usability study.** See [Status](#status).
+**Status: milestones M1 (catalogue) to M6 (multimodal integration) built; M7 (GUI) built, waiting for its usability study; extensions E1 to E4 (Xenium, Visium and single-cell views, tissue niches, unsupervised analysis) and cell typing built on synthetic data. Real data is the next step.** See [Status](#status).
 
 MetaAnalysis is a desktop and server tool for meta-analysis across many tissue datasets,
 in the style of a multimodal tissue atlas. Its levels are:
@@ -41,7 +41,17 @@ donor, not the cell, as the unit of replication.
 | M5 Statistics | Built: propeller-style, Dirichlet-multinomial and Bayesian (scCODA-style) composition models with an agreement view; mixed and donor-mean feature models; spatial neighbourhood enrichment; multiple testing; power by simulation; per-run statistics report. Checked against R (limma, lme4, dirmult) and calibrated by simulation. V&V gate M5 (41 requirements) |
 | M6 Integration | Built: atlas cell type hierarchy with CL terms and label mappings per source (1:1, subtypes, coarsening, unmapped with reasons); donor × modality table with explicit missingness; Lin's CCC and Bland–Altman concordance with hierarchical bias tests; integration plug-ins (built-in PCA); tier S3 of the synthetic atlas (snRNA-seq with planted dissociation bias). V&V gate M6 (45 requirements) |
 | M7 GUI | Built: the desktop application (`metaatlas gui`) with nine sections (atlas, cohorts, datasets, pipelines, experiment designer, runs, results, integration, export), drill-down from plots to donors and datasets, Open in IBIF napari; the REST server (`metaatlas serve`) with the same service, contract-tested; plots as Vega-Lite specifications; user guide with generated screenshots. VV-GUI-01 to 04 pass; the usability study (VV-UX-01) is to come |
+| E1 Xenium | Built: bundle reader, expression store, QC, pseudobulk models matched to limma and edgeR, Xenium in integration, RNA against protein per donor, GUI views. Open: post-Xenium registration, a check of the formats on real bundles ([docs/xenium.md](docs/xenium.md)) |
+| E2 Single-cell and Visium views | Built: embeddings, dot plots, donor-aware violins, Visium spot maps and tiles, deconvolution import and method pipelines. The method wrappers have not yet run against every installed method ([docs/visium.md](docs/visium.md), [docs/deconvolution.md](docs/deconvolution.md)) |
+| E3 Niches | Built: niches from imaging, Xenium and Visium windows, their abundance and expression between cohorts, adjacent sections compared spot by spot ([docs/integration.md](docs/integration.md)) |
+| E4 Unsupervised analysis | Built: integration, clustering, trajectories, spatial domains, label transfer, progression across technologies. One known failure, on Visium ([docs/unsupervised.md](docs/unsupervised.md)) |
+| Cell typing | Built: types cells that arrive without labels, through [celltype-runner](https://github.com/winfrees/celltype-runner) (CELESTA, TACIT, SingleR, RCTD, or learned from labelled cells). No automated V&V requirement yet, and no method is accurate enough to use unchecked ([docs/cell-typing.md](docs/cell-typing.md)) |
 | M8 | Not started |
+
+**Validation.** Every one of the 100 automated checks is in the strict gate, so a green run means
+that they all passed, apart from the criteria listed openly as
+[known failures](docs/vv/requirements.md#known-failures) (2 at present). The checks use synthetic
+data: they do not show how the tool performs on real tissue.
 
 ## Quick start
 

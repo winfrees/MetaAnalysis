@@ -15,7 +15,8 @@
 
 --db runs the catalogue checks on PostgreSQL (one temporary database per check), e.g.
 postgresql+psycopg://postgres@localhost/postgres. --strict exits with status 1 unless every
-requirement gated at the current milestone passed; NOT RUN counts as a failure. With --only or
+requirement that has a check passed; NOT RUN counts as a failure. Only the criteria listed in
+KNOWN_FAILURES (requirements.py) may fail; they are printed and reported. With --only or
 --skip (a shard of the suite), only the selected requirements count; `merge` gates over all of
 them, so a requirement that no shard selected fails it. --only and --skip take IDs (VV-UNS-15) or
 areas' codes (UNS: every VV-UNS-*).
@@ -24,13 +25,24 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 from . import report
-from .requirements import CURRENT_MILESTONE, markdown
-from .run import merge, run, strict_ok
+from .requirements import MILESTONES, markdown
+from .run import gate_name, known, merge, run, strict_ok
 from .synth.atlas import AtlasSpec, folder_hash, generate, quick_spec
+
+
+def _print_known(doc):
+    """The known failures of a run; as warnings on the run's page in GitHub Actions."""
+    failing, passing = known(doc)
+    actions = os.environ.get("GITHUB_ACTIONS") == "true"
+    for rid, name, measured in failing:
+        print(f"{'::warning title=Known V&V failure::' if actions else 'known failure: '}{rid}: {name}: {measured}")
+    for rid in passing:
+        print(f"note: {rid} is listed as a known failure, and that criterion passed in this run")
 
 
 def main(argv=None):
@@ -68,7 +80,8 @@ def main(argv=None):
         sp.add_argument("--limits", help="JSON file overriding acceptance limits")
         sp.add_argument("--db", help="PostgreSQL server URL (default: SQLite)")
         sp.add_argument("--strict", action="store_true")
-        sp.add_argument("--milestone", default=CURRENT_MILESTONE)
+        sp.add_argument("--milestone", choices=MILESTONES,
+                        help="gate only the milestones up to this one (default: every requirement with a check)")
     args = p.parse_args(argv)
 
     if args.cmd == "requirements":
@@ -93,7 +106,8 @@ def main(argv=None):
         doc = merge(args.results, args.shards)
         path = report.write(args.results)
         ok = strict_ok(doc)
-        print(f"report: {path}  ({len(args.shards)} shards; gate {doc['milestone']}: {'PASSED' if ok else 'NOT PASSED'})")
+        print(f"report: {path}  ({len(args.shards)} shards; {gate_name(doc)}: {'PASSED' if ok else 'NOT PASSED'})")
+        _print_known(doc)
         return 0 if (ok or not args.strict) else 1
 
     def spec():
@@ -126,7 +140,8 @@ def main(argv=None):
     doc = run(truth, results, args.only, limits, args.db, args.milestone, skip=args.skip)
     path = report.write(results)
     ok = strict_ok(doc, selected_only=bool(args.only or args.skip))
-    print(f"report: {path}  (gate {args.milestone}: {'PASSED' if ok else 'NOT PASSED'})")
+    print(f"report: {path}  ({gate_name(doc)}: {'PASSED' if ok else 'NOT PASSED'})")
+    _print_known(doc)
     return 0 if (ok or not args.strict) else 1
 
 

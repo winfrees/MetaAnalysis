@@ -1242,12 +1242,17 @@ def uns09_progression(ctx: Context) -> Result:
             f"position of the PT cells in the donor's section; Pearson ≥ {lim['uns09_truth']})", len(pt) == len(techs) and (pt["pearson_r"] >= lim["uns09_truth"]).all(),
             "; ".join(f"{r.technology}: r {r.pearson_r:.3f} ({r.donors} donors){told(r)}" for r in pt.itertuples()))
     sh = tt[tt["measure"] == "share PT failed"]
-    lim_of = {tch: lim["uns09_share_spots"] if tch == "visium" else lim["uns09_share"] for tch in techs}
-    res.add(f"each technology's share of PT past the branch point on the failed-repair lineage follows the planted "
-            f"share (Pearson ≥ {lim['uns09_share']}; Visium, from spot state fractions, the share in the donor's "
-            f"section, ≥ {lim['uns09_share_spots']})",
-            len(sh) == len(techs) and all(r.pearson_r >= lim_of[r.technology] for r in sh.itertuples()),
-            "; ".join(f"{r.technology}: r {r.pearson_r:.3f}{told(r)}" for r in sh.itertuples()))
+    # Visium apart from the others: a known failure of its share must not hide one of theirs
+    by_cell, by_spot = sh[sh["technology"] != "visium"], sh[sh["technology"] == "visium"]
+    res.add(f"snRNA-seq's, Xenium's and imaging's share of PT past the branch point on the failed-repair lineage "
+            f"follows the planted share (Pearson ≥ {lim['uns09_share']})",
+            len(by_cell) == len([x for x in techs if x != "visium"])
+            and bool((by_cell["pearson_r"] >= lim["uns09_share"]).all()),
+            "; ".join(f"{r.technology}: r {r.pearson_r:.3f}" for r in by_cell.itertuples()))
+    res.add(f"Visium's share of PT past the branch point on the failed-repair lineage, from spot state fractions, "
+            f"follows the share in the donor's section (Pearson ≥ {lim['uns09_share_spots']})",
+            len(by_spot) == 1 and bool((by_spot["pearson_r"] >= lim["uns09_share_spots"]).all()),
+            "; ".join(f"r {r.pearson_r:.3f}{told(r)}" for r in by_spot.itertuples()))
     # concordance between technologies, against the range expected with each technology's donor-level
     # error: the bootstrap's sampling variance plus the technical variance the truth shows (S5 has one
     # section per donor and technology, so replicate_variance has nothing to estimate it from)

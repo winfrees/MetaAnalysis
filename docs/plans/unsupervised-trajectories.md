@@ -25,8 +25,8 @@ It also adds **integrated deliverables** that combine technologies (§2D). Throu
 atlas's rule: embeddings, clusters and pseudotime describe the cells, but **every comparison
 between cohorts is made on donor-level summaries**, with the models of M5 and E1.6 (PLAN §6).
 
-**Status:** a plan, requested on 2026-12-01. The requester's answers are recorded in §0
-(2026-12-06). It is proposed as extension **E4**. It needs E1 (the expression store and the
+**Status:** built on synthetic data (2026-12-22); requested on 2026-12-01. The requester's answers are recorded in §0
+(2026-12-06). It is extension **E4**. It needs E1 (the expression store and the
 pseudobulk model) and parts of E2 (the Visium import and the embedding views), and uses E3
 (niches) where available.
 

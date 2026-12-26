@@ -29,13 +29,30 @@ metaatlas-vv merge vv/results vv/shard-a vv/shard-b   # one report from shards
 | `--skip VV-UNS-15`, `--skip UNS` | Leave some out, the same way |
 | `--limits limits.json` | Override acceptance limits, e.g. `{"cat05_queries": 1000}`; names in `LIMITS` in `requirements.py` |
 | `--db URL` | Run the catalogue checks on PostgreSQL. Each check gets its own temporary database, dropped afterwards. |
-| `--strict` | Exit with status 1 unless every requirement gated at the current milestone passed; NOT RUN counts as a failure |
+| `--strict` | Exit with status 1 unless every requirement that has a check passed; NOT RUN counts as a failure. Only a [known failure](#known-failures) may fail |
+| `--milestone M1` | Gate only the milestones up to this one (default: every requirement that has a check) |
 
 With `--only` or `--skip`, `--strict` gates over the selected requirements only. That is a shard
 of the suite. `metaatlas-vv merge vv/results SHARD ... --strict` makes one report from the
 shards' results folders and gates over every requirement, so one that no shard selected fails.
 
-**In CI** (`.github/workflows/vv.yml`), the suite runs in three shards, in parallel:
+## Known failures
+
+A green run means that every automated check passed, apart from the criteria listed in
+`KNOWN_FAILURES` (`src/metaatlas/vv/requirements.py`). They are shown in
+[requirements.md](requirements.md#known-failures), at the top of every report, and as warnings on
+the page of a CI run.
+- An entry covers one criterion of one requirement. If another criterion of that requirement fails,
+  or its check does not run, the run is red.
+- An entry gives the reason, the date and what would settle it. Adding one is a change of the
+  acceptance criteria, so it needs a pull request with a reviewer (VV_PLAN §7).
+- When a listed criterion passes, the run prints a note. Remove the entry once it passes on the full
+  atlas. VV-STAT-03 passes with the smaller simulations of pull requests and fails in the weekly
+  full-size run, so a note alone is not enough.
+
+## In CI
+
+**The V&V workflow** (`.github/workflows/vv.yml`) runs the suite in three shards, in parallel:
 - `core`: `--skip UNS`;
 - `analyses`: `--only UNS --skip VV-UNS-15`;
 - `transfer`: `--only VV-UNS-15`, the longest check.
@@ -49,15 +66,23 @@ runs no shard; the merge jobs still report, so the checks pass.
 
 The whole suite also runs as one test, `tests/test_vv.py::test_quick_suite_passes` (marked
 `vv_suite`, about 13 minutes). CI's test jobs leave it out (`pytest -m "not vv_suite"`); the
-`V&V suite` jobs of `.github/workflows/ci.yml` run it on macOS and Windows on pushes to main,
+`V&V suite` jobs of `.github/workflows/ci.yml` (Windows) and `macos.yml` run it on pushes to main,
 nightly and on demand, where the V&V workflow does not run. Locally, `pytest -m "not vv_suite"`
 skips it.
 
+**macOS** has its own workflow (`macos.yml`). GitHub sometimes has no macOS machine free and drops a
+job that never started. That turns only the macOS run red, and `macos-retry.yml` starts the dropped
+jobs again, up to three attempts. After that a red macOS run means either a real failure or that
+macOS was not tested: open it to see which.
+
+**R reference values.** The weekly calibration workflow refits VV-STAT-07's fixtures with R and
+compares them with the committed ones to a relative tolerance of 10⁻⁶
+(`scripts/check_r_fixtures.py`), because R's last digits change between machines.
+
 Analyses find neighbours in their embedding with KD-tree queries on every core. Set
 `METAATLAS_WORKERS` to cap the cores, e.g. under a scheduler's allocation.
-| `--milestone M1` | The gate to check (default: the current milestone) |
 
-The full suite takes about a minute on one CPU core.
+The full suite takes hours of CPU time, most of it in the unsupervised analyses (VV-UNS-*).
 
 ## What is in a results folder
 

@@ -38,4 +38,4 @@ jobs:
       - run: pip install -e .
       - run: python scripts/make_stats_fixtures.py
       - name: R gives the committed reference values
-        run: git diff --exit-code -- src/metaatlas/vv/fixtures/stats/*_r.csv
+        run: python scripts/check_r_fixtures.py

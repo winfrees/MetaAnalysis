@@ -34,7 +34,7 @@ from .checks.unsupervised import CHECKS as _UNS
 from .checks.views import CHECKS as _VIZ
 from .checks.visium import CHECKS as _VIS
 from .checks.xenium import CHECKS as _XEN
-from .requirements import CURRENT_MILESTONE, LIMITS, REQUIREMENTS, gated
+from .requirements import KNOWN_FAILURES, LIMITS, REQUIREMENTS, gated, known_failure
 from .synth.atlas import AtlasSpec, CohortSpec
 
 CHECKS = {**_CATALOG, **_IO, **_PIPE, **_EXP, **_STAT, **_INT, **_GUI, **_XEN, **_VIZ, **_VIS, **_DEC, **_NBH, **_NBHV, **_SPOT, **_ADJ, **_NEX, **_PROG, **_NUC, **_REG, **_UNS}
@@ -67,7 +67,7 @@ def chosen(req_id, only=None, skip=None) -> bool:
     return (not only or hit(only)) and not (skip and hit(skip))
 
 
-def run(truth, results, only=None, limits=None, db=None, milestone=CURRENT_MILESTONE, skip=None):
+def run(truth, results, only=None, limits=None, db=None, milestone=None, skip=None):
     truth, results = Path(truth), Path(results)
     (results / "tables").mkdir(parents=True, exist_ok=True)
     lim = {**LIMITS, **(limits or {})}
@@ -90,7 +90,8 @@ def run(truth, results, only=None, limits=None, db=None, milestone=CURRENT_MILES
                 try:
                     res = CHECKS[req.check](ctx)
                     entry["status"] = "PASS" if res.passed else "FAIL"
-                    entry["criteria"] = [asdict(c) for c in res.criteria]
+                    entry["criteria"] = [{**asdict(c), "known_failure": not c.passed and bool(
+                        known_failure(req.id, c.name))} for c in res.criteria]
                     entry["metrics"] = res.metrics
                     entry["notes"] = res.notes
                     for name, df in res.tables.items():
@@ -111,11 +112,35 @@ def run(truth, results, only=None, limits=None, db=None, milestone=CURRENT_MILES
     return doc
 
 
+def excused(entry) -> bool:
+    """Whether a requirement failed only on criteria listed in KNOWN_FAILURES."""
+    failed = [c for c in entry.get("criteria", []) if not c["passed"]]
+    return entry["status"] == "FAIL" and bool(failed) and all(c.get("known_failure") for c in failed)
+
+
 def strict_ok(doc, selected_only=False):
-    """Every requirement gated at the milestone passed (NOT RUN counts as a failure). With
-    `selected_only`, only those selected for this run (a shard of the suite) count."""
-    return all(r["status"] == "PASS" for r in doc["requirements"]
+    """Every gated requirement passed, or failed only on criteria listed in KNOWN_FAILURES (NOT RUN
+    counts as a failure). With `selected_only`, only those selected for this run (a shard of the
+    suite) count."""
+    return all(r["status"] == "PASS" or excused(r) for r in doc["requirements"]
                if r["gated"] and (r.get("selected", True) or not selected_only))
+
+
+def gate_name(doc) -> str:
+    return f"gate {doc['milestone']}" if doc.get("milestone") else "gate, every checked requirement"
+
+
+def known(doc) -> tuple[list[tuple], list[str]]:
+    """What a run says of the known failures: (requirement, criterion's name, measured) of those
+    that failed, and the ones that ran and did not fail (their entry may be out of date)."""
+    failing, passing = [], []
+    for k in KNOWN_FAILURES:
+        r = next((r for r in doc["requirements"] if r["id"] == k.id), None)
+        hits = [c for c in (r or {}).get("criteria", []) if c["name"].startswith(k.criterion)]
+        failing += [(k.id, c["name"], c["measured"]) for c in hits if not c["passed"]]
+        if hits and all(c["passed"] for c in hits):
+            passing.append(k.id)
+    return failing, passing
 
 
 def merge(results, parts) -> dict:

@@ -14,7 +14,7 @@ statistics guard-rails of the atlas:
 - cells are shown, but groups are compared per donor;
 - spots are mixtures, so cell types come from deconvolution, stated as such.
 
-**Status:** in progress (extension **E2**, after M7). It shares the expression store with E1
+**Status:** built on synthetic data (extension **E2**, after M7). It shares the expression store with E1
 (Xenium). The requester's answers are recorded in §0 (2026-11-29).
 
 **Step 1 is built** (2026-12-07): the single-cell views. It covers:

@@ -119,7 +119,7 @@ reason.
 An analysis works in one technology's feature space. `features.space: auto` (the default) picks
 it from the selected datasets' modality. Imaging and sequencing datasets are not analysed
 together: each technology is analysed on its own, and they are related through the integrated
-deliverables (E4.8, E4.9; E4.10 to come).
+deliverables (E4.8 to E4.10).
 
 | Space | Datasets | Features | Normalisation |
 |---|---|---|---|
@@ -616,5 +616,4 @@ is noisy.
 - R fixtures (Harmony, Slingshot);
 - `along_pseudotime` with imaging intensities;
 - the GUI's remaining views: UMAP for display, the correspondence view, tissue maps of domains, gradients and states, and transferred labels;
-- clusters of a joint analysis as a deconvolution reference's types (the rest of E4.8);
-- the last integrated deliverable (E4.10: one trajectory seen by several technologies).
+- clusters of a joint analysis as a deconvolution reference's types (the rest of E4.8).

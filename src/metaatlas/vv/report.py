@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from .requirements import BY_ID, GOALS
+from .requirements import BY_ID, GOALS, KNOWN_FAILURES
+from .run import excused, gate_name, known, strict_ok
 
 _BADGE = {"PASS": "pass", "FAIL": "fail", "NOT RUN": "notrun", "PLANNED": "planned"}
 
@@ -16,8 +17,18 @@ def _summary(doc):
     reqs = doc["requirements"]
     count = {s: sum(r["status"] == s for r in reqs) for s in _BADGE}
     gated = [r for r in reqs if r["gated"]]
-    gate_ok = all(r["status"] == "PASS" for r in gated)
-    return count, gated, gate_ok
+    return count, gated, strict_ok(doc)
+
+
+def _status(r) -> str:
+    return "FAIL (known)" if excused(r) else r["status"]
+
+
+def _known_rows(doc) -> list[tuple]:
+    """(requirement, criterion, measured, reason, what would settle it) of the known failures seen."""
+    by = {(k.id, k.criterion): k for k in KNOWN_FAILURES}
+    return [(rid, name, m, k.reason, k.next) for rid, name, m in known(doc)[0]
+            for (i, c), k in by.items() if i == rid and name.startswith(c)]
 
 
 def markdown(doc) -> str:
@@ -26,24 +37,28 @@ def markdown(doc) -> str:
     lines = ["# MetaAnalysis V&V report", "",
              f"Generated {doc['generated']} · metaatlas {env['metaatlas']} · Python {env['python']} · "
              f"{env['database']} · {env['platform']}", "",
-             f"**Gate {doc['milestone']}: {'PASSED' if gate_ok else 'NOT PASSED'}** "
+             f"**{gate_name(doc).capitalize()}: {'PASSED' if gate_ok else 'NOT PASSED'}** "
              f"({sum(r['status'] == 'PASS' for r in gated)} of {len(gated)} gated requirements pass). "
              f"Overall: {count['PASS']} pass, {count['FAIL']} fail, {count['NOT RUN']} not run, "
-             f"{count['PLANNED']} planned for later milestones.", "",
-             "| ID | Requirement | Risk | Gate | Status | Key result |", "|---|---|---|---|---|---|"]
+             f"{count['PLANNED']} planned for later milestones.", ""]
+    rows = _known_rows(doc)
+    if rows:
+        lines += ["**Known failures** (the gate lets these criteria fail, and nothing else):", ""]
+        lines += [f"- {rid}: {name}: {m}. {why} To settle it: {nxt}" for rid, name, m, why, nxt in rows] + [""]
+    lines += ["| ID | Requirement | Risk | Milestone | Status | Key result |", "|---|---|---|---|---|---|"]
     for r in doc["requirements"]:
         key = r["criteria"][0]["measured"] if r["criteria"] else ""
         if r["criteria"]:
             failed = [c for c in r["criteria"] if not c["passed"]]
             key = (failed[0] if failed else r["criteria"][-1])
             key = f"{key['name']}: {key['measured']}"
-        lines.append(f"| {r['id']} | {r['title']} | {r['risk']} | {r['milestone']} | **{r['status']}** | "
+        lines.append(f"| {r['id']} | {r['title']} | {r['risk']} | {r['milestone']} | **{_status(r)}** | "
                      f"{key.replace('|', '/')} |")
     for r in doc["requirements"]:
         if r["status"] == "PLANNED":
             continue
         req = BY_ID[r["id"]]
-        lines += ["", f"## {r['id']}: {r['title']} — {r['status']}", "", f"**Requirement.** {req.statement}",
+        lines += ["", f"## {r['id']}: {r['title']} — {_status(r)}", "", f"**Requirement.** {req.statement}",
                   "", f"**Method.** {req.method}", "", "| Criterion | Measured | Limit | Result |",
                   "|---|---|---|---|"]
         for c in r["criteria"]:
@@ -87,6 +102,14 @@ def _table_html(path, limit=50):
     return f"<div class=wrap>{df.head(limit).to_html(index=False, border=0, escape=True)}</div>{more}"
 
 
+def _known_html(doc) -> str:
+    e = html.escape
+    rows = "".join(f"<li><b>{e(rid)}</b>: {e(name)}: {e(m)}. {e(why)} To settle it: {e(nxt)}</li>"
+                   for rid, name, m, why, nxt in _known_rows(doc))
+    return f"<p><b>Known failures</b> (the gate lets these criteria fail, and nothing else):</p><ul>{rows}</ul>" \
+        if rows else ""
+
+
 def to_html(doc, results: Path) -> str:
     count, gated, gate_ok = _summary(doc)
     env = doc["environment"]
@@ -96,22 +119,23 @@ def to_html(doc, results: Path) -> str:
              f"<style>{_CSS}</style></head><body><h1>MetaAnalysis V&amp;V report</h1>",
              f"<p class=muted>{e(doc['generated'])} · metaatlas {e(env['metaatlas'])} · Python "
              f"{e(env['python'])} · {e(env['database'])}</p>",
-             f"<p><b>Gate {e(doc['milestone'])}: <span class={'pass' if gate_ok else 'fail'}>"
+             f"<p><b>{e(gate_name(doc).capitalize())}: <span class={'pass' if gate_ok else 'fail'}>"
              f"{'PASSED' if gate_ok else 'NOT PASSED'}</span></b> — {count['PASS']} pass, {count['FAIL']} fail, "
              f"{count['NOT RUN']} not run, {count['PLANNED']} planned.</p>",
-             "<div class=wrap><table><tr><th>ID</th><th>Requirement</th><th>Risk</th><th>Gate</th><th>Status</th></tr>"]
+             _known_html(doc),
+             "<div class=wrap><table><tr><th>ID</th><th>Requirement</th><th>Risk</th><th>Milestone</th><th>Status</th></tr>"]
     for r in doc["requirements"]:
         cls = _BADGE[r["status"]]
         link = f"<a href='#{r['id']}'>{e(r['id'])}</a>" if r["status"] != "PLANNED" else e(r["id"])
         parts.append(f"<tr><td>{link}</td><td>{e(r['title'])}</td><td>{r['risk']}</td><td>{r['milestone']}</td>"
-                     f"<td><span class='b {cls}'>{r['status']}</span></td></tr>")
+                     f"<td><span class='b {cls}'>{_status(r)}</span></td></tr>")
     parts.append("</table></div>")
     for r in doc["requirements"]:
         if r["status"] == "PLANNED":
             continue
         req = BY_ID[r["id"]]
         parts.append(f"<h2 id='{r['id']}'>{e(r['id'])}: {e(r['title'])} — <span class={_BADGE[r['status']]}>"
-                     f"{r['status']}</span></h2><p>{e(req.statement)}</p><p class=muted>{e(req.method)}</p>"
+                     f"{_status(r)}</span></h2><p>{e(req.statement)}</p><p class=muted>{e(req.method)}</p>"
                      "<div class=wrap><table><tr><th>Criterion</th><th>Measured</th><th>Limit</th><th></th></tr>")
         for c in r["criteria"]:
             parts.append(f"<tr><td>{e(c['name'])}</td><td>{e(c['measured'])}</td><td>{e(c['limit'])}</td>"
