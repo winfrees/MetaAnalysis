@@ -175,6 +175,7 @@ class Dataset(Entity):
 
 
 FILE_FORMATS = ("ibif-workspace", "ibif-table", "vtea-table", "anndata", "spatialdata", "xenium", "visium",
+                "10x-matrix", "h5seurat",
                 "table", "image", "other")
 
 

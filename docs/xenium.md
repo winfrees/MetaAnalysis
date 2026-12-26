@@ -17,10 +17,10 @@ later steps.
 cell by cell (see [unsupervised.md](unsupervised.md), "RNA–protein cluster correspondence").
 The registration record and the per-cell RNA–protein comparison of E1.12 are still to come.
 
-**Provisional formats (E1.0).** The bundle file and column names follow 10x's description of
-the standard Xenium Onboard Analysis (XOA) output, which is what the atlas distributes. They
-will be checked against real atlas bundles, release by release (v6 to v22.1), in task E1.0.
-The reader accepts the common variants of each name.
+**Formats checked (E1.0).** The newer layout, with protein, was checked on one KPMP bundle
+(XOA 4.0.1, 480 genes and 27 proteins). The older layout follows 10x's description of the
+standard Xenium Onboard Analysis (XOA) output, and still needs a real bundle. The reader accepts
+the common variants of each name.
 
 ## In the manifest
 
@@ -53,7 +53,9 @@ also gets each gene's HGNC id, the gene count and the file's SHA-256.
 Datasets without them keep their earlier record and checksum.
 
 **`files`:** a Xenium dataset's bundle folder is one file row, with role `omics` and format
-`xenium`. Its checksum covers every file in the folder.
+`xenium`. Its checksum covers every file in the folder. A `.zip` of the folder, as KPMP
+distributes it, works the same way. It does not need to be unpacked: only the tables are read
+from it, not the images.
 
 ## Reading a bundle
 
@@ -82,11 +84,22 @@ Both need `experiment.xenium`. A folder without one is refused ("not a Xenium bu
 |---|---|
 | `graphclust` (default) | `analysis/clustering/gene_expression_graphclust/clusters.csv` |
 | `kmeans_<k>` | `analysis/clustering/gene_expression_kmeans_<k>_clusters/clusters.csv` |
+| `protein_graphclust`, `protein_kmeans_<k>` | the same for `protein_expression_…` |
 | a CSV path | a file of `cell_id` and a label column |
 | `none` | no cell types |
 
 The cluster numbers are labels like any other. Map them to atlas types in the integration
 mapping table (docs/integration.md).
+
+**Protein (XOA 4 and later).** Each protein is a column `cells: <protein> mean`: the cell's mean
+stain intensity after 10x's background subtraction, in the image's arbitrary units. (10x stores it
+multiplied by 10; the reader divides by the factor in the file.)
+- **They are not counts.** They are not in the expression store, in library sizes or in the QC rates.
+- **A gene and a protein can share a name**, such as CD3E: `rna: CD3E counts` and `cells: CD3E mean`.
+- **Compare a protein only with itself.** Brightness differs between proteins, and 10x does not claim
+  that values compare between sections.
+- **Cell typing** can use them with a marker table, as for CODEX ([cell-typing.md](cell-typing.md)).
+  Channel records are optional: without them the proteins keep 10x's names.
 
 **Genes as features:** `--option genes="LRP2;UMOD"` copies those genes into the object table
 as `rna: <gene> counts`. A gene that is not in the bundle is left out, with a note, never

@@ -309,7 +309,10 @@ def load(path, existing=None, ontologies=None, rrids=None, hash_files=True, work
     files = [it for it in m.items if it.entity.kind == "file"]
     if hash_files and files:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(lambda it: _measure(base, it.entity.path), files))
+            # a file that holds many donors is listed for each of their datasets: measure it once
+            paths = list(dict.fromkeys(it.entity.path for it in files))
+            measured = dict(zip(paths, pool.map(lambda p: _measure(base, p), paths), strict=True))
+            results = [measured[it.entity.path] for it in files]
         for it, (uri, size, digest, problem) in zip(files, results, strict=True):
             it.data.update(uri=uri, size=size, sha256=digest)
             if problem:

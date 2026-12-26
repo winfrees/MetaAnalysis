@@ -26,8 +26,10 @@ dataset with several readable files needs `--option file=PATH`.
 | `ibif-workspace` | an IBIF napari workspace folder (`name.ibif`) | `workspace.json` in a `.ibif` folder |
 | `vtea-table` | vtea-core table exports (CSV / Parquet) with their `.dictionary.csv` | `object_id` and `centroid-N` columns |
 | `anndata` | single-cell / single-nucleus `.h5ad` | the `.h5ad` suffix |
-| `xenium` | a 10x Xenium output bundle (XOA 1 and 2 layouts; see [xenium.md](xenium.md)) | a folder with `experiment.xenium` |
+| `xenium` | a 10x Xenium output bundle, or a `.zip` of one (XOA 1 to 4, RNA and protein; see [xenium.md](xenium.md)) | a folder or `.zip` with `experiment.xenium` |
 | `visium` | a 10x Visium Space Ranger output folder (1.x and ≥ 2 layouts; see [visium.md](visium.md)) | a folder with `spatial/scalefactors_json.json` |
+| `10x-matrix` | a Cell Ranger count matrix: the three Matrix Market files in a folder or a `.zip`, or a 10x `.h5` | the names `matrix…mtx`, `features…tsv` (or `genes`) and `barcodes…tsv` |
+| `h5seurat` | a Seurat object saved with SeuratDisk | the `.h5Seurat` suffix |
 | `spatialdata` | the table element of a SpatialData Zarr store (read with anndata, no spatialdata package needed) | a Zarr folder with `tables/` |
 | `table` | any CSV / Parquet, with a column map | never automatic: needs `--option columns=…` |
 
@@ -44,6 +46,8 @@ Pass them as `--option KEY=VALUE` (VALUE may be JSON).
 | AnnData / SpatialData | `cell_type`, `cell_type_cl`, `confidence` | obs columns (defaults: `cell_type` … and `cell_type_ontology_term_id`) |
 | AnnData / SpatialData | `genes`, `layer` | genes to copy from `X` (or a layer) as expression features |
 | AnnData / SpatialData | `spatial_unit`, `table` | the unit of `obsm["spatial"]` (default `um`); which SpatialData table |
+| 10x matrix | `labels`, `min_genes`, `max_pct_mt`, `genes`, `matrix` | published cell types; leave out poor barcodes; genes as features; which matrix, if there are several. See below |
+| h5Seurat | `where`, `cell_type`, `cell_type_cl`, `confidence`, `assay`, `genes` | this dataset's cells; `meta.data` columns (default type column: `cell_type` … `subclass.l1`); the assay (default: the active one). See below |
 | table | `columns`, `objects`, `ndim`, `drop_unmapped` | the column map (dict, or a JSON / YAML file); see below |
 | Visium | `spots`, `cell_type`, `microns_per_pixel`, `genes` | `in_tissue` (default) or `all`; the clustering (`graphclust`, `kmeans_<k>`, a CSV, `none`); the scale; genes as features (see [visium.md](visium.md)) |
 
@@ -57,6 +61,30 @@ Area µm^2:       {role: size, unit: um2}
 Class:           {role: cell_type}
 CD68: Cell: Mean: {role: feature, kind: intensity, channel: CD68, stat: mean, objects: cells}
 ```
+
+### Single-cell matrices (`10x-matrix`)
+
+KPMP gives each donor's single-cell and single-nucleus counts as a `.zip` of three files. List the `.zip` itself as the dataset's file. It holds no cell types. Either give published ones, or type the cells afterwards ([cell-typing.md](cell-typing.md)):
+
+```bash
+metaatlas objects ingest store KPMP-30-10018-sc --option 'labels={"file": "GSE183276_…_Metadata_03282022.txt.gz", "column": "subclass.l1", "where": {"patient": "30-10018"}}'
+```
+
+- **Labels:** a `.csv`, or a tab-separated file, gzipped or not. `where` chooses this donor's rows, because barcodes repeat between donors. Cells are matched on the bases of the barcode, so prefixes and suffixes do not matter. `cell` names the barcode column (default: the first). Cells that are not in the table have no type.
+- **Damaged cells:** nothing is left out by default, and a note says when more than 20% of the barcodes have over half of their counts from mitochondrial genes. In the three KPMP single-cell donors checked for this it was 41% to 79%. `--option min_genes=500 --option max_pct_mt=50` leaves them out. KPMP's own annotated releases keep to the same limits.
+- **Multiome:** the ATAC peaks are left out, with a note.
+- **Two versions:** five pilot donors have two matrices of the same cells (`expression_matrix.zip` and `-v2.zip`). Catalogue one of them. The `-v2` matrix is the one that KPMP's 2025 annotated release was made from (checked on two donors).
+- **Visium:** a Visium dataset is refused, because the matrix has no positions.
+
+### Seurat files (`h5seurat`)
+
+KPMP's annotated releases hold all donors in one file of 4 to 8 GB. List the same file for each donor's dataset, and choose the donor when it is ingested. Only those cells are read, which takes seconds. The file is checksummed once per import. The column that names the donor differs between releases (`patient`, `KPMPID`); a wrong name is answered with the list of columns.
+
+```bash
+metaatlas objects ingest store KPMP-28-10051-sn --option 'where={"patient": "28-10051"}'
+```
+
+The counts in a release can differ from the donor's own matrix: for donor 28-10051 the cells match (median correlation 0.99) but about a quarter of the non-zero counts do not. Use one source for all donors of a comparison.
 
 ## The object table
 
@@ -105,7 +133,7 @@ workspace waits for the headless recipe in IBIF napari (UPSTREAM.md, U1).
 store/objects/<dataset>/objects.parquet
 store/objects/<dataset>/dictionary.parquet
 store/objects/<dataset>/meta.json      adapter, options, source checksums, rows, notes, napari path
-store/expression/<dataset>/…          count matrices (Xenium, Visium, AnnData, SpatialData): see xenium.md
+store/expression/<dataset>/…          count matrices (Xenium, Visium, 10x matrices, h5Seurat, AnnData, SpatialData): see xenium.md
 ```
 
 Counts are not put in the object table. Readers that have them (Xenium bundles, and AnnData or

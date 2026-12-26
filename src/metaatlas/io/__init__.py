@@ -11,7 +11,8 @@ reading and normalising apart means every format gets the same unit and marker r
     table.frame, table.dictionary, table.notes
 
 Built-in adapters: `ibif-workspace`, `ibif-table`, `vtea-table`, `anndata`, `spatialdata`,
-`xenium` (10x Xenium output bundles, E1), `visium` (Space Ranger outputs, E2), `table` (any CSV / Parquet with a column map). Others can be added as entry points in the
+`xenium` (10x Xenium output bundles, E1), `visium` (Space Ranger outputs, E2),
+`10x-matrix` (Cell Ranger matrices), `h5seurat` (Seurat objects), `table` (any CSV / Parquet with a column map). Others can be added as entry points in the
 group `metaatlas.adapters`.
 """
 from __future__ import annotations
@@ -90,11 +91,11 @@ class Adapter(Protocol):
 
 
 def adapters() -> dict[str, Adapter]:
-    from . import generic, ibif, omics, visium, vtea, xenium
+    from . import generic, h5seurat, ibif, omics, tenx, visium, vtea, xenium
     found: dict[str, Adapter] = {}
     for a in (ibif.WorkspaceAdapter(), ibif.TableAdapter(), vtea.TableAdapter(),
               omics.AnnDataAdapter(), omics.SpatialDataAdapter(), xenium.XeniumAdapter(), visium.VisiumAdapter(),
-              generic.TableAdapter()):
+              tenx.TenxMatrixAdapter(), h5seurat.H5SeuratAdapter(), generic.TableAdapter()):
         found[a.name] = a
     for ep in entry_points(group="metaatlas.adapters"):
         a = ep.load()()
@@ -152,6 +153,9 @@ def read_dataset(catalog, dataset: str, options: dict | None = None, adapter: st
             raise AdapterError(f"{dataset}: no files")
         f = pick[0]
     options.pop("file", None)
+    if a.name == "10x-matrix" and ds.get("modality") == "visium":
+        raise AdapterError(f"{dataset}: {f['path']} holds counts without positions; a Visium dataset needs the Space "
+                           "Ranger output folder (docs/visium.md)")
     raw = a.read(uri_to_path(f["uri"]), options)
     channels = [c for c in catalog.records("channel") if c["dataset"] == dataset]
     out = normalize(raw, ds, channels, adapter=a.name)
